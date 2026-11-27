@@ -3,6 +3,9 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local WorldBuilder = require(script.WorldBuilder)
+
+WorldBuilder.build()
 
 local function onPlayerAdded(player: Player)
 	local leaderstats = Instance.new("Folder")
