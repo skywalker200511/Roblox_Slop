@@ -856,7 +856,7 @@ function PlayerController:update(dt: number)
 		end
 	elseif self.State == "Launched" then
 		hum:Move(Vector3.zero, false)
-		local grounded = (root.Position.Y <= 5.6 and root.AssemblyLinearVelocity.Y <= 2)
+		local grounded = (root.Position.Y <= 4.2 and root.AssemblyLinearVelocity.Y <= 2)
 		if ((now - self.LaunchStartTime) > 0.22 and grounded) or now >= self.StateEndTime then
 			self.State = "LandRoll"
 			self.StateEndTime = now + Config.Actions.Launch.LandRollDuration

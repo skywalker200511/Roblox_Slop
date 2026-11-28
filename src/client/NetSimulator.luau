@@ -1,7 +1,5 @@
 --!strict
--- Real-time 60Hz Position-Based Verlet hanging rope/twine goal net simulator
--- with distance-adaptive LOD smoothing so the net looks crisp up close and
--- clean (never noisy/pixelated) from 200+ studs across the pitch.
+-- Real-time 60Hz Position-Based Verlet hanging rope/twine goal net simulator.
 
 local Workspace = game:GetService("Workspace")
 
@@ -38,37 +36,31 @@ type GoalNet = {
 	Height: number,
 	Depth: number,
 	Panels: { NetPanel },
-	Beams: { Beam },
-	LastLodAlpha: number,
 	SimTime: number,
 }
 
-local NET_COLOR = ColorSequence.new(Color3.fromRGB(234, 240, 246))
-local NEAR_WIDTH = 0.16
-local FAR_WIDTH = 0.28
-local NEAR_TRANSPARENCY = 0.12
-local FAR_TRANSPARENCY = 0.44
+local NET_COLOR = ColorSequence.new(Color3.fromRGB(250, 252, 255))
+local NET_TRANSPARENCY = NumberSequence.new(0.05)
+local STRAND_WIDTH = 0.20
 
-local function makeStrand(parent: Instance, a0: Attachment, a1: Attachment, beamsOut: { Beam })
+local function makeStrand(parent: Instance, a0: Attachment, a1: Attachment)
 	local b = Instance.new("Beam")
 	b.Attachment0 = a0
 	b.Attachment1 = a1
-	b.Width0 = NEAR_WIDTH
-	b.Width1 = NEAR_WIDTH
+	b.Width0 = STRAND_WIDTH
+	b.Width1 = STRAND_WIDTH
 	b.Color = NET_COLOR
-	b.Transparency = NumberSequence.new(NEAR_TRANSPARENCY)
+	b.Transparency = NET_TRANSPARENCY
 	b.FaceCamera = true
-	b.LightInfluence = 0.55
+	b.LightInfluence = 0.35
 	b.LightEmission = 0
 	b.Segments = 1
 	b.Parent = parent
-	table.insert(beamsOut, b)
 end
 
 local function createPanel(
 	anchor: BasePart,
 	beamsFolder: Folder,
-	beamsOut: { Beam },
 	cols: number,
 	rows: number,
 	outwardNormal: Vector3,
@@ -105,7 +97,7 @@ local function createPanel(
 			local node = nodes[c][r]
 			if c < cols then
 				local right = nodes[c + 1][r]
-				makeStrand(beamsFolder, node.Att, right.Att, beamsOut)
+				makeStrand(beamsFolder, node.Att, right.Att)
 				table.insert(constraints, {
 					A = node,
 					B = right,
@@ -114,7 +106,7 @@ local function createPanel(
 			end
 			if r < rows then
 				local up = nodes[c][r + 1]
-				makeStrand(beamsFolder, node.Att, up.Att, beamsOut)
+				makeStrand(beamsFolder, node.Att, up.Att)
 				table.insert(constraints, {
 					A = node,
 					B = up,
@@ -154,16 +146,14 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 	local backTopY = height - 0.8
 
 	local panels: { NetPanel } = {}
-	local beams: { Beam } = {}
 
 	table.insert(
 		panels,
 		createPanel(
 			anchor,
 			beamsFolder,
-			beams,
-			11,
-			6,
+			13,
+			7,
 			Vector3.new(0, 0, outward),
 			1.015,
 			1.04,
@@ -174,7 +164,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 				return Vector3.new(x, y, backLocalZ + outward * drape)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 11 or r == 1 or r == 6
+				return c == 1 or c == 13 or r == 1 or r == 7
 			end
 		)
 	)
@@ -184,9 +174,8 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		createPanel(
 			anchor,
 			beamsFolder,
-			beams,
-			11,
-			5,
+			13,
+			6,
 			Vector3.new(0, 1, 0),
 			1.015,
 			1.035,
@@ -198,7 +187,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 				return Vector3.new(x, y, z)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 11 or r == 1 or r == 5
+				return c == 1 or c == 13 or r == 1 or r == 6
 			end
 		)
 	)
@@ -208,9 +197,8 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		createPanel(
 			anchor,
 			beamsFolder,
-			beams,
-			5,
 			6,
+			7,
 			Vector3.new(-1, 0, 0),
 			1.018,
 			1.038,
@@ -222,7 +210,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 				return Vector3.new(-halfW - drape, y, z)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 5 or r == 1 or r == 6
+				return c == 1 or c == 6 or r == 1 or r == 7
 			end
 		)
 	)
@@ -232,9 +220,8 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		createPanel(
 			anchor,
 			beamsFolder,
-			beams,
-			5,
 			6,
+			7,
 			Vector3.new(1, 0, 0),
 			1.018,
 			1.038,
@@ -246,7 +233,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 				return Vector3.new(halfW + drape, y, z)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 5 or r == 1 or r == 6
+				return c == 1 or c == 6 or r == 1 or r == 7
 			end
 		)
 	)
@@ -260,8 +247,6 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		Height = height,
 		Depth = depth,
 		Panels = panels,
-		Beams = beams,
-		LastLodAlpha = -1,
 		SimTime = 0,
 	}
 
@@ -300,29 +285,6 @@ function NetSimulator:_scanGoals()
 				self.GoalNets[anchor] = buildGoalNet(anchor)
 			end
 		end
-	end
-end
-
-function NetSimulator._updateDistanceLOD(net: GoalNet, camPos: Vector3?)
-	if not camPos then
-		return
-	end
-
-	local goalCenter = net.AnchorPos + Vector3.new(0, net.Height * 0.5, net.OutwardDir * (net.Depth * 0.5))
-	local dist = (camPos - goalCenter).Magnitude
-	local lodAlpha = math.clamp((dist - 75) / 170, 0, 1)
-
-	if math.abs(lodAlpha - net.LastLodAlpha) < 0.03 then
-		return
-	end
-	net.LastLodAlpha = lodAlpha
-
-	local width = NEAR_WIDTH + (FAR_WIDTH - NEAR_WIDTH) * lodAlpha
-	local trans = NumberSequence.new(NEAR_TRANSPARENCY + (FAR_TRANSPARENCY - NEAR_TRANSPARENCY) * lodAlpha)
-	for _, b in net.Beams do
-		b.Width0 = width
-		b.Width1 = width
-		b.Transparency = trans
 	end
 end
 
@@ -446,13 +408,10 @@ function NetSimulator:update(dt: number, ball: BasePart?)
 		self:_scanGoals()
 	end
 
-	local cam = Workspace.CurrentCamera
-	local camPos = if cam then cam.CFrame.Position else nil
 	local ballPos = if ball then ball.Position else nil
 	local ballVel = if ball then ball.AssemblyLinearVelocity else Vector3.zero
 
 	for _, net in self.GoalNets do
-		NetSimulator._updateDistanceLOD(net, camPos)
 		NetSimulator._stepGoalNet(net, dt, ballPos, ballVel)
 	end
 end

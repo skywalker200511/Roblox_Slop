@@ -1,11 +1,8 @@
 --!strict
--- Clears legacy/clutter scene objects and builds a clean, anti-shimmering
--- broadcast football stadium:
--- - Smooth, non-grainy mowed turf (eliminates noisy grass pixel shimmer)
--- - Elevated anti-Z-fighting pitch markings (continuous lines at 200+ studs)
--- - Clean architectural color-blocked perimeter ad boards (zero grazing-angle text break-up)
--- - Properly segmented 2D fan panels respecting Roblox's 1024px SurfaceGui cap
--- - Bold, chunky 3D scoreboard canvas tuned for crisp long-distance readability
+-- Clears legacy/clutter scene objects and builds a textured, natural daylight
+-- football stadium: PBR Grass turf stripes, Concrete stands & skyline, Fabric
+-- banners/flags, Metal goalposts & floodlights, enclosed stands with 2D fans,
+-- outside trees/hills, and a crisp 3D scoreboard.
 
 local Lighting = game:GetService("Lighting")
 local MaterialService = game:GetService("MaterialService")
@@ -213,7 +210,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		Size = Vector3.new(height, thick, thick),
 		CFrame = CFrame.new(-halfW, height / 2, goalZ) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = postColor,
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Metal,
 		Parent = model,
 	})
 	leftPost.CustomPhysicalProperties = postProps
@@ -224,7 +221,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		Size = Vector3.new(height, thick, thick),
 		CFrame = CFrame.new(halfW, height / 2, goalZ) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = postColor,
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Metal,
 		Parent = model,
 	})
 	rightPost.CustomPhysicalProperties = postProps
@@ -235,7 +232,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		Size = Vector3.new(Config.Goal.Width, thick, thick),
 		CFrame = CFrame.new(0, height, goalZ),
 		Color = postColor,
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Metal,
 		Parent = model,
 	})
 	crossbar.CustomPhysicalProperties = postProps
@@ -247,7 +244,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 			Size = Vector3.new(thick * 1.06, thick * 1.06, thick * 1.06),
 			Position = Vector3.new(sideX, height, goalZ),
 			Color = postColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			CanCollide = false,
 			CanQuery = false,
 			Parent = model,
@@ -262,7 +259,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		Size = Vector3.new(Config.Goal.Width, barThick, barThick),
 		CFrame = CFrame.new(0, height - 0.8, backZ),
 		Color = frameColor,
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Metal,
 		Parent = model,
 	})
 	makePart({
@@ -271,7 +268,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		Size = Vector3.new(Config.Goal.Width, barThick, barThick),
 		CFrame = CFrame.new(0, 0.25, backZ),
 		Color = frameColor,
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Metal,
 		Parent = model,
 	})
 	for _, sideX in { -halfW, halfW } do
@@ -281,7 +278,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 			Size = Vector3.new(height - 0.8, barThick, barThick),
 			CFrame = CFrame.new(sideX, (height - 0.8) / 2, backZ) * CFrame.Angles(0, 0, math.rad(90)),
 			Color = frameColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			Parent = model,
 		})
 		makePart({
@@ -290,7 +287,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 			Size = Vector3.new(depth, barThick, barThick),
 			CFrame = CFrame.new(sideX, height - 0.4, goalZ + outwardDir * (depth / 2)) * CFrame.Angles(0, math.rad(90), 0),
 			Color = frameColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			Parent = model,
 		})
 		makePart({
@@ -299,7 +296,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 			Size = Vector3.new(depth, barThick, barThick),
 			CFrame = CFrame.new(sideX, 0.25, goalZ + outwardDir * (depth / 2)) * CFrame.Angles(0, math.rad(90), 0),
 			Color = frameColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			Parent = model,
 		})
 	end
@@ -490,7 +487,7 @@ local function buildTeamDugout(parent: Instance, xPos: number, zCenter: number, 
 		Size = Vector3.new(dugoutD, 0.4, dugoutW),
 		Position = Vector3.new(xPos, 0.2, zCenter),
 		Color = Color3.fromRGB(168, 174, 184),
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Concrete,
 		CanQuery = false,
 		Parent = parent,
 	})
@@ -500,7 +497,7 @@ local function buildTeamDugout(parent: Instance, xPos: number, zCenter: number, 
 		Size = Vector3.new(1.8, 1.3, dugoutW - 2.4),
 		Position = Vector3.new(xPos - facingSign * 0.9, 1.1, zCenter),
 		Color = Color3.fromRGB(32, 92, 196),
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Fabric,
 		CanQuery = false,
 		Parent = parent,
 	})
@@ -532,7 +529,7 @@ local function buildTeamDugout(parent: Instance, xPos: number, zCenter: number, 
 			Size = Vector3.new(0.35, dugoutH, 0.35),
 			Position = Vector3.new(xPos - facingSign * (dugoutD / 2 - 0.2), dugoutH / 2 + 0.3, zCenter + zOff),
 			Color = frameCol,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			CanQuery = false,
 			Parent = parent,
 		})
@@ -641,7 +638,7 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 		Size = Vector3.new(1900, 4, 1900),
 		Position = Vector3.new(0, -2.5, 0),
 		Color = Color3.fromRGB(86, 134, 74),
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Grass,
 		CanCollide = true,
 		CanQuery = false,
 		CastShadow = false,
@@ -662,7 +659,7 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 			Size = Vector3.new(hillW, hillH, hillW),
 			Position = Vector3.new(math.cos(angle) * rx, -hillH * 0.2, math.sin(angle) * rz),
 			Color = Color3.fromRGB(88, 132, 84),
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Grass,
 			CanCollide = false,
 			CanQuery = false,
 			CastShadow = false,
@@ -686,7 +683,7 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 			Size = Vector3.new(trunkH, 2.2, 2.2),
 			CFrame = CFrame.new(x, trunkH / 2 - 0.5, z) * CFrame.Angles(0, 0, math.rad(90)),
 			Color = trunkColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Wood,
 			CanCollide = false,
 			CanQuery = false,
 			CastShadow = false,
@@ -699,7 +696,7 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 			Size = Vector3.new(canopyD, canopyD * 0.88, canopyD),
 			Position = Vector3.new(x, trunkH + canopyD * 0.28, z),
 			Color = col,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.LeafyGrass,
 			CanCollide = false,
 			CanQuery = false,
 			CastShadow = false,
@@ -711,7 +708,7 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 			Size = Vector3.new(canopyD * 0.72, canopyD * 0.7, canopyD * 0.72),
 			Position = Vector3.new(x + canopyD * 0.26, trunkH + canopyD * 0.14, z - canopyD * 0.18),
 			Color = foliageColors[rng:NextInteger(1, #foliageColors)],
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.LeafyGrass,
 			CanCollide = false,
 			CanQuery = false,
 			CastShadow = false,
@@ -745,7 +742,7 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 			Size = Vector3.new(w, h, d),
 			Position = Vector3.new(math.cos(angle) * distX, h / 2 - 1, math.sin(angle) * distZ),
 			Color = buildingColors[rng:NextInteger(1, #buildingColors)],
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Concrete,
 			CanCollide = false,
 			CanQuery = false,
 			CastShadow = false,
@@ -779,7 +776,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			Size = Vector3.new(boardOffsetZ * 2, 0.72, 0.72),
 			CFrame = CFrame.new(sideX, boardHeight, 0) * CFrame.Angles(0, math.rad(90), 0),
 			Color = railWhite,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			CanQuery = false,
 			Parent = stadiumModel,
 		})
@@ -793,7 +790,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			Size = Vector3.new(boardOffsetX * 2, 0.72, 0.72),
 			CFrame = CFrame.new(0, boardHeight, sideZ),
 			Color = railWhite,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			CanQuery = false,
 			Parent = stadiumModel,
 		})
@@ -807,7 +804,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Size = Vector3.new(boardHeight + 0.4, 1.8, 1.8),
 				CFrame = CFrame.new(sx * boardOffsetX, boardY, sz * boardOffsetZ) * CFrame.Angles(0, 0, math.rad(90)),
 				Color = railWhite,
-				Material = Enum.Material.SmoothPlastic,
+				Material = Enum.Material.Metal,
 				CanQuery = false,
 				Parent = stadiumModel,
 			})
@@ -868,7 +865,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Size = Vector3.new(4.8, 2.9, sideStandLen + tier * 6),
 				Position = Vector3.new(sx, tierY, 0),
 				Color = seatCol,
-				Material = Enum.Material.SmoothPlastic,
+				Material = Enum.Material.Concrete,
 				CanQuery = false,
 				Parent = stadiumModel,
 			})
@@ -879,7 +876,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Size = Vector3.new(endStandLen + tier * 6, 2.9, 4.8),
 				Position = Vector3.new(0, tierY, sz),
 				Color = seatCol,
-				Material = Enum.Material.SmoothPlastic,
+				Material = Enum.Material.Concrete,
 				CanQuery = false,
 				Parent = stadiumModel,
 			})
@@ -905,7 +902,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Size = Vector3.new(27, 1.2, 4.2),
 				CFrame = CFrame.new(sign * (boardOffsetX + 20), 12.2, zAisle) * CFrame.Angles(0, 0, math.rad(sign * 31)),
 				Color = stairColor,
-				Material = Enum.Material.SmoothPlastic,
+				Material = Enum.Material.Concrete,
 				CanQuery = false,
 				Parent = stadiumModel,
 			})
@@ -916,7 +913,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Size = Vector3.new(4.2, 1.2, 27),
 				CFrame = CFrame.new(xAisle, 12.2, sign * (boardOffsetZ + 20)) * CFrame.Angles(math.rad(-sign * 31), 0, 0),
 				Color = stairColor,
-				Material = Enum.Material.SmoothPlastic,
+				Material = Enum.Material.Concrete,
 				CanQuery = false,
 				Parent = stadiumModel,
 			})
@@ -931,7 +928,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			Size = Vector3.new(2.4, 26, outerZ * 2 + 2),
 			Position = Vector3.new(sign * outerX, 13, 0),
 			Color = exteriorWallColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Concrete,
 			CanQuery = false,
 			Parent = stadiumModel,
 		})
@@ -940,7 +937,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			Size = Vector3.new(outerX * 2 + 2, 26, 2.4),
 			Position = Vector3.new(0, 13, sign * outerZ),
 			Color = exteriorWallColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Concrete,
 			CanQuery = false,
 			Parent = stadiumModel,
 		})
@@ -953,7 +950,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			Size = Vector3.new(29, 1.4, outerZ * 2),
 			Position = Vector3.new(roofX, 27.5, 0),
 			Color = concreteColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Concrete,
 			CanQuery = false,
 			Parent = stadiumModel,
 		})
@@ -963,7 +960,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			Size = Vector3.new(outerZ * 2, 1.7, 1.7),
 			CFrame = CFrame.new(roofX - sign * 14.5, 27.5, 0) * CFrame.Angles(0, math.rad(90), 0),
 			Color = Color3.fromRGB(42, 98, 178),
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			CanQuery = false,
 			Parent = stadiumModel,
 		})
@@ -974,7 +971,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Size = Vector3.new(30, 1.6, 1.2),
 				Position = Vector3.new(roofX, 28.6, zRib),
 				Color = railWhite,
-				Material = Enum.Material.SmoothPlastic,
+				Material = Enum.Material.Metal,
 				CanQuery = false,
 				Parent = stadiumModel,
 			})
@@ -986,7 +983,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			Size = Vector3.new(outerX * 2, 1.4, 23),
 			Position = Vector3.new(0, 27.5, roofZ),
 			Color = concreteColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Concrete,
 			CanQuery = false,
 			Parent = stadiumModel,
 		})
@@ -996,7 +993,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			Size = Vector3.new(outerX * 2, 1.7, 1.7),
 			CFrame = CFrame.new(0, 27.5, roofZ - sign * 11.5),
 			Color = Color3.fromRGB(42, 98, 178),
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			CanQuery = false,
 			Parent = stadiumModel,
 		})
@@ -1007,7 +1004,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Size = Vector3.new(1.2, 1.6, 24),
 				Position = Vector3.new(xRib, 28.6, roofZ),
 				Color = railWhite,
-				Material = Enum.Material.SmoothPlastic,
+				Material = Enum.Material.Metal,
 				CanQuery = false,
 				Parent = stadiumModel,
 			})
@@ -1026,7 +1023,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Size = Vector3.new(68, 2.8, 2.8),
 				CFrame = CFrame.new(tx, 34, tz) * CFrame.Angles(0, 0, math.rad(90)),
 				Color = Color3.fromRGB(186, 194, 206),
-				Material = Enum.Material.SmoothPlastic,
+				Material = Enum.Material.Metal,
 				CanQuery = false,
 				Parent = stadiumModel,
 			})
@@ -1036,7 +1033,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Size = Vector3.new(15, 6.2, 2.2),
 				CFrame = headCF,
 				Color = Color3.fromRGB(42, 50, 62),
-				Material = Enum.Material.SmoothPlastic,
+				Material = Enum.Material.Metal,
 				CanQuery = false,
 				CastShadow = false,
 				Parent = stadiumModel,
@@ -1060,7 +1057,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		Size = Vector3.new(66, 19, 2.4),
 		Position = boardPos,
 		Color = Color3.fromRGB(26, 34, 46),
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Metal,
 		CanQuery = false,
 		Parent = stadiumModel,
 	})
@@ -1071,7 +1068,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			Size = Vector3.new(13, 2.4, 2.4),
 			CFrame = CFrame.new(px, 31.5, boardPos.Z) * CFrame.Angles(0, 0, math.rad(90)),
 			Color = concreteColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			CanQuery = false,
 			Parent = stadiumModel,
 		})
@@ -1182,12 +1179,13 @@ function PitchBuilder.build(): PitchRefs
 	local pad = Config.Pitch.ApronPadding
 	local lineW = Config.Pitch.LineWidth
 
+	-- Textured PBR Grass stadium apron & mowed pitch stripes
 	local baseGround = makePart({
 		Name = "StadiumApron",
 		Size = Vector3.new(pitchWidth + pad * 2 + 56, 4, pitchLength + pad * 2 + 56),
 		Position = Vector3.new(0, -2.04, 0),
-		Color = Color3.fromRGB(56, 122, 54),
-		Material = Enum.Material.SmoothPlastic,
+		Color = Color3.fromRGB(56, 118, 52),
+		Material = Enum.Material.Grass,
 		CastShadow = false,
 		Parent = root,
 	})
@@ -1199,8 +1197,8 @@ function PitchBuilder.build(): PitchRefs
 
 	local stripeCount = 18
 	local stripeLength = pitchLength / stripeCount
-	local lightGrass = Color3.fromRGB(82, 158, 72)
-	local darkGrass = Color3.fromRGB(68, 140, 62)
+	local lightGrass = Color3.fromRGB(80, 152, 70)
+	local darkGrass = Color3.fromRGB(66, 134, 58)
 
 	for i = 0, stripeCount - 1 do
 		local zCenter = -halfL + (i + 0.5) * stripeLength
@@ -1209,7 +1207,7 @@ function PitchBuilder.build(): PitchRefs
 			Size = Vector3.new(pitchWidth + 14, 1.0, stripeLength),
 			Position = Vector3.new(0, -0.5, zCenter),
 			Color = if i % 2 == 0 then lightGrass else darkGrass,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Grass,
 			CastShadow = false,
 			Parent = stripesFolder,
 		})
@@ -1309,7 +1307,7 @@ function PitchBuilder.build(): PitchRefs
 			Size = Vector3.new(5.4, 0.24, 0.24),
 			CFrame = CFrame.new(c.x, 2.7, c.z) * CFrame.Angles(0, 0, math.rad(90)),
 			Color = Color3.fromRGB(246, 248, 252),
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			CanCollide = false,
 			CanQuery = false,
 			Parent = root,
@@ -1319,7 +1317,7 @@ function PitchBuilder.build(): PitchRefs
 			Size = Vector3.new(1.6, 1.0, 0.08),
 			Position = Vector3.new(c.x + (if c.x < 0 then 0.8 else -0.8), 4.75, c.z),
 			Color = Color3.fromRGB(236, 128, 32),
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Fabric,
 			CanCollide = false,
 			CanQuery = false,
 			Parent = root,
