@@ -1,7 +1,7 @@
 --!strict
--- Shared deterministic shot launch, power-scaled ShotError calculation,
+-- Shared deterministic shot launch, upward-biased power-scaled ShotError calculation,
 -- and gliding flight integrator used identically by server kicks (BallController)
--- and the widening frosted-glass trajectory cone (PlayerController).
+-- and the trajectory indicator (PlayerController).
 
 local Workspace = game:GetService("Workspace")
 local Config = require(script.Parent.Config)
@@ -47,7 +47,6 @@ function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string,
 		deg = errCfg.NormalMinDeg + (errCfg.NormalMaxDeg - errCfg.NormalMinDeg) * shaped
 	end
 
-	-- Slight extra spread when shooting at full sprint
 	local spd = moveSpeed or 0
 	if spd > 28 then
 		local sprintFactor = math.clamp((spd - 28) / 12, 0, 1)
@@ -57,24 +56,27 @@ function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string,
 	return math.rad(deg)
 end
 
--- Applies a natural triangular-distributed angular error (biased slightly toward
--- center, reaching the full cone edges at high power) while preserving shot speed.
+-- Applies horizontal left/right spread + upward-biased vertical loft error
+-- so high-power shots can drift sideways and fly upwards when blasted.
 function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector3
 	if errorRad <= 0.0005 or velocity.Magnitude < 0.1 then
 		return velocity
 	end
 
+	local errCfg = Config.ShotError
 	local speed = velocity.Magnitude
 	local dir = velocity.Unit
 
-	-- Triangular distribution in [-1, 1] feels fair and athletic
+	-- Left/right spread: symmetric zero-mean sample in [-1, 1]
 	local yawSample = math.random() - math.random()
-	local pitchSample = math.random() - math.random()
-
 	local yawOffset = yawSample * errorRad
-	local pitchOffset = pitchSample * errorRad * Config.ShotError.VerticalRatio
 
-	-- Rotate cleanly around world up (yaw) and shot's local right axis (pitch)
+	-- Vertical spread: biased upward so high-power shots fly upward rather than diving into turf
+	local rawVert = math.random() - math.random() -- [-1, 1]
+	local bias = math.clamp(errCfg.UpwardBias or 0.7, 0, 0.95)
+	local biasedVert = math.clamp(rawVert + bias * (1 - math.abs(rawVert) * 0.35), -1, 1.35)
+	local pitchOffset = biasedVert * errorRad * (errCfg.VerticalRatio or 0.85)
+
 	local rightAxis = dir:Cross(Vector3.yAxis)
 	if rightAxis.Magnitude < 0.01 then
 		rightAxis = Vector3.new(1, 0, 0)
@@ -83,15 +85,13 @@ function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector
 	end
 
 	local deviatedDir = (CFrame.fromAxisAngle(Vector3.yAxis, yawOffset) * CFrame.fromAxisAngle(rightAxis, pitchOffset)):VectorToWorldSpace(dir)
-	-- Never let random downward error slam a shot straight into the turf
-	if deviatedDir.Y < 0.03 then
-		deviatedDir = Vector3.new(deviatedDir.X, 0.03, deviatedDir.Z).Unit
+	if deviatedDir.Y < 0.04 then
+		deviatedDir = Vector3.new(deviatedDir.X, 0.04, deviatedDir.Z).Unit
 	end
 
 	return deviatedDir.Unit * speed
 end
 
--- Computes nominal launch velocity and spin vector directly from 3D camera aim.
 function ShotPhysics.computeShot(
 	cameraAimDir: Vector3,
 	chargeAlpha: number,

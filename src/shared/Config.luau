@@ -1,7 +1,8 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Scaled for ~6.8-stud lean athletic footballers, balanced GK, power-scaled ShotError,
--- compact frosted-glass trajectory cone, floaty gliding ball physics, and crisp markings.
+-- Scaled for ~6.8-stud lean athletic footballers, balanced GK, upward-biased
+-- power-scaled ShotError, un-flared straight opaque trajectory line that fades
+-- smoothly at the end, slower power-charge timing, and crisp markings.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -92,22 +93,27 @@ local Config = {
 		BodyDeflectRadius = 2.2,
 	},
 
-	-- Power-scaled shot accuracy error settings (degrees of max half-angle spread)
+	-- Power-scaled shot accuracy error settings (degrees of max half-angle spread).
+	-- Horizontal error spreads left/right; vertical error biases upward so blasted shots sky!
 	ShotError = {
 		Enabled = true,
 		NormalMinDeg = 0.5,
-		NormalMaxDeg = 5.2,
+		NormalMaxDeg = 5.4,
 		CurveMinDeg = 0.75,
-		CurveMaxDeg = 6.0,
-		PowerMinDeg = 2.6,
-		PowerMaxDeg = 9.0,
-		AerialDeg = 3.4,
-		VerticalRatio = 0.48,
-		SprintPenaltyDeg = 1.35,
-		ChargeExponent = 1.30,
+		CurveMaxDeg = 6.2,
+		PowerMinDeg = 2.8,
+		PowerMaxDeg = 9.5,
+		AerialDeg = 3.6,
+		VerticalRatio = 0.85, -- Strong vertical error so high-power shots fly upward
+		UpwardBias = 0.72, -- Biases vertical error upward (skies high instead of diving into turf)
+		SprintPenaltyDeg = 1.45,
+		ChargeExponent = 1.25,
 	},
 
+	-- Shooting and skill tuning (slower charge fill so timing the power bar feels deliberate)
 	Actions = {
+		ChargeFillTime = 1.05, -- Seconds from 0% to 100% power bar fill
+
 		NormalShot = {
 			Range = 8.4,
 			MinPower = 76,
@@ -228,16 +234,13 @@ local Config = {
 		GoalResetDelay = 3.0,
 	},
 
-	-- Compact, sleek frosted-glass widening trajectory indicator
+	-- Straight, solid-feeling opaque trajectory line with constant thickness and end-fade
 	Tracer = {
-		PreviewDuration = 0.44,
-		SegmentCount = 16,
-		BaseWidth = 0.20,
-		SpreadVisualScale = 0.16,
-		MaxWidth = 2.4,
-		RibbonHeight = 0.06,
-		EdgeThickness = 0.045,
-		GlassTransparency = 0.24,
+		PreviewDuration = 0.46,
+		SegmentCount = 18,
+		Thickness = 0.18, -- Solid, readable width (not too thin, does not widen)
+		StartTransparency = 0, -- Opaque near the ball/foot
+		EndTransparency = 0.88, -- Smoothly fades out at the far end
 	},
 }
 

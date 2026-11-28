@@ -1,8 +1,8 @@
 --!strict
 -- Agile arcade football player movement with snappy 180-degree pivots,
 -- stamina/sprint, zero-lag leading-foot ball possession, Q/E curve toggles,
--- LMB+RMB Power Shot, compact frosted-glass widening trajectory indicator,
--- dynamic camera framing, skills, tackles, and recovery.
+-- LMB+RMB Power Shot, straight opaque trajectory line that fades smoothly at
+-- the end without widening, slower deliberate power-bar timing, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -31,14 +31,7 @@ local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: nu
 	return Vector3.new(math.sin(nextYaw), 0, math.cos(nextYaw))
 end
 
-type TracerRig = {
-	Cores: { Part },
-	LeftEdges: { Part },
-	RightEdges: { Part },
-	TipBar: Part,
-}
-
-local function createClientVisuals(): (Part, Part, TracerRig)
+local function createClientVisuals(): (Part, Part, { Part })
 	local existing = Workspace:FindFirstChild("ClientIndicators")
 	if existing then
 		existing:Destroy()
@@ -75,93 +68,40 @@ local function createClientVisuals(): (Part, Part, TracerRig)
 	possRing.Transparency = 1
 	possRing.Parent = container
 
+	-- Straight, solid-feeling opaque trajectory line with constant thickness and end fade
 	local tracerFolder = Instance.new("Folder")
 	tracerFolder.Name = "ShotTracer"
 	tracerFolder.Parent = container
 
 	local segCount = Config.Tracer.SegmentCount
-	local baseW = Config.Tracer.BaseWidth
-	local ribH = Config.Tracer.RibbonHeight
-	local edgeT = Config.Tracer.EdgeThickness
-	local glassTrans = Config.Tracer.GlassTransparency
-
-	local cores: { Part } = table.create(segCount)
-	local leftEdges: { Part } = table.create(segCount)
-	local rightEdges: { Part } = table.create(segCount)
+	local thick = Config.Tracer.Thickness
+	local startTrans = Config.Tracer.StartTransparency
+	local endTrans = Config.Tracer.EndTransparency
+	local segments: { Part } = table.create(segCount)
 	local hiddenCF = CFrame.new(0, -100, 0)
 
 	for i = 1, segCount do
-		local core = Instance.new("Part")
-		core.Name = "TracerCore_" .. tostring(i)
-		core.Size = Vector3.new(baseW, ribH, 1)
-		core.Anchored = true
-		core.CanCollide = false
-		core.CanQuery = false
-		core.CanTouch = false
-		core.CastShadow = false
-		core.Material = Enum.Material.Glass
-		core.Color = Color3.fromRGB(238, 246, 255)
-		core.Transparency = glassTrans
-		core.TopSurface = Enum.SurfaceType.Smooth
-		core.BottomSurface = Enum.SurfaceType.Smooth
-		core.CFrame = hiddenCF
-		core.Parent = tracerFolder
-		cores[i] = core
-
-		local leftE = Instance.new("Part")
-		leftE.Name = "TracerEdgeL_" .. tostring(i)
-		leftE.Shape = Enum.PartType.Cylinder
-		leftE.Size = Vector3.new(1, edgeT, edgeT)
-		leftE.Anchored = true
-		leftE.CanCollide = false
-		leftE.CanQuery = false
-		leftE.CanTouch = false
-		leftE.CastShadow = false
-		leftE.Material = Enum.Material.SmoothPlastic
-		leftE.Color = Color3.fromRGB(255, 255, 255)
-		leftE.Transparency = 0
-		leftE.CFrame = hiddenCF
-		leftE.Parent = tracerFolder
-		leftEdges[i] = leftE
-
-		local rightE = Instance.new("Part")
-		rightE.Name = "TracerEdgeR_" .. tostring(i)
-		rightE.Shape = Enum.PartType.Cylinder
-		rightE.Size = Vector3.new(1, edgeT, edgeT)
-		rightE.Anchored = true
-		rightE.CanCollide = false
-		rightE.CanQuery = false
-		rightE.CanTouch = false
-		rightE.CastShadow = false
-		rightE.Material = Enum.Material.SmoothPlastic
-		rightE.Color = Color3.fromRGB(255, 255, 255)
-		rightE.Transparency = 0
-		rightE.CFrame = hiddenCF
-		rightE.Parent = tracerFolder
-		rightEdges[i] = rightE
+		local frac = (i - 1) / math.max(segCount - 1, 1)
+		local seg = Instance.new("Part")
+		seg.Name = "TracerSeg_" .. tostring(i)
+		seg.Shape = Enum.PartType.Cylinder
+		seg.Size = Vector3.new(1, thick, thick)
+		seg.Anchored = true
+		seg.CanCollide = false
+		seg.CanQuery = false
+		seg.CanTouch = false
+		seg.CastShadow = false
+		seg.Material = Enum.Material.SmoothPlastic
+		seg.Color = Color3.fromRGB(255, 255, 255)
+		-- Stay opaque along most of the line, then fade out smoothly near the end
+		local fadeT = math.clamp((frac - 0.35) / 0.65, 0, 1)
+		seg.Transparency = startTrans + (endTrans - startTrans) * (fadeT * fadeT)
+		seg.CFrame = hiddenCF
+		seg.Parent = tracerFolder
+		segments[i] = seg
 	end
 
-	local tipBar = Instance.new("Part")
-	tipBar.Name = "TracerTip"
-	tipBar.Shape = Enum.PartType.Cylinder
-	tipBar.Size = Vector3.new(baseW, edgeT * 1.4, edgeT * 1.4)
-	tipBar.Anchored = true
-	tipBar.CanCollide = false
-	tipBar.CanQuery = false
-	tipBar.CanTouch = false
-	tipBar.CastShadow = false
-	tipBar.Material = Enum.Material.SmoothPlastic
-	tipBar.Color = Color3.fromRGB(255, 255, 255)
-	tipBar.Transparency = 0
-	tipBar.CFrame = hiddenCF
-	tipBar.Parent = tracerFolder
-
-	return shadow, possRing, {
-		Cores = cores,
-		LeftEdges = leftEdges,
-		RightEdges = rightEdges,
-		TipBar = tipBar,
-	}
+	return shadow, possRing, segments
 end
 
 function PlayerController.new(remotes: {
@@ -201,10 +141,10 @@ function PlayerController.new(remotes: {
 	self.LastSyncTime = 0
 	self.TracerVisible = false
 
-	local shadow, possRing, tracerRig = createClientVisuals()
+	local shadow, possRing, segments = createClientVisuals()
 	self.BallShadow = shadow
 	self.PossessionRing = possRing
-	self.TracerRig = tracerRig
+	self.TracerSegments = segments
 
 	self.HUD:updateCurveMode(self.CurveMode)
 	self:_bindInputs()
@@ -234,6 +174,11 @@ function PlayerController:resetLocalState()
 	self.ExhaustedUntil = 0
 	self:_setCurveMode("Off")
 	self:_hideTracer()
+end
+
+function PlayerController:_getChargeAlpha(now: number): number
+	local fillTime = math.max(Config.Actions.ChargeFillTime or 1.05, 0.1)
+	return math.clamp((now - self.ChargeStartTime) / fillTime, 0, 1)
 end
 
 function PlayerController:_getCurveSign(): number
@@ -269,140 +214,43 @@ function PlayerController:_hideTracer()
 	end
 	self.TracerVisible = false
 	local hiddenCF = CFrame.new(0, -100, 0)
-	local rig = self.TracerRig
-	for i = 1, #rig.Cores do
-		rig.Cores[i].CFrame = hiddenCF
-		rig.LeftEdges[i].CFrame = hiddenCF
-		rig.RightEdges[i].CFrame = hiddenCF
+	for _, seg in self.TracerSegments do
+		seg.CFrame = hiddenCF
 	end
-	rig.TipBar.CFrame = hiddenCF
 end
 
-function PlayerController:_updateTracer(
-	origin: Vector3,
-	velocity: Vector3,
-	spin: Vector3,
-	errorRad: number,
-	shotKind: string
-)
+-- Renders a straight, constant-thickness opaque white line that fades at the far end
+function PlayerController:_updateTracer(origin: Vector3, velocity: Vector3, spin: Vector3, shotKind: string)
 	self.TracerVisible = true
-	local rig = self.TracerRig
-	local segCount = #rig.Cores
+	local segs = self.TracerSegments
 	local points = ShotPhysics.sampleTrajectory(
 		origin,
 		velocity,
 		spin,
 		Config.Tracer.PreviewDuration,
-		segCount
+		#segs
 	)
 
-	local baseW = Config.Tracer.BaseWidth
-	local maxHalfW = Config.Tracer.MaxWidth * 0.5
-	local spreadScale = Config.Tracer.SpreadVisualScale
-	local ribH = Config.Tracer.RibbonHeight
-	local edgeT = Config.Tracer.EdgeThickness
-	local tanErr = math.tan(errorRad) * spreadScale
-
-	local glassColor = if shotKind == "PowerShot"
-		then Color3.fromRGB(255, 224, 186)
-		elseif shotKind == "CurveShot" then Color3.fromRGB(204, 236, 255)
-		else Color3.fromRGB(238, 246, 255)
-	local edgeColor = if shotKind == "PowerShot"
-		then Color3.fromRGB(255, 210, 148)
-		elseif shotKind == "CurveShot" then Color3.fromRGB(220, 244, 255)
+	local thick = Config.Tracer.Thickness
+	local lineColor = if shotKind == "PowerShot"
+		then Color3.fromRGB(255, 232, 196)
+		elseif shotKind == "CurveShot" then Color3.fromRGB(224, 244, 255)
 		else Color3.fromRGB(255, 255, 255)
 
-	local leftPts: { Vector3 } = table.create(segCount + 1)
-	local rightPts: { Vector3 } = table.create(segCount + 1)
-	local widths: { number } = table.create(segCount + 1)
-
-	local accumDist = 0
-	for i = 1, segCount + 1 do
-		if i > 1 then
-			accumDist += (points[i] - points[i - 1]).Magnitude
-		end
-
-		local tangent: Vector3
-		if i == 1 then
-			tangent = points[2] - points[1]
-		elseif i == segCount + 1 then
-			tangent = points[i] - points[i - 1]
-		else
-			tangent = points[i + 1] - points[i - 1]
-		end
-		if tangent.Magnitude < 0.001 then
-			tangent = Vector3.new(0, 0, -1)
-		else
-			tangent = tangent.Unit
-		end
-
-		local sideVec = tangent:Cross(Vector3.yAxis)
-		if sideVec.Magnitude < 0.01 then
-			sideVec = Vector3.new(1, 0, 0)
-		else
-			sideVec = sideVec.Unit
-		end
-
-		local halfW = math.min(maxHalfW, (baseW * 0.5) + accumDist * tanErr)
-		widths[i] = halfW * 2
-		leftPts[i] = points[i] - sideVec * halfW
-		rightPts[i] = points[i] + sideVec * halfW
-	end
-
-	for i = 1, segCount do
+	for i = 1, #segs do
 		local p0 = points[i]
 		local p1 = points[i + 1]
 		local delta = p1 - p0
 		local len = delta.Magnitude
-
-		local core = rig.Cores[i]
-		local leftE = rig.LeftEdges[i]
-		local rightE = rig.RightEdges[i]
-
+		local seg = segs[i]
 		if len > 0.04 then
 			local mid = (p0 + p1) * 0.5
-			local segWidth = (widths[i] + widths[i + 1]) * 0.5
-
-			core.Color = glassColor
-			core.Size = Vector3.new(segWidth, ribH, len + 0.12)
-			core.CFrame = CFrame.lookAt(mid, p1, Vector3.yAxis)
-
-			local lDelta = leftPts[i + 1] - leftPts[i]
-			if lDelta.Magnitude > 0.04 then
-				local lMid = (leftPts[i] + leftPts[i + 1]) * 0.5
-				leftE.Color = edgeColor
-				leftE.Size = Vector3.new(lDelta.Magnitude + 0.08, edgeT, edgeT)
-				leftE.CFrame = CFrame.lookAt(lMid, leftPts[i + 1]) * CFrame.Angles(0, math.rad(90), 0)
-			else
-				leftE.CFrame = CFrame.new(0, -100, 0)
-			end
-
-			local rDelta = rightPts[i + 1] - rightPts[i]
-			if rDelta.Magnitude > 0.04 then
-				local rMid = (rightPts[i] + rightPts[i + 1]) * 0.5
-				rightE.Color = edgeColor
-				rightE.Size = Vector3.new(rDelta.Magnitude + 0.08, edgeT, edgeT)
-				rightE.CFrame = CFrame.lookAt(rMid, rightPts[i + 1]) * CFrame.Angles(0, math.rad(90), 0)
-			else
-				rightE.CFrame = CFrame.new(0, -100, 0)
-			end
+			seg.Color = lineColor
+			seg.Size = Vector3.new(len + 0.12, thick, thick)
+			seg.CFrame = CFrame.lookAt(mid, p1) * CFrame.Angles(0, math.rad(90), 0)
 		else
-			core.CFrame = CFrame.new(0, -100, 0)
-			leftE.CFrame = CFrame.new(0, -100, 0)
-			rightE.CFrame = CFrame.new(0, -100, 0)
+			seg.CFrame = CFrame.new(0, -100, 0)
 		end
-	end
-
-	local lTip = leftPts[segCount + 1]
-	local rTip = rightPts[segCount + 1]
-	local tipDelta = rTip - lTip
-	if tipDelta.Magnitude > 0.04 then
-		local tipMid = (lTip + rTip) * 0.5
-		rig.TipBar.Color = edgeColor
-		rig.TipBar.Size = Vector3.new(tipDelta.Magnitude + 0.04, edgeT * 1.45, edgeT * 1.45)
-		rig.TipBar.CFrame = CFrame.lookAt(tipMid, rTip) * CFrame.Angles(0, math.rad(90), 0)
-	else
-		rig.TipBar.CFrame = CFrame.new(0, -100, 0)
 	end
 end
 
@@ -530,7 +378,7 @@ function PlayerController:_releaseShot()
 	end
 
 	local ball = Workspace:FindFirstChild("Football") :: BasePart?
-	local chargeDuration = math.clamp((now - self.ChargeStartTime) / 0.52, 0, 1)
+	local chargeAlpha = self:_getChargeAlpha(now)
 	local camAimDir = self.CameraController:getAimDirection()
 	local flatAim = ShotPhysics.flatUnit(camAimDir)
 	local curveSign = self:_getCurveSign()
@@ -547,7 +395,7 @@ function PlayerController:_releaseShot()
 		self.CameraController:pulseShotLinger(0, true)
 		self.Remotes.Action:FireServer("Shoot", {
 			aimDir = camAimDir,
-			charge = math.max(chargeDuration, 0.72),
+			charge = math.max(chargeAlpha, 0.72),
 			curveSign = 0,
 			isPowerShot = false,
 		})
@@ -562,7 +410,7 @@ function PlayerController:_releaseShot()
 		self.CameraController:pulseShotLinger(0, false)
 		self.Remotes.Action:FireServer("Shoot", {
 			aimDir = camAimDir,
-			charge = chargeDuration,
+			charge = chargeAlpha,
 			curveSign = 0,
 			isPowerShot = false,
 		})
@@ -594,7 +442,7 @@ function PlayerController:_releaseShot()
 
 	self.Remotes.Action:FireServer("Shoot", {
 		aimDir = camAimDir,
-		charge = chargeDuration,
+		charge = chargeAlpha,
 		curveSign = curveSign,
 		isPowerShot = isPower,
 		launchOrigin = launchOrigin,
@@ -972,7 +820,7 @@ function PlayerController:update(dt: number)
 	end
 
 	local moveSpeed = if self.State == "Free" then self.CurrentVel.Magnitude else 0
-	local chargeAlpha = if self.IsChargingShot then math.clamp((now - self.ChargeStartTime) / 0.52, 0, 1) else 0
+	local chargeAlpha = if self.IsChargingShot then self:_getChargeAlpha(now) else 0
 	local curveSign = self:_getCurveSign()
 
 	self.CameraController:setShotPresentation(self.IsChargingShot, curveSign, self.IsPowerShot)
@@ -1034,8 +882,7 @@ function PlayerController:update(dt: number)
 				elseif curveSign ~= 0 then "CurveShot"
 				else "NormalShot"
 			local vel, spin = ShotPhysics.computeShot(camAim, chargeAlpha, shotKind, curveSign)
-			local errorRad = ShotPhysics.computeErrorAngleRad(chargeAlpha, shotKind, moveSpeed)
-			self:_updateTracer(launchOrigin, vel, spin, errorRad, shotKind)
+			self:_updateTracer(launchOrigin, vel, spin, shotKind)
 		else
 			self:_hideTracer()
 		end
