@@ -3,7 +3,7 @@
 -- Scaled for ~6.8-stud lean athletic footballers, balanced GK, mouse-pitch-
 -- controlled elevation (decoupled from power meter), upward-biased ShotError,
 -- Ctrl camera lock toggle, airborne skill pops, dummy ball possession, and
--- straight end-fading trajectory line.
+-- always-visible trajectory line that overlays cleanly over the player/world.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -115,10 +115,10 @@ local Config = {
 	-- Elevation (Y component) is driven by mouse look (aimUnit.Y) rather than charge power!
 	Actions = {
 		ChargeFillTime = 1.05,
-		GroundAimPitchDeg = -6, -- Looking at or below this pitch keeps shots rolling/skimming on the turf
-		MaxAimPitchDeg = 28, -- Looking up toward this pitch lifts shots smoothly into the air
-		MinElevation = 0.0, -- Grounded / turf-skimming elevation when aiming downward
-		MaxElevation = 0.46, -- High lofted arc when aiming upward with mouse
+		GroundAimPitchDeg = -6,
+		MaxAimPitchDeg = 28,
+		MinElevation = 0.0,
+		MaxElevation = 0.46,
 
 		NormalShot = {
 			Range = 8.4,
@@ -239,12 +239,14 @@ local Config = {
 		GoalResetDelay = 3.0,
 	},
 
+	-- Straight, solid-feeling opaque trajectory line with constant thickness,
+	-- smooth end-fade, and player-overlay visibility whenever aiming/shooting.
 	Tracer = {
-		PreviewDuration = 0.46,
-		SegmentCount = 18,
-		Thickness = 0.18,
+		PreviewDuration = 0.52,
+		SegmentCount = 20,
+		Thickness = 0.22,
 		StartTransparency = 0,
-		EndTransparency = 0.88,
+		EndTransparency = 0.85,
 	},
 }
 

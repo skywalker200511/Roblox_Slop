@@ -1,8 +1,8 @@
 --!strict
 -- Agile arcade football player movement with snappy 180-degree pivots,
 -- stamina/sprint, zero-lag leading-foot ball possession, Q/E curve toggles,
--- LMB+RMB Power Shot, straight opaque trajectory line that fades smoothly at
--- the end without widening, slower deliberate power-bar timing, and recovery.
+-- LMB+RMB Power Shot, trajectory line that overlays cleanly over the player
+-- with constant thickness and end-fade, slower power-bar timing, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -68,6 +68,7 @@ local function createClientVisuals(): (Part, Part, { Part })
 	possRing.Transparency = 1
 	possRing.Parent = container
 
+	-- Straight, constant-thickness opaque trajectory line that fades smoothly at the end
 	local tracerFolder = Instance.new("Folder")
 	tracerFolder.Name = "ShotTracer"
 	tracerFolder.Parent = container
@@ -217,6 +218,8 @@ function PlayerController:_hideTracer()
 	end
 end
 
+-- Renders a straight, constant-thickness opaque line from the player/ball overlay
+-- forward along the shot path, fading smoothly toward the end.
 function PlayerController:_updateTracer(origin: Vector3, velocity: Vector3, spin: Vector3, shotKind: string)
 	self.TracerVisible = true
 	local segs = self.TracerSegments
@@ -243,7 +246,7 @@ function PlayerController:_updateTracer(origin: Vector3, velocity: Vector3, spin
 		if len > 0.04 then
 			local mid = (p0 + p1) * 0.5
 			seg.Color = lineColor
-			seg.Size = Vector3.new(len + 0.12, thick, thick)
+			seg.Size = Vector3.new(len + 0.14, thick, thick)
 			seg.CFrame = CFrame.lookAt(mid, p1) * CFrame.Angles(0, math.rad(90), 0)
 		else
 			seg.CFrame = CFrame.new(0, -100, 0)
@@ -867,8 +870,7 @@ function PlayerController:update(dt: number)
 			self.PossessionRing.Transparency = 1
 		end
 
-		local canShootBall = hasBall or (ball.Position - root.Position).Magnitude <= Config.Actions.PowerShot.Range
-		if self.IsChargingShot and self.State == "Free" and canShootBall then
+		if self.IsChargingShot and self.State == "Free" then
 			local camAim = self.CameraController:getAimDirection()
 			local launchOrigin = if hasBall
 				then ShotPhysics.computeLaunchOrigin(root.Position, camAim)
