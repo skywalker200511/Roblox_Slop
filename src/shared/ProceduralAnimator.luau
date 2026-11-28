@@ -1,6 +1,9 @@
 --!strict
--- Smooth 60Hz procedural Motor6D animation engine for connected athletic
--- footballer rigs (Player, Goalkeeper, and Practice Opponent).
+-- Smooth 60Hz procedural Motor6D animation engine + physical ragdoll toggle
+-- for connected athletic footballer rigs (Player, Goalkeeper, and Opponent).
+-- When entering Fall / Launched / LandRoll, Motor6Ds release and physical
+-- BallSocketConstraints + limb collisions activate so head, arms, and legs
+-- flop and tumble physically, then re-engage cleanly on recovery.
 
 local ProceduralAnimator = {}
 ProceduralAnimator.__index = ProceduralAnimator
@@ -22,7 +25,25 @@ local JOINT_NAMES = {
 	"RightKnee",
 }
 
+-- Individual limb & head parts that can collide physically during ragdoll
+local RAGDOLL_LIMB_NAMES = {
+	"Head",
+	"UpperTorso",
+	"LeftUpperArm",
+	"LeftLowerArm",
+	"RightUpperArm",
+	"RightLowerArm",
+	"LeftUpperLeg",
+	"LeftLowerLeg",
+	"RightUpperLeg",
+	"RightLowerLeg",
+}
+
 local ZERO_CF = CFrame.new()
+
+local function isRagdollState(animState: string): boolean
+	return animState == "Fall" or animState == "Launched" or animState == "LandRoll"
+end
 
 local function rad(deg: number): number
 	return math.rad(deg)
@@ -69,6 +90,9 @@ function ProceduralAnimator.new(character: Model)
 	self.Joints = {} :: JointMap
 	self.RestC0 = {} :: PoseTable
 	self.CurrentPose = {} :: PoseTable
+	self.RagdollSockets = {} :: { BallSocketConstraint }
+	self.RagdollLimbs = {} :: { BasePart }
+	self.IsRagdolled = false
 	self.RunPhase = 0
 	self.DribbleTapTimer = 0
 	self.DribbleFootSide = 1
@@ -78,10 +102,68 @@ function ProceduralAnimator.new(character: Model)
 			self.Joints[desc.Name] = desc
 			self.RestC0[desc.Name] = desc.C0
 			self.CurrentPose[desc.Name] = ZERO_CF
+		elseif desc:IsA("BallSocketConstraint") and desc.Name:match("^Ragdoll_") then
+			table.insert(self.RagdollSockets, desc)
+		end
+	end
+
+	for _, limbName in RAGDOLL_LIMB_NAMES do
+		local part = character:FindFirstChild(limbName)
+		if part and part:IsA("BasePart") then
+			part.CustomPhysicalProperties = PhysicalProperties.new(0.75, 0.35, 0.12, 1, 1)
+			table.insert(self.RagdollLimbs, part)
 		end
 	end
 
 	return self
+end
+
+function ProceduralAnimator:_setRagdollEnabled(enabled: boolean)
+	if self.IsRagdolled == enabled then
+		return
+	end
+	self.IsRagdolled = enabled
+
+	local hum = self.Character:FindFirstChildOfClass("Humanoid")
+	if hum then
+		pcall(function()
+			hum:ChangeState(if enabled then Enum.HumanoidStateType.Physics else Enum.HumanoidStateType.Running)
+		end)
+	end
+
+	-- Enable or disable physical BallSocketConstraints on neck, waist, shoulders, elbows, hips, and knees
+	for _, socket in self.RagdollSockets do
+		socket.Enabled = enabled
+	end
+
+	-- Release or re-engage Motor6D joints (keep RootJoint intact so root stays anchored/controlled cleanly)
+	for name, joint in self.Joints do
+		if name ~= "RootJoint" then
+			joint.Enabled = not enabled
+			if not enabled then
+				local rest = self.RestC0[name]
+				if rest then
+					self.CurrentPose[name] = ZERO_CF
+					joint.C0 = rest
+				end
+			end
+		end
+	end
+
+	-- Enable individual limb & head collisions during ragdoll so limbs hit ground & tumble
+	for _, limb in self.RagdollLimbs do
+		limb.CanCollide = enabled
+		if enabled then
+			local spinJitter = Vector3.new(
+				(math.random() - 0.5) * 14,
+				(math.random() - 0.5) * 14,
+				(math.random() - 0.5) * 14
+			)
+			limb.AssemblyAngularVelocity += spinJitter
+		else
+			limb.AssemblyAngularVelocity = Vector3.zero
+		end
+	end
 end
 
 function ProceduralAnimator:triggerDribbleTap()
@@ -536,89 +618,6 @@ local function buildActionPose(state: string, elapsed: number, animDir: number):
 				},
 			},
 		}, elapsed)
-	elseif state == "Fall" then
-		return evalSequence({
-			{
-				t = 0.0,
-				pose = {
-					RootJoint = CFrame.new(0, -2.05, 0) * CFrame.Angles(rad(74), 0, rad(46)),
-					Waist = CFrame.Angles(rad(-20), 0, rad(-16)),
-					Neck = CFrame.Angles(rad(-22), 0, 0),
-					LeftHip = CFrame.Angles(rad(50), 0, rad(-12)),
-					LeftKnee = CFrame.Angles(rad(-92), 0, 0),
-					RightHip = CFrame.Angles(rad(64), 0, rad(12)),
-					RightKnee = CFrame.Angles(rad(-80), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(54), 0, rad(-36)),
-					RightShoulder = CFrame.Angles(rad(54), 0, rad(36)),
-					LeftElbow = CFrame.Angles(rad(64), 0, 0),
-					RightElbow = CFrame.Angles(rad(64), 0, 0),
-				},
-			},
-			{
-				t = 0.26,
-				pose = {
-					RootJoint = CFrame.new(0, -1.85, 0) * CFrame.Angles(rad(18), 0, rad(14)),
-					Waist = CFrame.Angles(rad(-30), 0, 0),
-					LeftHip = CFrame.Angles(rad(68), 0, rad(-8)),
-					LeftKnee = CFrame.Angles(rad(-102), 0, 0),
-					RightHip = CFrame.Angles(rad(58), 0, rad(8)),
-					RightKnee = CFrame.Angles(rad(-94), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(70), 0, rad(-20)),
-					RightShoulder = CFrame.Angles(rad(70), 0, rad(20)),
-					LeftElbow = CFrame.Angles(rad(44), 0, 0),
-					RightElbow = CFrame.Angles(rad(44), 0, 0),
-				},
-			},
-		}, elapsed)
-	elseif state == "Launched" then
-		local wobble = math.sin(elapsed * 15) * 8
-		return {
-			RootJoint = CFrame.new(0, 0.2, 0) * CFrame.Angles(rad(48 + wobble * 0.5), rad(wobble), rad(14)),
-			Waist = CFrame.Angles(rad(14), 0, rad(-6)),
-			Neck = CFrame.Angles(rad(-16), 0, 0),
-			LeftHip = CFrame.Angles(rad(38 + wobble), 0, rad(-14)),
-			LeftKnee = CFrame.Angles(rad(-70), 0, 0),
-			RightHip = CFrame.Angles(rad(26 - wobble), 0, rad(14)),
-			RightKnee = CFrame.Angles(rad(-60), 0, 0),
-			LeftShoulder = CFrame.Angles(rad(86), 0, rad(-56)),
-			LeftElbow = CFrame.Angles(rad(36), 0, 0),
-			RightShoulder = CFrame.Angles(rad(78), 0, rad(56)),
-			RightElbow = CFrame.Angles(rad(36), 0, 0),
-		}
-	elseif state == "LandRoll" then
-		return evalSequence({
-			{
-				t = 0.0,
-				pose = {
-					RootJoint = CFrame.new(0, -1.95, 0) * CFrame.Angles(rad(78), 0, rad(18)),
-					Waist = CFrame.Angles(rad(-24), 0, 0),
-					Neck = CFrame.Angles(rad(-24), 0, 0),
-					LeftHip = CFrame.Angles(rad(78), 0, rad(-10)),
-					LeftKnee = CFrame.Angles(rad(-106), 0, 0),
-					RightHip = CFrame.Angles(rad(78), 0, rad(10)),
-					RightKnee = CFrame.Angles(rad(-106), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(72), 0, rad(-28)),
-					RightShoulder = CFrame.Angles(rad(72), 0, rad(28)),
-					LeftElbow = CFrame.Angles(rad(78), 0, 0),
-					RightElbow = CFrame.Angles(rad(78), 0, 0),
-				},
-			},
-			{
-				t = 0.30,
-				pose = {
-					RootJoint = CFrame.new(0, -1.65, 0) * CFrame.Angles(rad(-38), 0, 0),
-					Waist = CFrame.Angles(rad(-28), 0, 0),
-					LeftHip = CFrame.Angles(rad(70), 0, rad(-8)),
-					LeftKnee = CFrame.Angles(rad(-102), 0, 0),
-					RightHip = CFrame.Angles(rad(48), 0, rad(8)),
-					RightKnee = CFrame.Angles(rad(-92), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(78), 0, rad(-16)),
-					RightShoulder = CFrame.Angles(rad(78), 0, rad(16)),
-					LeftElbow = CFrame.Angles(rad(32), 0, 0),
-					RightElbow = CFrame.Angles(rad(32), 0, 0),
-				},
-			},
-		}, elapsed)
 	elseif state == "StandUp" then
 		return evalSequence({
 			{
@@ -792,6 +791,19 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 	local isSprinting = (char:GetAttribute("IsSprinting") :: boolean?) or false
 	local isGK = (char:GetAttribute("IsGoalkeeper") :: boolean?) or false
 	local chargeAlpha = (char:GetAttribute("ChargeAlpha") :: number?) or 0
+
+	local shouldRagdoll = isRagdollState(animState)
+	self:_setRagdollEnabled(shouldRagdoll)
+
+	if shouldRagdoll then
+		-- Keep RootJoint neutral while BallSocketConstraints + limb physics drive the ragdoll
+		local rootJoint = self.Joints["RootJoint"]
+		local rootRest = self.RestC0["RootJoint"]
+		if rootJoint and rootRest then
+			rootJoint.C0 = rootRest
+		end
+		return
+	end
 
 	local horizSpeed = (char:GetAttribute("MoveSpeed") :: number?)
 	if horizSpeed == nil then

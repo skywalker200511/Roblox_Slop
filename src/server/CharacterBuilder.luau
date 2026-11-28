@@ -1,7 +1,8 @@
 --!strict
 -- Builds a coherent, lean ~6.8-stud athletic footballer rig with securely
--- seated shoulder, hip, elbow, knee, and neck joints plus PBR Fabric jerseys,
--- Leather boots/gloves, and high-res 512x512 jersey numbers.
+-- seated shoulder, hip, elbow, knee, and neck joints plus paired
+-- BallSocketConstraints so individual limbs and head can ragdoll physically
+-- while keeping motor joints active during normal locomotion & action poses.
 
 local PhysicsService = game:GetService("PhysicsService")
 
@@ -148,6 +149,41 @@ local function createMotor(name: string, part0: BasePart, part1: BasePart, c0: C
 	return m
 end
 
+local function createRagdollJoint(
+	name: string,
+	part0: BasePart,
+	part1: BasePart,
+	c0: CFrame,
+	c1: CFrame,
+	upperAngleDeg: number,
+	twistAngleDeg: number
+): BallSocketConstraint
+	local att0 = Instance.new("Attachment")
+	att0.Name = name .. "Att0"
+	att0.CFrame = c0
+	att0.Parent = part0
+
+	local att1 = Instance.new("Attachment")
+	att1.Name = name .. "Att1"
+	att1.CFrame = c1
+	att1.Parent = part1
+
+	local socket = Instance.new("BallSocketConstraint")
+	socket.Name = "Ragdoll_" .. name
+	socket.Attachment0 = att0
+	socket.Attachment1 = att1
+	socket.LimitsEnabled = true
+	socket.UpperAngle = upperAngleDeg
+	socket.TwistLimitsEnabled = true
+	socket.TwistLowerAngle = -twistAngleDeg
+	socket.TwistUpperAngle = twistAngleDeg
+	socket.Restitution = 0.08
+	socket.Enabled = false -- Turned on dynamically during ragdoll states
+	socket.Parent = part0
+
+	return socket
+end
+
 local function attachMovementVFX(root: BasePart)
 	local footAttachment = Instance.new("Attachment")
 	footAttachment.Name = "FootVFXAttachment"
@@ -285,19 +321,31 @@ function CharacterBuilder.createRig(name: string, isGoalkeeper: boolean, spawnCF
 	weldVisual(head, "LeftEye", Vector3.new(0.15, 0.19, 0.11), CFrame.new(-0.23, 0.06, -0.52), Color3.fromRGB(22, 26, 34), Enum.PartType.Ball)
 	weldVisual(head, "RightEye", Vector3.new(0.15, 0.19, 0.11), CFrame.new(0.23, 0.06, -0.52), Color3.fromRGB(22, 26, 34), Enum.PartType.Ball)
 
+	-- Active Motor6Ds for normal animation + matching BallSocketConstraints for ragdoll
 	createMotor("RootJoint", root, lowerTorso, CFrame.new(0, -0.22, 0), CFrame.new(0, 0, 0))
-	createMotor("Waist", lowerTorso, upperTorso, CFrame.new(0, 0.34, 0), CFrame.new(0, -0.70, 0))
-	createMotor("Neck", upperTorso, head, CFrame.new(0, 0.78, 0), CFrame.new(0, -0.54, 0))
+	local mWaist = createMotor("Waist", lowerTorso, upperTorso, CFrame.new(0, 0.34, 0), CFrame.new(0, -0.70, 0))
+	local mNeck = createMotor("Neck", upperTorso, head, CFrame.new(0, 0.78, 0), CFrame.new(0, -0.54, 0))
 
-	createMotor("LeftShoulder", upperTorso, leftUpperArm, CFrame.new(-0.88, 0.52, 0), CFrame.new(0, 0.54, 0))
-	createMotor("LeftElbow", leftUpperArm, leftLowerArm, CFrame.new(0, -0.56, 0), CFrame.new(0, 0.52, 0))
-	createMotor("RightShoulder", upperTorso, rightUpperArm, CFrame.new(0.88, 0.52, 0), CFrame.new(0, 0.54, 0))
-	createMotor("RightElbow", rightUpperArm, rightLowerArm, CFrame.new(0, -0.56, 0), CFrame.new(0, 0.52, 0))
+	local mLShoulder = createMotor("LeftShoulder", upperTorso, leftUpperArm, CFrame.new(-0.88, 0.52, 0), CFrame.new(0, 0.54, 0))
+	local mLElbow = createMotor("LeftElbow", leftUpperArm, leftLowerArm, CFrame.new(0, -0.56, 0), CFrame.new(0, 0.52, 0))
+	local mRShoulder = createMotor("RightShoulder", upperTorso, rightUpperArm, CFrame.new(0.88, 0.52, 0), CFrame.new(0, 0.54, 0))
+	local mRElbow = createMotor("RightElbow", rightUpperArm, rightLowerArm, CFrame.new(0, -0.56, 0), CFrame.new(0, 0.52, 0))
 
-	createMotor("LeftHip", lowerTorso, leftUpperLeg, CFrame.new(-0.38, -0.22, 0), CFrame.new(0, 0.68, 0))
-	createMotor("LeftKnee", leftUpperLeg, leftLowerLeg, CFrame.new(0, -0.74, 0), CFrame.new(0, 0.68, 0))
-	createMotor("RightHip", lowerTorso, rightUpperLeg, CFrame.new(0.38, -0.22, 0), CFrame.new(0, 0.68, 0))
-	createMotor("RightKnee", rightUpperLeg, rightLowerLeg, CFrame.new(0, -0.74, 0), CFrame.new(0, 0.68, 0))
+	local mLHip = createMotor("LeftHip", lowerTorso, leftUpperLeg, CFrame.new(-0.38, -0.22, 0), CFrame.new(0, 0.68, 0))
+	local mLKnee = createMotor("LeftKnee", leftUpperLeg, leftLowerLeg, CFrame.new(0, -0.74, 0), CFrame.new(0, 0.68, 0))
+	local mRHip = createMotor("RightHip", lowerTorso, rightUpperLeg, CFrame.new(0.38, -0.22, 0), CFrame.new(0, 0.68, 0))
+	local mRKnee = createMotor("RightKnee", rightUpperLeg, rightLowerLeg, CFrame.new(0, -0.74, 0), CFrame.new(0, 0.68, 0))
+
+	createRagdollJoint("Waist", mWaist.Part0 :: BasePart, mWaist.Part1 :: BasePart, mWaist.C0, mWaist.C1, 35, 25)
+	createRagdollJoint("Neck", mNeck.Part0 :: BasePart, mNeck.Part1 :: BasePart, mNeck.C0, mNeck.C1, 45, 35)
+	createRagdollJoint("LeftShoulder", mLShoulder.Part0 :: BasePart, mLShoulder.Part1 :: BasePart, mLShoulder.C0, mLShoulder.C1, 85, 55)
+	createRagdollJoint("LeftElbow", mLElbow.Part0 :: BasePart, mLElbow.Part1 :: BasePart, mLElbow.C0, mLElbow.C1, 75, 20)
+	createRagdollJoint("RightShoulder", mRShoulder.Part0 :: BasePart, mRShoulder.Part1 :: BasePart, mRShoulder.C0, mRShoulder.C1, 85, 55)
+	createRagdollJoint("RightElbow", mRElbow.Part0 :: BasePart, mRElbow.Part1 :: BasePart, mRElbow.C0, mRElbow.C1, 75, 20)
+	createRagdollJoint("LeftHip", mLHip.Part0 :: BasePart, mLHip.Part1 :: BasePart, mLHip.C0, mLHip.C1, 75, 35)
+	createRagdollJoint("LeftKnee", mLKnee.Part0 :: BasePart, mLKnee.Part1 :: BasePart, mLKnee.C0, mLKnee.C1, 85, 15)
+	createRagdollJoint("RightHip", mRHip.Part0 :: BasePart, mRHip.Part1 :: BasePart, mRHip.C0, mRHip.C1, 75, 35)
+	createRagdollJoint("RightKnee", mRKnee.Part0 :: BasePart, mRKnee.Part1 :: BasePart, mRKnee.C0, mRKnee.C1, 85, 15)
 
 	local humanoid = Instance.new("Humanoid")
 	humanoid.Name = "Humanoid"
