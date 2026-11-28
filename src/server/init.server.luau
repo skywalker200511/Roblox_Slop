@@ -1,9 +1,9 @@
 --!strict
 -- Server entry point:
--- 1. Clears legacy scene objects & builds the bright cartoon-sports stadium
+-- 1. Clears legacy scene objects & builds the mellow, complete football stadium
 -- 2. Sets up shared RemoteEvents for authoritative gameplay
--- 3. Spawns the rounded ~7-stud athletic footballer, football, and test goalkeeper
--- 4. Drives physics, explicit possession, mouse-aimed shots, tackles, keeper, and scoring
+-- 3. Spawns the connected athletic footballer, 32-panel ball, goalkeeper, and tackle opponent
+-- 4. Drives physics, possession, Q/E curved & straight shots, tackles, keeper, opponent, and scoring
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -14,6 +14,7 @@ local CharacterBuilder = require(script.CharacterBuilder)
 local Config = require(ReplicatedStorage.Shared.Config)
 local GoalManager = require(script.GoalManager)
 local GoalkeeperController = require(script.GoalkeeperController)
+local OpponentController = require(script.OpponentController)
 local PitchBuilder = require(script.PitchBuilder)
 
 Players.CharacterAutoLoads = false
@@ -55,12 +56,14 @@ end
 
 local ballController = BallController.new(sendFeedback, triggerPlayerLaunch)
 local gkController = GoalkeeperController.new(ballController, sendFeedback)
+local opponentController = OpponentController.new(sendFeedback)
 
-local activeSlides: { [Player]: { endTime: number, dir: Vector3, hitBall: boolean } } = {}
+local activeSlides: { [Player]: { endTime: number, dir: Vector3, hitBall: boolean, hitOpponent: boolean } } = {}
 
 local function resetPlay()
 	ballController:reset(Config.Ball.SpawnPos)
 	gkController:reset()
+	opponentController:reset()
 
 	for _, player in Players:GetPlayers() do
 		local char = player.Character
@@ -101,7 +104,7 @@ local function spawnFootballer(player: Player)
 	end
 
 	local spawnCF = CFrame.lookAt(Config.Ball.PlayerKickoffPos, Config.Ball.SpawnPos)
-	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF)
+	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player")
 	rig.Parent = workspace
 	player.Character = rig
 
@@ -194,34 +197,26 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		return
 	end
 
-	-- Full 3D mouse-look aim direction sent by camera controller
 	local aimDir = if typeof(data.aimDir) == "Vector3" and data.aimDir.Magnitude > 0.001
 		then data.aimDir.Unit
 		else root.CFrame.LookVector
 	local charge = if typeof(data.charge) == "number" then math.clamp(data.charge, 0, 1) else 0.5
 
-	if actionName == "NormalShot" then
+	if actionName == "Shoot" then
+		-- Check airborne volley/bicycle first
 		local aerialKind = ballController:evaluateAerialKick(player, root)
 		if aerialKind then
 			ballController:performAerialKick(root, aimDir, charge, aerialKind)
 			return
 		end
 
-		task.delay(Config.Actions.NormalShot.WindupTime, function()
-			if root and root.Parent then
-				ballController:performNormalShot(player, root, aimDir, charge)
-			end
-		end)
-	elseif actionName == "CurveShot" then
-		local curveSign = if typeof(data.curveSign) == "number" then math.clamp(data.curveSign, -1, 1) else 0
-		task.delay(Config.Actions.CurveShot.WindupTime, function()
-			if root and root.Parent then
-				local ok = ballController:performCurveShot(player, root, aimDir, charge, curveSign)
-				if ok then
-					sendFeedback(if curveSign < 0 then "CURVE LEFT!" elseif curveSign > 0 then "CURVE RIGHT!" else "CURVE SHOT!", "Info")
-				end
-			end
-		end)
+		-- Launch immediately with zero delay drift so real ball path matches preview endpoint
+		local curveSign = if typeof(data.curveSign) == "number" then math.clamp(math.round(data.curveSign), -1, 1) else 0
+		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
+		local ok, shotKind = ballController:performShot(player, root, aimDir, charge, curveSign, launchOrigin)
+		if ok and shotKind == "CurveShot" then
+			sendFeedback(if curveSign < 0 then "CURVE LEFT!" else "CURVE RIGHT!", "Info")
+		end
 	elseif actionName == "RainbowFlick" then
 		local ok, reason = ballController:performRainbowFlick(player, root, aimDir)
 		if ok then
@@ -230,8 +225,9 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 			FeedbackRemote:FireClient(player, reason, "Miss")
 		end
 	elseif actionName == "StandingTackle" then
-		local hit = ballController:performStandingTackle(player, root, aimDir)
-		if hit then
+		local hitOpp = opponentController:tryHitByTackle(root, aimDir, false)
+		local hitBall = ballController:performStandingTackle(player, root, aimDir)
+		if hitBall and not hitOpp then
 			sendFeedback("POKE TACKLE!", "Info")
 		end
 	elseif actionName == "SlideTackle" then
@@ -239,9 +235,9 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 			endTime = os.clock() + Config.Actions.SlideTackle.SlideDuration,
 			dir = aimDir,
 			hitBall = false,
+			hitOpponent = false,
 		}
 	elseif actionName == "TestLaunch" then
-		-- If possessing the ball during a test launch, pop the ball loose cleanly
 		if ballController.Owner == player then
 			ballController:dispossess(aimDir, 24, 0.25)
 		end
@@ -258,12 +254,23 @@ RunService.Heartbeat:Connect(function(dt: number)
 	for player, slide in activeSlides do
 		if now >= slide.endTime then
 			activeSlides[player] = nil
-		elseif not slide.hitBall then
+		else
 			local char = player.Character
 			local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-			if root and ballController:performSlideTackleTouch(player, root, slide.dir) then
-				slide.hitBall = true
-				sendFeedback("SLIDE TACKLE!", "Info")
+			if root then
+				if not slide.hitOpponent then
+					if opponentController:tryHitByTackle(root, slide.dir, true) then
+						slide.hitOpponent = true
+					end
+				end
+				if not slide.hitBall then
+					if ballController:performSlideTackleTouch(player, root, slide.dir) then
+						slide.hitBall = true
+						if not slide.hitOpponent then
+							sendFeedback("SLIDE TACKLE!", "Info")
+						end
+					end
+				end
 			end
 		end
 	end
@@ -273,6 +280,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 	end)
 
 	gkController:step(clampedDt)
+	opponentController:step(clampedDt, playerList)
 	goalManager:step(clampedDt)
 
 	if (now - lastTimerBroadcast) >= 0.5 then
