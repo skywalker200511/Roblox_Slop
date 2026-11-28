@@ -1,44 +1,44 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- All proportions are scaled consistently in Roblox studs for a close
--- third-person / first-person Roblox camera with mellow, natural daylight.
+-- Scaled for a larger stadium/pitch, smooth gliding low-gravity ball flight,
+-- readable shot speeds, Power Shots (LMB+RMB), and dynamic shot camera framing.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
 
-	-- Pitch and goal geometry (in studs; pitch top surface sits at Y = 0)
+	-- Expanded pitch and goal geometry (in studs; pitch top surface sits at Y = 0)
 	Pitch = {
-		Length = 300, -- Z runs from -150 (Away/Target Goal) to +150 (Home Goal)
-		Width = 196, -- X runs from -98 to +98
-		ApronPadding = 34,
-		LineWidth = 0.9,
-		CenterCircleRadius = 28,
-		PenaltyBoxWidth = 104,
-		PenaltyBoxDepth = 46,
-		GoalBoxWidth = 54,
-		GoalBoxDepth = 18,
-		PenaltySpotDistance = 32,
-		PenaltyArcRadius = 24,
-		CornerArcRadius = 6.0,
+		Length = 380, -- Z runs from -190 (Away/Target Goal) to +190 (Home Goal)
+		Width = 248, -- X runs from -124 to +124
+		ApronPadding = 42,
+		LineWidth = 1.0,
+		CenterCircleRadius = 34,
+		PenaltyBoxWidth = 126,
+		PenaltyBoxDepth = 56,
+		GoalBoxWidth = 64,
+		GoalBoxDepth = 22,
+		PenaltySpotDistance = 38,
+		PenaltyArcRadius = 28,
+		CornerArcRadius = 7.0,
 	},
 
 	Goal = {
-		Width = 34,
-		Height = 13.5,
-		Depth = 11.5,
-		PostThickness = 0.88,
-		AwayGoalZ = -150,
-		HomeGoalZ = 150,
+		Width = 38,
+		Height = 14.5,
+		Depth = 12.5,
+		PostThickness = 0.92,
+		AwayGoalZ = -190, -- Primary attack target for single-player practice
+		HomeGoalZ = 190,
 	},
 
-	-- Close Roblox third-person & first-person camera tuning
+	-- Close Roblox third-person & first-person camera tuning + dynamic shot framing
 	Camera = {
-		DefaultDistance = 12.2,
+		DefaultDistance = 12.6,
 		MinThirdPersonDistance = 7.5,
-		MaxThirdPersonDistance = 18.5,
+		MaxThirdPersonDistance = 19.0,
 		FirstPersonThreshold = 2.0,
 		FocusHeight = 2.05,
-		ShoulderOffset = 0.82,
+		ShoulderOffset = 0.80,
 		FirstPersonEyeHeight = 2.38,
 		DefaultPitchDeg = -8,
 		MinPitchDeg = -28,
@@ -46,90 +46,113 @@ local Config = {
 		MouseSensitivity = 0.24,
 		FollowSmoothness = 18,
 		FieldOfView = 72,
+
+		-- Shot zoom-in & curve camera shift/angle
+		ShotZoomIn = 2.6, -- Smoothly zooms closer while preparing a shot
+		PowerShotZoomIn = 3.8, -- Extra cinematic zoom on LMB + RMB Power Shot
+		ShotFovDelta = -5.5,
+		PowerShotFovDelta = -9.5,
+		CurveIdleShift = 1.45, -- Subtle lateral camera shift when Q/E curve is toggled
+		CurveShootShift = 2.9, -- Stronger lateral shift in curve direction while shooting
+		CurveIdleRollDeg = 2.2, -- Subtle stylish angle when curve is selected
+		CurveShootRollDeg = 5.0, -- Pronounced shot angle while charging a curve shot
 	},
 
 	-- Player movement and stamina tuning (~6.8-stud lean athletic footballer)
 	Movement = {
-		WalkSpeed = 24,
-		SprintSpeed = 36,
+		WalkSpeed = 26,
+		SprintSpeed = 40,
 		DribbleSpeedMultiplier = 0.95,
-		Acceleration = 120,
-		Deceleration = 105,
+		Acceleration = 125,
+		Deceleration = 108,
 		TurnResponsiveness = 17,
 		MaxStamina = 100,
-		StaminaDrainPerSec = 26,
-		StaminaRegenPerSec = 24,
-		StaminaExhaustCooldown = 1.05,
+		StaminaDrainPerSec = 24,
+		StaminaRegenPerSec = 25,
+		StaminaExhaustCooldown = 1.0,
 		JumpPower = 48,
 	},
 
-	-- Realistic football size, responsive weight, and tight foot-attached possession
+	-- Gliding, lighter football physics & tight foot-attached possession
 	Ball = {
-		Radius = 0.85, -- 1.7-stud diameter: believable football size next to cleats
+		Radius = 0.85, -- 1.7-stud believable football size next to cleats
 		SpawnPos = Vector3.new(0, 0.88, 0),
-		PlayerKickoffPos = Vector3.new(0, 3.65, 22),
-		AirDrag = 0.14, -- Crisp, responsive flight that carries cleanly to the preview endpoint
-		GroundDrag = 0.95,
-		MagnusStrength = 0.82, -- Smooth, controlled lateral bend
-		SpinDecayAir = 0.22,
-		SpinDecayGround = 2.5,
+		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
+		GravityScale = 0.26, -- Reduces effective gravity to ~26% so shots glide smoothly instead of dropping fast
+		AirDrag = 0.08, -- Low air drag for smooth gliding flight
+		GroundDrag = 0.82,
+		MagnusStrength = 0.88, -- Smooth, visible lateral bend
+		SpinDecayAir = 0.16,
+		SpinDecayGround = 2.4,
 
 		-- Explicit player possession parameters (tight leading-foot tracking)
-		ClaimRange = 5.2,
+		ClaimRange = 5.4,
 		ClaimMaxHeight = 3.4,
-		ClaimMaxSpeed = 76,
-		FootLeadForward = 2.05, -- Directly beside the leading foot, never trailing behind
+		ClaimMaxSpeed = 68,
+		FootLeadForward = 2.05,
 		FootSideOffset = 0.45,
 		PossessionDribbleTapInterval = 0.20,
 		BodyDeflectRadius = 2.2,
 	},
 
-	-- Shooting and skill tuning (Normal & Curve share exact ShotPhysics math)
+	-- Shooting and skill tuning (slower, gliding readable ball speeds + Power Shot)
 	Actions = {
 		NormalShot = {
-			Range = 8.0,
-			MinPower = 104,
-			MaxPower = 166,
-			BaseLift = 0.16,
-			ChargeLiftBonus = 0.10,
+			Range = 8.4,
+			MinPower = 60,
+			MaxPower = 94,
+			BaseLift = 0.20,
+			ChargeLiftBonus = 0.08,
 			Cooldown = 0.34,
 		},
 
 		CurveShot = {
-			Range = 8.2,
-			MinPower = 94,
-			MaxPower = 148,
-			BaseLift = 0.19,
-			ChargeLiftBonus = 0.10,
-			SpinAmount = 42, -- Controlled, predictable curve without wobble
-			CounterAimOffset = 0.13,
+			Range = 8.6,
+			MinPower = 54,
+			MaxPower = 84, -- Slower gliding speed so the curve arc is dramatic and readable
+			BaseLift = 0.22,
+			ChargeLiftBonus = 0.08,
+			SpinAmount = 34,
+			CounterAimOffset = 0.16,
 			Cooldown = 0.40,
 		},
 
+		-- LMB + RMB together: scorching driven Power Shot
+		PowerShot = {
+			Range = 8.8,
+			MinPower = 92,
+			MaxPower = 128,
+			BaseLift = 0.14,
+			ChargeLiftBonus = 0.06,
+			SpinAmount = 22, -- Optional subtle bend if Q/E is also toggled
+			CounterAimOffset = 0.08,
+			Cooldown = 0.48,
+		},
+
 		RainbowFlick = {
-			Range = 7.2,
+			Range = 7.4,
 			MaxGroundBallY = 3.4,
-			UpwardVelocity = 40,
-			ForwardVelocity = 27,
-			Backspin = 18,
+			UpwardVelocity = 23, -- Tuned for gliding GravityScale = 0.26 (~6-stud smooth arc)
+			ForwardVelocity = 22,
+			Backspin = 14,
 			Cooldown = 0.60,
 		},
 
 		Volley = {
-			Range = 10.8,
-			MinBallY = 2.6,
-			MaxBallY = 11.2,
-			MinPower = 108,
-			MaxPower = 164,
-			Lift = 0.13,
+			Range = 11.2,
+			MinBallY = 2.5,
+			MaxBallY = 11.5,
+			MinPower = 72,
+			MaxPower = 104,
+			Lift = 0.15,
 			RecoveryTime = 0.38,
 		},
 
 		BicycleKick = {
-			Range = 11.8,
-			MinBallY = 4.0,
+			Range = 12.2,
+			MinBallY = 3.8,
 			MaxBallY = 13.5,
-			Power = 168,
+			Power = 112,
 			Lift = 0.17,
 			RecoveryTime = 0.68,
 		},
@@ -137,8 +160,8 @@ local Config = {
 		StandingTackle = {
 			Range = 8.8,
 			OpponentHitRange = 9.5,
-			PokePower = 66,
-			Lift = 0.14,
+			PokePower = 52,
+			Lift = 0.12,
 			LungeSpeed = 28,
 			ActiveTime = 0.18,
 			RecoveryTime = 0.28,
@@ -147,9 +170,9 @@ local Config = {
 		SlideTackle = {
 			Range = 9.2,
 			OpponentHitRange = 10.2,
-			DeflectPower = 80,
-			Lift = 0.16,
-			SlideSpeed = 48,
+			DeflectPower = 64,
+			Lift = 0.14,
+			SlideSpeed = 50,
 			SlideDuration = 0.42,
 			FallDuration = 0.26,
 			StandUpDuration = 0.38,
@@ -160,13 +183,13 @@ local Config = {
 			UpwardSpeed = 32,
 			LandRollDuration = 0.32,
 			StandUpDuration = 0.42,
-			HighImpactBallSpeed = 106,
+			HighImpactBallSpeed = 84,
 		},
 	},
 
-	-- Practice tackle opponent dummy (off-center so it never blocks direct goal shots)
+	-- Practice tackle opponent dummy (placed off-center in the expanded pitch)
 	Opponent = {
-		HomePosition = Vector3.new(20, 3.65, -34),
+		HomePosition = Vector3.new(26, 3.65, -48),
 		StandingKnockDistance = 6.5,
 		SlideLaunchDistance = 16.0,
 		SlideLaunchHeight = 6.2,
@@ -178,18 +201,18 @@ local Config = {
 		ReturnSpeed = 18,
 	},
 
-	-- Goalkeeper tuning (guards Away Goal at Z = -150)
+	-- Goalkeeper tuning (guards Away Goal at Z = -190)
 	Goalkeeper = {
-		HomePosition = Vector3.new(0, 3.65, -143.5),
-		DiveDistance = 13.0,
+		HomePosition = Vector3.new(0, 3.65, -183.0),
+		DiveDistance = 15.0,
 		DiveDuration = 0.46,
 		LandDuration = 0.28,
 		StandUpDuration = 0.42,
-		ReturnSpeed = 22,
-		SaveReachRadius = 5.2,
-		DiveSaveReachRadius = 6.6,
-		ClearPower = 134,
-		ClearUpward = 48,
+		ReturnSpeed = 24,
+		SaveReachRadius = 5.4,
+		DiveSaveReachRadius = 6.8,
+		ClearPower = 84,
+		ClearUpward = 25, -- Tuned for gliding GravityScale = 0.26
 	},
 
 	-- Scoring and reset timings
@@ -199,9 +222,9 @@ local Config = {
 
 	-- Subtle, accurate semi-transparent white trajectory guide
 	Tracer = {
-		PreviewDuration = 0.46, -- Short, readable preview
-		SegmentCount = 16,
-		Thickness = 0.085, -- Thin and subtle
+		PreviewDuration = 0.62, -- Matches slower gliding ball so the arc & bend read clearly
+		SegmentCount = 18,
+		Thickness = 0.085,
 		Transparency = 0.48,
 	},
 }

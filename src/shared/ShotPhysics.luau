@@ -1,7 +1,7 @@
 --!strict
--- Shared deterministic shot launch & flight integrator used identically by BOTH
--- server kicks (BallController) and the client trajectory guide (PlayerController).
--- Guarantees that the real ball flight matches the preview curve and endpoint.
+-- Shared deterministic shot launch & gliding flight integrator used identically
+-- by BOTH server kicks (BallController) and the client trajectory guide (PlayerController).
+-- Accounts for reduced GravityScale so the ball glides smoothly and matches the preview.
 
 local Workspace = game:GetService("Workspace")
 local Config = require(script.Parent.Config)
@@ -16,7 +16,6 @@ function ShotPhysics.flatUnit(v: Vector3): Vector3
 	return f.Unit
 end
 
--- Computes exact foot launch position directly in front of the player along aim direction
 function ShotPhysics.computeLaunchOrigin(rootPos: Vector3, cameraAimDir: Vector3): Vector3
 	local flatAim = ShotPhysics.flatUnit(cameraAimDir)
 	return Vector3.new(
@@ -27,7 +26,8 @@ function ShotPhysics.computeLaunchOrigin(rootPos: Vector3, cameraAimDir: Vector3
 end
 
 -- Computes launch velocity and spin vector directly from the 3D camera aim direction.
--- curveSign: -1 (Left curve), 0 (Off / straight normal shot), +1 (Right curve).
+-- shotKind: "NormalShot" | "CurveShot" | "PowerShot" | "Volley" | "BicycleKick"
+-- curveSign: -1 (Left curve), 0 (Off), +1 (Right curve).
 function ShotPhysics.computeShot(
 	cameraAimDir: Vector3,
 	chargeAlpha: number,
@@ -38,17 +38,32 @@ function ShotPhysics.computeShot(
 	local aimUnit = if cameraAimDir.Magnitude > 0.001 then cameraAimDir.Unit else Vector3.new(0, 0, -1)
 	local flatAim = ShotPhysics.flatUnit(aimUnit)
 
-	-- Project vertical mouse pitch into playable shot loft
-	local pitchAdjust = (aimUnit.Y + 0.14) * 0.90
+	-- Project vertical mouse pitch into playable gliding shot loft
+	local pitchAdjust = (aimUnit.Y + 0.14) * 0.86
 
-	if shotKind == "CurveShot" and curveSign ~= 0 then
+	if shotKind == "PowerShot" then
+		local cfg = Config.Actions.PowerShot
+		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
+		local lift = math.clamp(cfg.BaseLift + cfg.ChargeLiftBonus * t + pitchAdjust * 0.8, 0.04, 0.46)
+
+		if curveSign ~= 0 then
+			local sign = if curveSign > 0 then 1 else -1
+			local rightVec = Vector3.new(-flatAim.Z, 0, flatAim.X)
+			local startFlat = ShotPhysics.flatUnit(flatAim - rightVec * (sign * cfg.CounterAimOffset))
+			local launchDir = (startFlat + Vector3.new(0, lift, 0)).Unit
+			local spinY = -sign * (cfg.SpinAmount * (0.85 + 0.25 * t))
+			return launchDir * power, Vector3.new(0, spinY, 0)
+		end
+
+		local launchDir = (flatAim + Vector3.new(0, lift, 0)).Unit
+		return launchDir * power, Vector3.zero
+	elseif shotKind == "CurveShot" and curveSign ~= 0 then
 		local cfg = Config.Actions.CurveShot
 		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
-		local lift = math.clamp(cfg.BaseLift + cfg.ChargeLiftBonus * t + pitchAdjust, 0.06, 0.58)
+		local lift = math.clamp(cfg.BaseLift + cfg.ChargeLiftBonus * t + pitchAdjust, 0.06, 0.56)
 
 		local sign = if curveSign > 0 then 1 else -1
 		local rightVec = Vector3.new(-flatAim.Z, 0, flatAim.X)
-		-- Slight counter-angle so the ball bends smoothly back toward the reticle
 		local startFlat = ShotPhysics.flatUnit(flatAim - rightVec * (sign * cfg.CounterAimOffset))
 		local launchDir = (startFlat + Vector3.new(0, lift, 0)).Unit
 
@@ -57,39 +72,36 @@ function ShotPhysics.computeShot(
 		return launchDir * power, Vector3.new(0, spinY, 0)
 	elseif shotKind == "BicycleKick" then
 		local cfg = Config.Actions.BicycleKick
-		local lift = math.clamp(cfg.Lift + pitchAdjust * 0.6, 0.06, 0.48)
+		local lift = math.clamp(cfg.Lift + pitchAdjust * 0.6, 0.06, 0.44)
 		local launchDir = (flatAim + Vector3.new(0, lift, 0)).Unit
 		local rightAxis = flatAim:Cross(Vector3.yAxis)
-		return launchDir * cfg.Power, rightAxis * 16
+		return launchDir * cfg.Power, rightAxis * 14
 	elseif shotKind == "Volley" then
 		local cfg = Config.Actions.Volley
 		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
-		local lift = math.clamp(cfg.Lift + pitchAdjust * 0.72, 0.05, 0.50)
+		local lift = math.clamp(cfg.Lift + pitchAdjust * 0.72, 0.05, 0.46)
 		local launchDir = (flatAim + Vector3.new(0, lift, 0)).Unit
 		local rightAxis = flatAim:Cross(Vector3.yAxis)
-		return launchDir * power, rightAxis * 12
+		return launchDir * power, rightAxis * 10
 	else
-		-- Normal straight shot (zero lateral spin)
 		local cfg = Config.Actions.NormalShot
 		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
-		local lift = math.clamp(cfg.BaseLift + cfg.ChargeLiftBonus * t + pitchAdjust, 0.05, 0.58)
+		local lift = math.clamp(cfg.BaseLift + cfg.ChargeLiftBonus * t + pitchAdjust, 0.05, 0.54)
 		local launchDir = (flatAim + Vector3.new(0, lift, 0)).Unit
 		return launchDir * power, Vector3.zero
 	end
 end
 
--- Exact shared aerodynamic step (Magnus curve + air/ground drag) used by BOTH
--- BallController (real physics) and sampleTrajectory (client preview).
+-- Exact shared aerodynamic step (Magnus curve + light gliding drag)
 function ShotPhysics.stepAero(vel: Vector3, spin: Vector3, isGrounded: boolean, dt: number): (Vector3, Vector3)
-	-- Purely horizontal Magnus bend from vertical spin (prevents vertical wobble)
 	if math.abs(spin.Y) > 0.5 and vel.Magnitude > 4 then
-		local magnusAccel = Vector3.new(0, spin.Y, 0):Cross(vel) * (Config.Ball.MagnusStrength * 0.025)
+		local magnusAccel = Vector3.new(0, spin.Y, 0):Cross(vel) * (Config.Ball.MagnusStrength * 0.028)
 		vel += Vector3.new(magnusAccel.X, 0, magnusAccel.Z) * dt
 	end
 
 	local drag = if isGrounded then Config.Ball.GroundDrag else Config.Ball.AirDrag
 	local horizDamp = math.exp(-drag * dt)
-	local vertDamp = if isGrounded then 1 else math.exp(-0.08 * dt)
+	local vertDamp = if isGrounded then 1 else math.exp(-0.04 * dt)
 	vel = Vector3.new(vel.X * horizDamp, vel.Y * vertDamp, vel.Z * horizDamp)
 
 	local spinDecay = if isGrounded then Config.Ball.SpinDecayGround else Config.Ball.SpinDecayAir
@@ -98,7 +110,8 @@ function ShotPhysics.stepAero(vel: Vector3, spin: Vector3, isGrounded: boolean, 
 	return vel, spin
 end
 
--- Samples the exact trajectory using 60Hz substeps so preview and real ball flight align closely.
+-- Samples the exact gliding trajectory using reduced effective gravity (GravityScale)
+-- so the client trajectory guide matches the real ball flight closely.
 function ShotPhysics.sampleTrajectory(
 	origin: Vector3,
 	initialVelocity: Vector3,
@@ -111,7 +124,7 @@ function ShotPhysics.sampleTrajectory(
 	local vel = initialVelocity
 	local spin = initialSpin
 
-	local gravity = Workspace.Gravity
+	local effectiveGravity = Workspace.Gravity * Config.Ball.GravityScale
 	local radius = Config.Ball.Radius
 	local subStepsPerSeg = 3
 	local dt = duration / math.max(segments * subStepsPerSeg, 1)
@@ -122,14 +135,14 @@ function ShotPhysics.sampleTrajectory(
 			local isGrounded = pos.Y <= (radius + 0.12) and math.abs(vel.Y) < 2.0
 			vel, spin = ShotPhysics.stepAero(vel, spin, isGrounded, dt)
 			if not isGrounded then
-				vel += Vector3.new(0, -gravity * dt, 0)
+				vel += Vector3.new(0, -effectiveGravity * dt, 0)
 			end
 			pos += vel * dt
 
 			if pos.Y < radius then
 				pos = Vector3.new(pos.X, radius, pos.Z)
-				if vel.Y < -3.0 then
-					vel = Vector3.new(vel.X * 0.90, -vel.Y * 0.58, vel.Z * 0.90)
+				if vel.Y < -2.5 then
+					vel = Vector3.new(vel.X * 0.92, -vel.Y * 0.62, vel.Z * 0.92)
 				else
 					vel = Vector3.new(vel.X, 0, vel.Z)
 				end

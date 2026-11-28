@@ -1,7 +1,7 @@
 --!strict
 -- Centralized action-based input bindings.
 -- Q and E toggle Left / Right curve selection without shooting;
--- LMB shoots (applying curve only when Left or Right is active).
+-- LMB shoots; LMB + RMB together triggers a Power Shot.
 
 export type ActionBinding = {
 	Action: string,
@@ -42,6 +42,15 @@ InputConfig.Bindings = {
 		KeyCodes = {},
 		UserInputTypes = { Enum.UserInputType.MouseButton1 },
 		GamepadCodes = { Enum.KeyCode.ButtonB },
+	},
+	PowerShotMod = {
+		Action = "PowerShotMod",
+		Category = "Shooting & Skills",
+		DisplayKey = "LMB + RMB",
+		Description = "Power Shot",
+		KeyCodes = {},
+		UserInputTypes = { Enum.UserInputType.MouseButton2 },
+		GamepadCodes = { Enum.KeyCode.ButtonR2 },
 	},
 	CurveLeftToggle = {
 		Action = "CurveLeftToggle",
@@ -166,6 +175,7 @@ InputConfig.DisplayOrder = {
 	"Move",
 	"Sprint",
 	"NormalShot",
+	"PowerShotMod",
 	"CurveLeftToggle",
 	"CurveRightToggle",
 	"RainbowFlick",
