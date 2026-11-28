@@ -1,7 +1,7 @@
 --!strict
 -- Client bootstrap:
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
--- - Initializes CameraController, HUDController, PlayerController
+-- - Initializes close mouse-look CameraController, HUDController, PlayerController
 -- - Drives 60 FPS procedural Motor6D animations for both Player and Goalkeeper
 
 local Players = game:GetService("Players")
@@ -17,13 +17,11 @@ local ProceduralAnimator = require(ReplicatedStorage.Shared.ProceduralAnimator)
 
 local localPlayer = Players.LocalPlayer
 
--- Disable unused Backpack UI so 1/2/3 goalkeeper test keys never conflict
 pcall(function()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
 end)
 
--- Disable default Roblox ControlModule so custom smooth football movement owns WASD
 task.spawn(function()
 	local playerScripts = localPlayer:WaitForChild("PlayerScripts", 5)
 	if playerScripts then
@@ -40,7 +38,6 @@ task.spawn(function()
 	end
 end)
 
--- Wait for server Remotes
 local remotesFolder = ReplicatedStorage:WaitForChild("Remotes")
 local remotes = {
 	Action = remotesFolder:WaitForChild("PlayerAction") :: RemoteEvent,
@@ -49,6 +46,7 @@ local remotes = {
 	ScoreUpdate = remotesFolder:WaitForChild("ScoreUpdate") :: RemoteEvent,
 	DribbleTouch = remotesFolder:WaitForChild("DribbleTouch") :: RemoteEvent,
 	LaunchPlayer = remotesFolder:WaitForChild("LaunchPlayer") :: RemoteEvent,
+	ResetCamera = remotesFolder:WaitForChild("ResetCamera") :: RemoteEvent,
 }
 
 local cameraController = CameraController.new()
@@ -65,6 +63,7 @@ local trackedGKModel: Model? = nil
 local function bindPlayerCharacter(character: Model)
 	playerController:setCharacter(character)
 	playerAnimator = ProceduralAnimator.new(character)
+	cameraController:resetView()
 end
 
 if localPlayer.Character then
@@ -72,7 +71,6 @@ if localPlayer.Character then
 end
 localPlayer.CharacterAdded:Connect(bindPlayerCharacter)
 
--- Bind server feedback & events
 remotes.ScoreUpdate.OnClientEvent:Connect(function(homeScore: number, awayScore: number, timerText: string)
 	hudController:updateScore(homeScore, awayScore, timerText)
 end)
@@ -91,7 +89,10 @@ remotes.LaunchPlayer.OnClientEvent:Connect(function(impulseDir: Vector3)
 	playerController:triggerLaunch(impulseDir)
 end)
 
--- Main 60Hz client loop: movement, camera, HUD, and smooth procedural animations
+remotes.ResetCamera.OnClientEvent:Connect(function()
+	cameraController:resetView()
+end)
+
 RunService.RenderStepped:Connect(function(dt: number)
 	local clampedDt = math.min(dt, 0.05)
 	local timeNow = workspace:GetServerTimeNow()
@@ -104,7 +105,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	end
 
 	playerController:update(clampedDt)
-	cameraController:update(clampedDt, localPlayer.Character, ball)
+	cameraController:update(clampedDt, localPlayer.Character)
 	hudController:updateFrame(ball, localPlayer.Character)
 
 	if playerAnimator then

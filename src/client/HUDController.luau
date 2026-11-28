@@ -1,10 +1,10 @@
 --!strict
 -- Clean, non-obstructive Arcade Football HUD:
+-- - Center subtle aiming reticle dot (works identically in 3rd & 1st person)
 -- - Top Scoreboard (Home 0 - 0 Away + Match Timer)
 -- - Center Event Banner (GOAL!, SAVE!, VOLLEY!, BICYCLE KICK!, MISS, etc.)
--- - Bottom Stamina + Shot Power / Curve Preview + Aerial Strike Ready indicator
--- - Off-screen Ball Locator arrow so the ball is always easy to find
--- - Compact toggleable Control Guide populated directly from InputConfig
+-- - Bottom Stamina + Shot Power + Possession / Aerial Strike indicator
+-- - Off-screen Ball Locator arrow & toggleable Control Guide from InputConfig
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,11 +16,11 @@ local HUDController = {}
 HUDController.__index = HUDController
 
 local STYLE_COLORS: { [string]: Color3 } = {
-	Goal = Color3.fromRGB(245, 190, 28),
+	Goal = Color3.fromRGB(250, 204, 21),
 	Save = Color3.fromRGB(56, 189, 248),
 	Accent = Color3.fromRGB(251, 146, 60),
 	Miss = Color3.fromRGB(239, 68, 68),
-	Info = Color3.fromRGB(226, 232, 240),
+	Info = Color3.fromRGB(240, 246, 255),
 }
 
 local function addCorner(inst: Instance, px: number)
@@ -29,10 +29,10 @@ local function addCorner(inst: Instance, px: number)
 	c.Parent = inst
 end
 
-local function addStroke(inst: Instance, color: Color3, transparency: number)
+local function addStroke(inst: Instance, color: Color3, transparency: number, thickness: number?)
 	local s = Instance.new("UIStroke")
 	s.Color = color
-	s.Thickness = 1.5
+	s.Thickness = thickness or 1.5
 	s.Transparency = transparency
 	s.Parent = inst
 end
@@ -52,17 +52,28 @@ function HUDController.new()
 	gui.IgnoreGuiInset = true
 	gui.Parent = playerGui
 
-	-- 1. Top Scoreboard (Home 0 - 0 Away + Timer)
+	-- 0. Crisp, minimal center aiming reticle (readable on both grass and sky)
+	local reticle = Instance.new("Frame")
+	reticle.Name = "AimReticle"
+	reticle.Size = UDim2.new(0, 8, 0, 8)
+	reticle.Position = UDim2.new(0.5, -4, 0.5, -4)
+	reticle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	reticle.BorderSizePixel = 0
+	reticle.Parent = gui
+	addCorner(reticle, 4)
+	addStroke(reticle, Color3.fromRGB(15, 23, 42), 0.15, 1.5)
+
+	-- 1. Top Scoreboard
 	local scoreBar = Instance.new("Frame")
 	scoreBar.Name = "Scoreboard"
-	scoreBar.Size = UDim2.new(0, 350, 0, 50)
-	scoreBar.Position = UDim2.new(0.5, -175, 0, 14)
-	scoreBar.BackgroundColor3 = Color3.fromRGB(14, 20, 32)
-	scoreBar.BackgroundTransparency = 0.14
+	scoreBar.Size = UDim2.new(0, 356, 0, 50)
+	scoreBar.Position = UDim2.new(0.5, -178, 0, 14)
+	scoreBar.BackgroundColor3 = Color3.fromRGB(16, 24, 38)
+	scoreBar.BackgroundTransparency = 0.12
 	scoreBar.BorderSizePixel = 0
 	scoreBar.Parent = gui
 	addCorner(scoreBar, 12)
-	addStroke(scoreBar, Color3.fromRGB(70, 95, 130), 0.4)
+	addStroke(scoreBar, Color3.fromRGB(100, 145, 210), 0.35)
 
 	local scoreLabel = Instance.new("TextLabel")
 	scoreLabel.Name = "ScoreText"
@@ -71,7 +82,7 @@ function HUDController.new()
 	scoreLabel.BackgroundTransparency = 1
 	scoreLabel.Font = Enum.Font.GothamBlack
 	scoreLabel.TextSize = 20
-	scoreLabel.TextColor3 = Color3.fromRGB(248, 250, 252)
+	scoreLabel.TextColor3 = Color3.fromRGB(252, 254, 255)
 	scoreLabel.Text = "HOME  0  -  0  AWAY"
 	scoreLabel.Parent = scoreBar
 
@@ -79,7 +90,7 @@ function HUDController.new()
 	timerBadge.Name = "TimerText"
 	timerBadge.Size = UDim2.new(0.24, 0, 0.68, 0)
 	timerBadge.Position = UDim2.new(0.73, 0, 0.16, 0)
-	timerBadge.BackgroundColor3 = Color3.fromRGB(28, 96, 224)
+	timerBadge.BackgroundColor3 = Color3.fromRGB(36, 118, 246)
 	timerBadge.Font = Enum.Font.GothamBold
 	timerBadge.TextSize = 16
 	timerBadge.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -87,51 +98,50 @@ function HUDController.new()
 	timerBadge.Parent = scoreBar
 	addCorner(timerBadge, 8)
 
-	-- 2. Center-Top Event Feedback Banner (GOAL!, SAVE!, MISS, etc.)
+	-- 2. Event Feedback Banner
 	local banner = Instance.new("TextLabel")
 	banner.Name = "FeedbackBanner"
 	banner.Size = UDim2.new(0, 360, 0, 54)
-	banner.Position = UDim2.new(0.5, -180, 0, 78)
-	banner.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
-	banner.BackgroundTransparency = 0.2
+	banner.Position = UDim2.new(0.5, -180, 0, 76)
+	banner.BackgroundColor3 = Color3.fromRGB(16, 24, 38)
+	banner.BackgroundTransparency = 0.18
 	banner.Font = Enum.Font.GothamBlack
 	banner.TextSize = 28
-	banner.TextColor3 = Color3.fromRGB(245, 190, 28)
+	banner.TextColor3 = Color3.fromRGB(250, 204, 21)
 	banner.Text = ""
 	banner.Visible = false
 	banner.Parent = gui
 	addCorner(banner, 12)
-	addStroke(banner, Color3.fromRGB(255, 255, 255), 0.7)
+	addStroke(banner, Color3.fromRGB(255, 255, 255), 0.65)
 
-	-- 3. Bottom-Center Stamina, Shot Charge, and Aerial Prompt Panel
+	-- 3. Bottom-Center Meters (Possession / Aerial pill + Power + Stamina)
 	local bottomPanel = Instance.new("Frame")
 	bottomPanel.Name = "BottomMeters"
-	bottomPanel.Size = UDim2.new(0, 270, 0, 74)
-	bottomPanel.Position = UDim2.new(0.5, -135, 1, -94)
+	bottomPanel.Size = UDim2.new(0, 276, 0, 76)
+	bottomPanel.Position = UDim2.new(0.5, -138, 1, -94)
 	bottomPanel.BackgroundTransparency = 1
 	bottomPanel.Parent = gui
 
-	local aerialPill = Instance.new("TextLabel")
-	aerialPill.Name = "AerialPrompt"
-	aerialPill.Size = UDim2.new(1, 0, 0, 22)
-	aerialPill.Position = UDim2.new(0, 0, 0, 0)
-	aerialPill.BackgroundColor3 = Color3.fromRGB(234, 88, 12)
-	aerialPill.BackgroundTransparency = 0.15
-	aerialPill.Font = Enum.Font.GothamBold
-	aerialPill.TextSize = 13
-	aerialPill.TextColor3 = Color3.fromRGB(255, 255, 255)
-	aerialPill.Text = "VOLLEY READY — LMB"
-	aerialPill.Visible = false
-	aerialPill.Parent = bottomPanel
-	addCorner(aerialPill, 8)
+	local statusPill = Instance.new("TextLabel")
+	statusPill.Name = "StatusPill"
+	statusPill.Size = UDim2.new(1, 0, 0, 22)
+	statusPill.Position = UDim2.new(0, 0, 0, 0)
+	statusPill.BackgroundColor3 = Color3.fromRGB(14, 165, 233)
+	statusPill.BackgroundTransparency = 0.15
+	statusPill.Font = Enum.Font.GothamBold
+	statusPill.TextSize = 12
+	statusPill.TextColor3 = Color3.fromRGB(255, 255, 255)
+	statusPill.Text = "BALL CONTROLLED"
+	statusPill.Visible = false
+	statusPill.Parent = bottomPanel
+	addCorner(statusPill, 8)
 
-	-- Shot Power Bar
 	local powerTrack = Instance.new("Frame")
 	powerTrack.Name = "PowerTrack"
-	powerTrack.Size = UDim2.new(1, 0, 0, 14)
+	powerTrack.Size = UDim2.new(1, 0, 0, 15)
 	powerTrack.Position = UDim2.new(0, 0, 0, 28)
-	powerTrack.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
-	powerTrack.BackgroundTransparency = 0.25
+	powerTrack.BackgroundColor3 = Color3.fromRGB(16, 24, 38)
+	powerTrack.BackgroundTransparency = 0.22
 	powerTrack.Visible = false
 	powerTrack.Parent = bottomPanel
 	addCorner(powerTrack, 7)
@@ -139,7 +149,7 @@ function HUDController.new()
 	local powerFill = Instance.new("Frame")
 	powerFill.Name = "Fill"
 	powerFill.Size = UDim2.new(0, 0, 1, 0)
-	powerFill.BackgroundColor3 = Color3.fromRGB(250, 204, 21)
+	powerFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 	powerFill.BorderSizePixel = 0
 	powerFill.Parent = powerTrack
 	addCorner(powerFill, 7)
@@ -149,21 +159,20 @@ function HUDController.new()
 	powerLabel.BackgroundTransparency = 1
 	powerLabel.Font = Enum.Font.GothamBold
 	powerLabel.TextSize = 11
-	powerLabel.TextColor3 = Color3.fromRGB(15, 23, 42)
+	powerLabel.TextColor3 = Color3.fromRGB(16, 24, 38)
 	powerLabel.Text = "SHOT POWER"
 	powerLabel.ZIndex = 3
 	powerLabel.Parent = powerTrack
 
-	-- Stamina Bar
 	local staminaTrack = Instance.new("Frame")
 	staminaTrack.Name = "StaminaTrack"
 	staminaTrack.Size = UDim2.new(1, 0, 0, 16)
-	staminaTrack.Position = UDim2.new(0, 0, 0, 48)
-	staminaTrack.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
-	staminaTrack.BackgroundTransparency = 0.25
+	staminaTrack.Position = UDim2.new(0, 0, 0, 50)
+	staminaTrack.BackgroundColor3 = Color3.fromRGB(16, 24, 38)
+	staminaTrack.BackgroundTransparency = 0.22
 	staminaTrack.Parent = bottomPanel
 	addCorner(staminaTrack, 8)
-	addStroke(staminaTrack, Color3.fromRGB(100, 116, 139), 0.5)
+	addStroke(staminaTrack, Color3.fromRGB(148, 163, 184), 0.45)
 
 	local staminaFill = Instance.new("Frame")
 	staminaFill.Name = "Fill"
@@ -183,13 +192,13 @@ function HUDController.new()
 	staminaText.ZIndex = 3
 	staminaText.Parent = staminaTrack
 
-	-- 4. Off-Screen Ball Finder Indicator
+	-- 4. Off-Screen Ball Finder
 	local ballFinder = Instance.new("TextLabel")
 	ballFinder.Name = "BallFinder"
-	ballFinder.Size = UDim2.new(0, 140, 0, 28)
+	ballFinder.Size = UDim2.new(0, 148, 0, 28)
 	ballFinder.AnchorPoint = Vector2.new(0.5, 0.5)
-	ballFinder.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
-	ballFinder.BackgroundTransparency = 0.18
+	ballFinder.BackgroundColor3 = Color3.fromRGB(16, 24, 38)
+	ballFinder.BackgroundTransparency = 0.16
 	ballFinder.Font = Enum.Font.GothamBold
 	ballFinder.TextSize = 12
 	ballFinder.TextColor3 = Color3.fromRGB(250, 204, 21)
@@ -197,19 +206,19 @@ function HUDController.new()
 	ballFinder.Visible = false
 	ballFinder.Parent = gui
 	addCorner(ballFinder, 14)
-	addStroke(ballFinder, Color3.fromRGB(250, 204, 21), 0.3)
+	addStroke(ballFinder, Color3.fromRGB(250, 204, 21), 0.25)
 
-	-- 5. Compact Control Guide (dynamically mirrors InputConfig bindings)
+	-- 5. Compact Toggleable Control Guide (mirrors InputConfig)
 	local guidePanel = Instance.new("Frame")
 	guidePanel.Name = "ControlGuide"
-	guidePanel.Size = UDim2.new(0, 258, 0, 344)
-	guidePanel.Position = UDim2.new(1, -272, 0, 74)
-	guidePanel.BackgroundColor3 = Color3.fromRGB(12, 18, 30)
-	guidePanel.BackgroundTransparency = 0.22
+	guidePanel.Size = UDim2.new(0, 264, 0, 366)
+	guidePanel.Position = UDim2.new(1, -278, 0, 74)
+	guidePanel.BackgroundColor3 = Color3.fromRGB(14, 22, 36)
+	guidePanel.BackgroundTransparency = 0.20
 	guidePanel.BorderSizePixel = 0
 	guidePanel.Parent = gui
 	addCorner(guidePanel, 12)
-	addStroke(guidePanel, Color3.fromRGB(70, 95, 130), 0.45)
+	addStroke(guidePanel, Color3.fromRGB(100, 145, 210), 0.42)
 
 	local guideHeader = Instance.new("TextLabel")
 	guideHeader.Size = UDim2.new(1, -16, 0, 24)
@@ -246,33 +255,34 @@ function HUDController.new()
 		row.Parent = listFrame
 
 		local keyPill = Instance.new("TextLabel")
-		keyPill.Size = UDim2.new(0, 98, 1, 0)
-		keyPill.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+		keyPill.Size = UDim2.new(0, 100, 1, 0)
+		keyPill.BackgroundColor3 = Color3.fromRGB(32, 46, 68)
 		keyPill.Font = Enum.Font.GothamBold
 		keyPill.TextSize = 11
-		keyPill.TextColor3 = Color3.fromRGB(248, 250, 252)
+		keyPill.TextColor3 = Color3.fromRGB(252, 254, 255)
 		keyPill.Text = binding.DisplayKey
 		keyPill.Parent = row
 		addCorner(keyPill, 5)
 
 		local desc = Instance.new("TextLabel")
-		desc.Size = UDim2.new(1, -104, 1, 0)
-		desc.Position = UDim2.new(0, 104, 0, 0)
+		desc.Size = UDim2.new(1, -106, 1, 0)
+		desc.Position = UDim2.new(0, 106, 0, 0)
 		desc.BackgroundTransparency = 1
 		desc.Font = Enum.Font.GothamMedium
 		desc.TextSize = 11
 		desc.TextXAlignment = Enum.TextXAlignment.Left
-		desc.TextColor3 = Color3.fromRGB(203, 213, 225)
+		desc.TextColor3 = Color3.fromRGB(220, 230, 242)
 		desc.Text = binding.Description
 		desc.Parent = row
 	end
 
 	self.Gui = gui
+	self.Reticle = reticle
 	self.ScoreLabel = scoreLabel
 	self.TimerBadge = timerBadge
 	self.Banner = banner
 	self.BannerHideTime = 0
-	self.AerialPill = aerialPill
+	self.StatusPill = statusPill
 	self.PowerTrack = powerTrack
 	self.PowerFill = powerFill
 	self.PowerLabel = powerLabel
@@ -302,7 +312,14 @@ function HUDController:showBanner(text: string, style: string?)
 	self.BannerHideTime = os.clock() + (if style == "Goal" then 2.4 else 1.35)
 end
 
-function HUDController:updateMeters(staminaRatio: number, isExhausted: boolean, chargeAlpha: number, isCurveCharge: boolean, aerialMode: string?)
+function HUDController:updateMeters(
+	staminaRatio: number,
+	isExhausted: boolean,
+	chargeAlpha: number,
+	isCurveCharge: boolean,
+	aerialMode: string?,
+	hasPossession: boolean
+)
 	local sRatio = math.clamp(staminaRatio, 0, 1)
 	self.StaminaFill.Size = UDim2.fromScale(sRatio, 1)
 	if isExhausted then
@@ -320,7 +337,7 @@ function HUDController:updateMeters(staminaRatio: number, isExhausted: boolean, 
 		self.PowerTrack.Visible = true
 		self.PowerFill.Size = UDim2.fromScale(math.clamp(chargeAlpha, 0.05, 1), 1)
 		if isCurveCharge then
-			self.PowerFill.BackgroundColor3 = Color3.fromRGB(56, 206, 255)
+			self.PowerFill.BackgroundColor3 = Color3.fromRGB(56, 214, 255)
 			self.PowerLabel.Text = "CURVE POWER"
 		else
 			self.PowerFill.BackgroundColor3 = Color3.fromRGB(250, 204, 21)
@@ -331,15 +348,19 @@ function HUDController:updateMeters(staminaRatio: number, isExhausted: boolean, 
 	end
 
 	if aerialMode == "BicycleKick" then
-		self.AerialPill.Visible = true
-		self.AerialPill.BackgroundColor3 = Color3.fromRGB(234, 88, 12)
-		self.AerialPill.Text = "BICYCLE KICK READY — LMB"
+		self.StatusPill.Visible = true
+		self.StatusPill.BackgroundColor3 = Color3.fromRGB(234, 88, 12)
+		self.StatusPill.Text = "BICYCLE KICK READY — LMB"
 	elseif aerialMode == "Volley" then
-		self.AerialPill.Visible = true
-		self.AerialPill.BackgroundColor3 = Color3.fromRGB(217, 119, 6)
-		self.AerialPill.Text = "VOLLEY READY — LMB"
+		self.StatusPill.Visible = true
+		self.StatusPill.BackgroundColor3 = Color3.fromRGB(217, 119, 6)
+		self.StatusPill.Text = "VOLLEY READY — LMB"
+	elseif hasPossession then
+		self.StatusPill.Visible = true
+		self.StatusPill.BackgroundColor3 = Color3.fromRGB(14, 165, 233)
+		self.StatusPill.Text = "POSSESSION — AIM & SHOOT (LMB / RMB)"
 	else
-		self.AerialPill.Visible = false
+		self.StatusPill.Visible = false
 	end
 end
 
@@ -348,7 +369,6 @@ function HUDController:updateFrame(ball: BasePart?, character: Model?)
 		self.Banner.Visible = false
 	end
 
-	-- Update off-screen Ball Locator
 	local cam = Workspace.CurrentCamera
 	if not cam or not ball then
 		self.BallFinder.Visible = false

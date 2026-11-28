@@ -1,8 +1,8 @@
 --!strict
 -- Modular Goalkeeper controller for testing.
--- Guards the target goal (AwayGoal at Z = -120), supports Dive Left, Dive Right,
--- Land/StandUp recovery, Long Ball / Clear, and fair save collision detection.
--- Structured so player-controlled or AI keeper brains can plug in later cleanly.
+-- Guards the scaled Away Goal (Z = -150), supports Dive Left, Dive Right,
+-- Land/StandUp recovery with turf dust puffs, fair save/dispossession collision,
+-- and Long Ball clearance upfield.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -22,13 +22,11 @@ function GoalkeeperController.new(ballController: any, onSaveEvent: (string, str
 	end
 
 	local homePos = Config.Goalkeeper.HomePosition
-	-- Face +Z (down the pitch toward the attacker)
 	local homeCF = CFrame.lookAt(homePos, homePos + Vector3.new(0, 0, 10))
 	local rig = CharacterBuilder.createRig("Goalkeeper", true, homeCF)
 	rig.Parent = Workspace
 
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart
-	-- Anchor NPC keeper root so dive trajectories & return jog are smooth and predictable
 	root.Anchored = true
 
 	self.Model = rig
@@ -41,11 +39,21 @@ function GoalkeeperController.new(ballController: any, onSaveEvent: (string, str
 	self.StateStart = os.clock()
 	self.DiveStartPos = homePos
 	self.DiveTargetPos = homePos
-	self.DiveWorldSign = 0 -- -1 = screen-left (-X), +1 = screen-right (+X)
+	self.DiveWorldSign = 0
 	self.LastSaveTime = 0
 
 	self:_setAnim("Idle", 0)
 	return self
+end
+
+function GoalkeeperController:_emitDust(count: number)
+	local att = self.Root:FindFirstChild("FootVFXAttachment")
+	if att then
+		local dust = att:FindFirstChild("DustPuff") :: ParticleEmitter?
+		if dust then
+			dust:Emit(count)
+		end
+	end
 end
 
 function GoalkeeperController:_setAnim(animState: string, animDir: number)
@@ -64,16 +72,13 @@ function GoalkeeperController:reset()
 end
 
 function GoalkeeperController:triggerDive(direction: string)
-	-- direction: "Left" (screen-left = -X world) or "Right" (screen-right = +X world)
 	if self.State == "DiveLeft" or self.State == "DiveRight" or self.State == "Clear" then
 		return
 	end
 
 	local worldSign = if direction == "Left" then -1 else 1
-	-- Because keeper faces +Z, keeper local +X is world -X.
-	-- So AnimDir = +1 dives toward world -X (screen-left), AnimDir = -1 toward world +X (screen-right).
 	local animDir = -worldSign
-	local halfGoal = (Config.Goal.Width / 2) - 2.0
+	local halfGoal = (Config.Goal.Width / 2) - 2.4
 	local curPos = self.Root.Position
 	local targetX = math.clamp(curPos.X + worldSign * Config.Goalkeeper.DiveDistance, -halfGoal, halfGoal)
 
@@ -84,6 +89,7 @@ function GoalkeeperController:triggerDive(direction: string)
 	self.DiveWorldSign = worldSign
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self:_setAnim(if direction == "Left" then "GKDiveLeft" else "GKDiveRight", animDir)
+	self:_emitDust(6)
 end
 
 function GoalkeeperController:triggerLongBall()
@@ -96,17 +102,14 @@ function GoalkeeperController:triggerLongBall()
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self:_setAnim("GKClear", 0)
 
-	-- Position keeper cleanly at current/home spot facing upfield
-	local curPos = Vector3.new(math.clamp(self.Root.Position.X, -8, 8), self.HomePos.Y, self.HomePos.Z)
+	local curPos = Vector3.new(math.clamp(self.Root.Position.X, -10, 10), self.HomePos.Y, self.HomePos.Z)
 	self.Root.CFrame = CFrame.lookAt(curPos, curPos + Vector3.new(0, 0, 20))
 
-	-- Launch booming clearance upfield slightly after the kick wind-up
 	task.delay(0.16, function()
 		if not self.Model or not self.Model.Parent then
 			return
 		end
-		local launchOrigin = curPos + Vector3.new(0, -1.0, 3.2)
-		-- Slight natural variation toward midfield so each clearance feels alive
+		local launchOrigin = curPos + Vector3.new(0, -1.2, 3.6)
 		local spreadX = (math.random() - 0.5) * 0.24
 		local clearDir = Vector3.new(spreadX, 0, 1).Unit
 		self.BallController:launchFromGoalkeeper(launchOrigin, clearDir)
@@ -121,20 +124,19 @@ function GoalkeeperController:step(dt: number)
 	local elapsed = now - self.StateStart
 	local root = self.Root
 
-	-- 1. Update goalkeeper movement & state machine
 	if self.State == "DiveLeft" or self.State == "DiveRight" then
 		local dur = Config.Goalkeeper.DiveDuration
 		local t = math.clamp(elapsed / dur, 0, 1)
-		-- Ease-out quadratic horizontal launch + gentle dive hop arc
 		local eased = 1 - (1 - t) * (1 - t)
 		local pos = self.DiveStartPos:Lerp(self.DiveTargetPos, eased)
-		local hopY = math.sin(t * math.pi) * 1.25
+		local hopY = math.sin(t * math.pi) * 1.45
 		root.CFrame = CFrame.lookAt(Vector3.new(pos.X, pos.Y + hopY, pos.Z), Vector3.new(pos.X, pos.Y + hopY, pos.Z + 10))
 
 		if t >= 1 then
 			self.State = "Land"
 			self.StateStart = now
 			self:_setAnim("GKLand", -self.DiveWorldSign)
+			self:_emitDust(10)
 		end
 	elseif self.State == "Land" then
 		if elapsed >= Config.Goalkeeper.LandDuration then
@@ -158,7 +160,7 @@ function GoalkeeperController:step(dt: number)
 		local curPos = root.Position
 		local toHome = self.HomePos - curPos
 		local dist = toHome.Magnitude
-		if dist <= 0.35 then
+		if dist <= 0.4 then
 			root.CFrame = CFrame.lookAt(self.HomePos, self.HomePos + Vector3.new(0, 0, 10))
 			self.Model:SetAttribute("MoveSpeed", 0)
 			self.State = "Idle"
@@ -169,13 +171,12 @@ function GoalkeeperController:step(dt: number)
 			self.Model:SetAttribute("MoveSpeed", Config.Goalkeeper.ReturnSpeed)
 		end
 	else
-		-- Idle: subtle lateral tracking of the ball inside the 6-yard area (stays fair & predictable)
 		local ballPos = self.BallController.Ball.Position
-		local desiredX = math.clamp(ballPos.X * 0.22, -4.5, 4.5)
+		local desiredX = math.clamp(ballPos.X * 0.22, -6.0, 6.0)
 		local curPos = root.Position
 		local diffX = desiredX - curPos.X
 		if math.abs(diffX) > 0.15 then
-			local moveX = math.clamp(diffX, -6 * dt, 6 * dt)
+			local moveX = math.clamp(diffX, -7.5 * dt, 7.5 * dt)
 			local nextPos = Vector3.new(curPos.X + moveX, self.HomePos.Y, self.HomePos.Z)
 			root.CFrame = CFrame.lookAt(nextPos, nextPos + Vector3.new(0, 0, 10))
 			self.Model:SetAttribute("MoveSpeed", math.abs(moveX / math.max(dt, 0.001)))
@@ -184,7 +185,7 @@ function GoalkeeperController:step(dt: number)
 		end
 	end
 
-	-- 2. Fair save / shot-blocking detection
+	-- Fair save & goalkeeper tackle/dispossession detection
 	if (now - self.LastSaveTime) < 0.45 or self.State == "Clear" then
 		return
 	end
@@ -195,27 +196,23 @@ function GoalkeeperController:step(dt: number)
 	local isDiving = (self.State == "DiveLeft" or self.State == "DiveRight" or self.State == "Land")
 	local reach = if isDiving then Config.Goalkeeper.DiveSaveReachRadius else Config.Goalkeeper.SaveReachRadius
 
-	-- Shift reach center slightly toward outstretched gloves while diving
-	local keeperCenter = root.Position + Vector3.new(if isDiving then self.DiveWorldSign * 2.2 else 0, if isDiving then -0.4 else 0.4, 0)
+	local keeperCenter = root.Position + Vector3.new(if isDiving then self.DiveWorldSign * 2.6 else 0, if isDiving then -0.3 else 0.5, 0)
 	local dist = (ballPos - keeperCenter).Magnitude
 
-	if dist <= reach and ballVel.Magnitude > 8 and ballPos.Z > Config.Goal.AwayGoalZ then
-		-- Deflect ball cleanly away from goal (forward + slight sideways parry)
+	local isPossessedByAttacker = self.BallController.Owner ~= nil
+	if dist <= reach and ballPos.Z > Config.Goal.AwayGoalZ and (ballVel.Magnitude > 8 or isPossessedByAttacker) then
 		self.LastSaveTime = now
 		local parrySide = if ballPos.X >= keeperCenter.X then 1 else -1
-		local parryDir = Vector3.new(parrySide * 0.55, 0.35, 1.0).Unit
-		local parrySpeed = math.clamp(ballVel.Magnitude * 0.55, 28, 56)
+		local parryDir = Vector3.new(parrySide * 0.55, 0, 1.0).Unit
+		local parrySpeed = if isPossessedByAttacker then 46 else math.clamp(ballVel.Magnitude * 0.55, 32, 64)
 
-		ball.AssemblyLinearVelocity = parryDir * parrySpeed
-		self.BallController.SpinVec = Vector3.zero
-		self.BallController.ActiveShot = false
-		self.BallController.ShotReported = true
-		self.BallController.KickIgnoreUntil = now + 0.25
-		self.BallController:setTrailColor(Color3.fromRGB(250, 232, 60), true)
-
-		if self.OnSaveEvent then
-			self.OnSaveEvent("SAVE!", "Save")
-		end
+		self.BallController:dispossess(
+			parryDir,
+			parrySpeed,
+			0.34,
+			if isPossessedByAttacker then "GK TACKLE / SAVE!" else "SAVE!",
+			"Save"
+		)
 	end
 end
 
