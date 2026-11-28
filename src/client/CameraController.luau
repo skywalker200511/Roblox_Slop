@@ -1,7 +1,7 @@
 --!strict
 -- Responsive Roblox close third-person + first-person action camera.
--- Caches character parts and RaycastParams to eliminate per-frame GetDescendants
--- traversals and garbage allocation on RenderStepped.
+-- Locks cursor cleanly onto the viewport on click/focus when MouseLocked is
+-- enabled so mouse look works immediately without needing to hold RMB.
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -54,6 +54,17 @@ function CameraController.new()
 	return self
 end
 
+function CameraController:_enforceCursorLock()
+	if self.MouseLocked and not self.MenuOpen then
+		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		end
+		if UserInputService.MouseIconEnabled then
+			UserInputService.MouseIconEnabled = false
+		end
+	end
+end
+
 function CameraController:_bindInputs()
 	GuiService.MenuOpened:Connect(function()
 		self.MenuOpen = true
@@ -63,6 +74,20 @@ function CameraController:_bindInputs()
 
 	GuiService.MenuClosed:Connect(function()
 		self.MenuOpen = false
+		self:_enforceCursorLock()
+	end)
+
+	UserInputService.WindowFocused:Connect(function()
+		self:_enforceCursorLock()
+	end)
+
+	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+		if gameProcessed or self.MenuOpen then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.MouseButton2 then
+			self:_enforceCursorLock()
+		end
 	end)
 
 	UserInputService.InputChanged:Connect(function(input: InputObject, gameProcessed: boolean)
@@ -71,6 +96,9 @@ function CameraController:_bindInputs()
 		end
 
 		if input.UserInputType == Enum.UserInputType.MouseMovement and self.MouseLocked then
+			if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+				UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+			end
 			local sens = math.rad(Config.Camera.MouseSensitivity)
 			self.Yaw -= input.Delta.X * sens
 			self.Pitch = math.clamp(
@@ -133,7 +161,9 @@ end
 
 function CameraController:toggleMouseLock(): boolean
 	self.MouseLocked = not self.MouseLocked
-	if not self.MouseLocked then
+	if self.MouseLocked then
+		self:_enforceCursorLock()
+	else
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = true
 	end
@@ -149,6 +179,7 @@ function CameraController:resetView()
 	self.ExternalTransparency = 0
 	self.LastAppliedTransparency = -1
 	self.Initialized = false
+	self:_enforceCursorLock()
 end
 
 function CameraController:getAimDirection(): Vector3
@@ -225,15 +256,7 @@ function CameraController:update(dt: number, character: Model?)
 	end
 
 	cam.CameraType = Enum.CameraType.Scriptable
-
-	if self.MouseLocked and not self.MenuOpen then
-		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
-			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-		end
-		if UserInputService.MouseIconEnabled then
-			UserInputService.MouseIconEnabled = false
-		end
-	end
+	self:_enforceCursorLock()
 
 	local root = if character then (character:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
 	if not root or not character then

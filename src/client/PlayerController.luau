@@ -190,6 +190,16 @@ function PlayerController:resetLocalState()
 	if self.Character then
 		RagdollUtil.setRagdoll(self.Character, false)
 	end
+	if self.Humanoid then
+		self.Humanoid.PlatformStand = false
+		self.Humanoid.AutoRotate = false
+		pcall(function()
+			self.Humanoid:ChangeState(Enum.HumanoidStateType.Running)
+		end)
+	end
+	if self.Root then
+		self.Root.Anchored = false
+	end
 	self.CurrentVel = Vector3.zero
 	self.DribbleMoveVel = Vector3.zero
 	self.DribbleMoveUntil = 0
@@ -197,6 +207,8 @@ function PlayerController:resetLocalState()
 	self.State = "Free"
 	self.IsChargingShot = false
 	self.IsPowerShot = false
+	self.LmbDown = false
+	self.RmbDown = false
 	self.CurrentShootGhostAlpha = 0
 	self.CameraController:setExternalTransparency(0)
 	self.Stamina = Config.Movement.MaxStamina
@@ -609,7 +621,6 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- Flick-Up (V): pops ball upward & slightly forward for air traps or volleys
 		if InputConfig.matchesInput("FlickUp", input) then
 			if now < self.ActionCooldownUntil then
 				return
@@ -626,7 +637,6 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- Dribble Moves (Z / X): quick lateral/diagonal cuts while holding the ball
 		if hasBall and now >= self.ActionCooldownUntil then
 			if InputConfig.matchesInput("DribbleLeft", input) then
 				self:_triggerDribbleMove(-1, now)
@@ -637,7 +647,6 @@ function PlayerController:_bindInputs()
 			end
 		end
 
-		-- Disable standing & slide tackles whenever the player already has the ball
 		if InputConfig.matchesInput("StandingTackle", input) then
 			if hasBall or now < self.ActionCooldownUntil then
 				return
@@ -748,6 +757,16 @@ function PlayerController:update(dt: number)
 	local root = self.Root
 	if not char or not hum or not root or not root.Parent then
 		return
+	end
+
+	-- Keep movement & humanoid state unstuck if a prior ragdoll/launch or state left it locked
+	if self.State ~= "Launched" then
+		if hum.PlatformStand then
+			hum.PlatformStand = false
+		end
+		if not hum.AutoRotate then
+			hum.AutoRotate = false
+		end
 	end
 
 	local now = os.clock()
