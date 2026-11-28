@@ -1,7 +1,7 @@
 --!strict
--- Responsive football player movement, stamina/sprint, mouse-look shot aiming,
--- solid white opaque pre-shot trajectory tracer, subtle possession indicator,
--- lightweight slide/landing particles, skills, tackles, and recovery.
+-- Responsive football player movement, stamina/sprint, zero-lag leading-foot
+-- ball possession, Q/E curve toggles (without shooting), subtle accurate white
+-- trajectory guide, skills, tackles, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -24,43 +24,44 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 	container.Name = "ClientIndicators"
 	container.Parent = Workspace
 
-	-- Subtle ground shadow under airborne/free ball
+	-- Subtle ground shadow under free/airborne ball
 	local shadow = Instance.new("Part")
 	shadow.Name = "BallGroundRing"
 	shadow.Shape = Enum.PartType.Cylinder
-	shadow.Size = Vector3.new(0.06, 2.6, 2.6)
+	shadow.Size = Vector3.new(0.05, 1.9, 1.9)
 	shadow.Anchored = true
 	shadow.CanCollide = false
 	shadow.CanQuery = false
 	shadow.CanTouch = false
 	shadow.CastShadow = false
 	shadow.Material = Enum.Material.SmoothPlastic
-	shadow.Color = Color3.fromRGB(20, 32, 46)
-	shadow.Transparency = 0.55
+	shadow.Color = Color3.fromRGB(24, 34, 44)
+	shadow.Transparency = 0.62
 	shadow.Parent = container
 
-	-- Subtle bright possession ring under ball when controlled by the player
+	-- Subtle non-neon possession ring under the player's controlled ball
 	local possRing = Instance.new("Part")
 	possRing.Name = "PossessionRing"
 	possRing.Shape = Enum.PartType.Cylinder
-	possRing.Size = Vector3.new(0.05, 3.6, 3.6)
+	possRing.Size = Vector3.new(0.04, 2.5, 2.5)
 	possRing.Anchored = true
 	possRing.CanCollide = false
 	possRing.CanQuery = false
 	possRing.CanTouch = false
 	possRing.CastShadow = false
-	possRing.Material = Enum.Material.Neon
-	possRing.Color = Color3.fromRGB(96, 214, 255)
+	possRing.Material = Enum.Material.SmoothPlastic
+	possRing.Color = Color3.fromRGB(238, 244, 250)
 	possRing.Transparency = 1
 	possRing.Parent = container
 
-	-- Solid white, opaque pre-shot trajectory tracer (single clean arc, replaces old arrow)
+	-- Subtle, thin, short semi-transparent white trajectory guide (non-neon!)
 	local tracerFolder = Instance.new("Folder")
 	tracerFolder.Name = "ShotTracer"
 	tracerFolder.Parent = container
 
 	local segCount = Config.Tracer.SegmentCount
 	local thick = Config.Tracer.Thickness
+	local alpha = Config.Tracer.Transparency
 	local segments: { Part } = table.create(segCount)
 
 	for i = 1, segCount do
@@ -73,10 +74,10 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 		seg.CanQuery = false
 		seg.CanTouch = false
 		seg.CastShadow = false
-		-- Pure solid opaque white (no BloomEffect in Lighting, readable on grass & sky)
-		seg.Material = Enum.Material.Neon
+		seg.Material = Enum.Material.SmoothPlastic
 		seg.Color = Color3.fromRGB(255, 255, 255)
-		seg.Transparency = 0
+		-- Gentle fade toward the far tip so the guide stays subtle
+		seg.Transparency = math.clamp(alpha + ((i - 1) / segCount) * 0.24, 0.35, 0.78)
 		seg.CFrame = CFrame.new(0, -100, 0)
 		seg.Parent = tracerFolder
 		segments[i] = seg
@@ -85,15 +86,15 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 	local tipDot = Instance.new("Part")
 	tipDot.Name = "TracerTip"
 	tipDot.Shape = Enum.PartType.Ball
-	tipDot.Size = Vector3.new(thick * 2.1, thick * 2.1, thick * 2.1)
+	tipDot.Size = Vector3.new(thick * 2.2, thick * 2.2, thick * 2.2)
 	tipDot.Anchored = true
 	tipDot.CanCollide = false
 	tipDot.CanQuery = false
 	tipDot.CanTouch = false
 	tipDot.CastShadow = false
-	tipDot.Material = Enum.Material.Neon
+	tipDot.Material = Enum.Material.SmoothPlastic
 	tipDot.Color = Color3.fromRGB(255, 255, 255)
-	tipDot.Transparency = 0
+	tipDot.Transparency = 0.35
 	tipDot.CFrame = CFrame.new(0, -100, 0)
 	tipDot.Parent = tracerFolder
 
@@ -125,8 +126,12 @@ function PlayerController.new(remotes: {
 	self.LaunchStartTime = 0
 	self.LastSlideFleckTime = 0
 
-	self.ChargingKind = nil :: string? -- "NormalShot" | "CurveShot" | nil
+	-- Explicit Q/E curve toggle state: "Off" | "Left" | "Right"
+	self.CurveMode = "Off"
+	self.IsChargingShot = false
 	self.ChargeStartTime = 0
+	self.LocalReleaseLockUntil = 0
+	self.DribblePhase = 0
 	self.LastSyncTime = 0
 	self.TracerVisible = false
 
@@ -136,6 +141,7 @@ function PlayerController.new(remotes: {
 	self.TracerSegments = segments
 	self.TracerTip = tipDot
 
+	self.HUD:updateCurveMode(self.CurveMode)
 	self:_bindInputs()
 	return self
 end
@@ -153,8 +159,24 @@ function PlayerController:setCharacter(character: Model?)
 	self.CurrentVel = Vector3.zero
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.State = "Free"
-	self.ChargingKind = nil
+	self.IsChargingShot = false
+	self.CurveMode = "Off"
+	self.HUD:updateCurveMode(self.CurveMode)
 	self:_hideTracer()
+end
+
+function PlayerController:_getCurveSign(): number
+	if self.CurveMode == "Left" then
+		return -1
+	elseif self.CurveMode == "Right" then
+		return 1
+	end
+	return 0
+end
+
+function PlayerController:_setCurveMode(mode: string)
+	self.CurveMode = mode
+	self.HUD:updateCurveMode(mode)
 end
 
 function PlayerController:_emitFootVFX(emitterName: string, count: number)
@@ -200,10 +222,9 @@ function PlayerController:_updateTracer(origin: Vector3, velocity: Vector3, spin
 		local delta = p1 - p0
 		local len = delta.Magnitude
 		local seg = segs[i]
-		if len > 0.05 then
+		if len > 0.04 then
 			local mid = (p0 + p1) * 0.5
-			seg.Size = Vector3.new(len + 0.08, thick, thick)
-			-- Align cylinder's local X axis along p0 -> p1
+			seg.Size = Vector3.new(len + 0.04, thick, thick)
 			seg.CFrame = CFrame.lookAt(mid, p1) * CFrame.Angles(0, math.rad(90), 0)
 		else
 			seg.CFrame = CFrame.new(0, -100, 0)
@@ -249,7 +270,6 @@ function PlayerController:_getMoveInput(): (Vector3, number)
 		return Vector3.zero, 0
 	end
 
-	-- Camera-relative planar movement (follows mouse-look seamlessly in 3rd & 1st person)
 	local fwd = self.CameraController:getPlanarForward()
 	local right = self.CameraController:getPlanarRight()
 	local worldDir = right * x + fwd * z
@@ -260,7 +280,7 @@ function PlayerController:_getMoveInput(): (Vector3, number)
 end
 
 function PlayerController:_hasPossession(ball: BasePart?): boolean
-	if not ball then
+	if not ball or os.clock() < self.LocalReleaseLockUntil then
 		return false
 	end
 	return ball:GetAttribute("OwnerUserId") == Players.LocalPlayer.UserId
@@ -288,7 +308,7 @@ function PlayerController:_getAerialOption(ball: BasePart?): string?
 
 	local inBikeHeight = ballY >= bikeCfg.MinBallY and ballY <= bikeCfg.MaxBallY
 	local inBikeRange = flatDist <= bikeCfg.Range
-	local overhead = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 6.4 and flatDist <= 6.2)
+	local overhead = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 6.0 and flatDist <= 6.0)
 
 	if inBikeHeight and inBikeRange and overhead then
 		return "BicycleKick"
@@ -307,7 +327,7 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 		return
 	end
 
-	self.ChargingKind = nil
+	self.IsChargingShot = false
 	self:_hideTracer()
 	self.State = "Launched"
 	self.LaunchStartTime = os.clock()
@@ -321,8 +341,10 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 	self:_setAnim("Launched", 0)
 end
 
-function PlayerController:_releaseShot(kind: string)
+function PlayerController:_releaseShot()
+	-- Immediately remove trajectory guide the instant the shot is taken
 	self:_hideTracer()
+
 	if not self.Root or self.State ~= "Free" then
 		return
 	end
@@ -332,60 +354,84 @@ function PlayerController:_releaseShot(kind: string)
 	end
 
 	local ball = Workspace:FindFirstChild("Football") :: BasePart?
-	local chargeDuration = math.clamp((now - self.ChargeStartTime) / 0.55, 0, 1)
-	-- Shot direction ALWAYS comes from the mouse-look camera forward vector (works in 3rd & 1st person)
+	local chargeDuration = math.clamp((now - self.ChargeStartTime) / 0.52, 0, 1)
 	local camAimDir = self.CameraController:getAimDirection()
 	local flatAim = ShotPhysics.flatUnit(camAimDir)
-	local _, steerX = self:_getMoveInput()
+	local curveSign = self:_getCurveSign()
 
-	-- Turn the character cleanly toward the mouse aim direction on strike
 	self.FacingDir = flatAim
 
-	if kind == "NormalShot" then
-		local aerial = self:_getAerialOption(ball)
-		if aerial == "BicycleKick" then
-			self.State = "Action"
-			self.StateEndTime = now + Config.Actions.BicycleKick.RecoveryTime
-			self.ActionCooldownUntil = self.StateEndTime
-			self.Root.AssemblyLinearVelocity = Vector3.new(0, 18, 0)
-			self:_setAnim("BicycleKick", 0)
-			self.Remotes.Action:FireServer("NormalShot", { aimDir = camAimDir, charge = math.max(chargeDuration, 0.72) })
-			return
-		elseif aerial == "Volley" then
-			self.State = "Action"
-			self.StateEndTime = now + Config.Actions.Volley.RecoveryTime
-			self.ActionCooldownUntil = self.StateEndTime
-			self.Root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X * 0.4, 13, self.CurrentVel.Z * 0.4)
-			self:_setAnim("Volley", 0)
-			self.Remotes.Action:FireServer("NormalShot", { aimDir = camAimDir, charge = chargeDuration })
-			return
-		end
+	-- Check airborne volley / bicycle kick first
+	local aerial = self:_getAerialOption(ball)
+	if aerial == "BicycleKick" then
+		self.State = "Action"
+		self.StateEndTime = now + Config.Actions.BicycleKick.RecoveryTime
+		self.ActionCooldownUntil = self.StateEndTime
+		self.Root.AssemblyLinearVelocity = Vector3.new(0, 18, 0)
+		self:_setAnim("BicycleKick", 0)
+		self.Remotes.Action:FireServer("Shoot", {
+			aimDir = camAimDir,
+			charge = math.max(chargeDuration, 0.72),
+			curveSign = 0,
+		})
+		self:_setCurveMode("Off")
+		return
+	elseif aerial == "Volley" then
+		self.State = "Action"
+		self.StateEndTime = now + Config.Actions.Volley.RecoveryTime
+		self.ActionCooldownUntil = self.StateEndTime
+		self.Root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X * 0.4, 13, self.CurrentVel.Z * 0.4)
+		self:_setAnim("Volley", 0)
+		self.Remotes.Action:FireServer("Shoot", {
+			aimDir = camAimDir,
+			charge = chargeDuration,
+			curveSign = 0,
+		})
+		self:_setCurveMode("Off")
+		return
+	end
 
+	-- Grounded shot (straight when CurveMode == "Off", curved only when Left/Right is selected)
+	local launchOrigin = ShotPhysics.computeLaunchOrigin(self.Root.Position, camAimDir)
+	self.LocalReleaseLockUntil = now + 0.34
+
+	if curveSign ~= 0 then
+		self.State = "Action"
+		self.StateEndTime = now + 0.34
+		self.ActionCooldownUntil = now + Config.Actions.CurveShot.Cooldown
+		self:_setAnim("CurveShot", curveSign)
+	else
 		self.State = "Action"
 		self.StateEndTime = now + 0.28
 		self.ActionCooldownUntil = now + Config.Actions.NormalShot.Cooldown
 		self:_setAnim("NormalShot", 0)
-		self.Remotes.Action:FireServer("NormalShot", { aimDir = camAimDir, charge = chargeDuration })
-	elseif kind == "CurveShot" then
-		local curveSign = steerX
-		if curveSign == 0 and ball then
-			curveSign = if ball.Position.X >= 0 then -1 else 1
-		end
-		self.State = "Action"
-		self.StateEndTime = now + 0.36
-		self.ActionCooldownUntil = now + Config.Actions.CurveShot.Cooldown
-		self:_setAnim("CurveShot", curveSign)
-		self.Remotes.Action:FireServer("CurveShot", {
-			aimDir = camAimDir,
-			charge = chargeDuration,
-			curveSign = curveSign,
-		})
+	end
+
+	self.Remotes.Action:FireServer("Shoot", {
+		aimDir = camAimDir,
+		charge = chargeDuration,
+		curveSign = curveSign,
+		launchOrigin = launchOrigin,
+	})
+
+	-- Reset selected curve back to Off cleanly after each shot
+	if self.CurveMode ~= "Off" then
+		self:_setCurveMode("Off")
 	end
 end
 
 function PlayerController:_bindInputs()
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 		if gameProcessed then
+			return
+		end
+
+		-- Q and E toggle Left / Right curve selection (never shoot by themselves)
+		if InputConfig.matchesInput("CurveLeftToggle", input) then
+			self:_setCurveMode(if self.CurveMode == "Left" then "Off" else "Left")
+			return
+		elseif InputConfig.matchesInput("CurveRightToggle", input) then
+			self:_setCurveMode(if self.CurveMode == "Right" then "Off" else "Right")
 			return
 		end
 
@@ -402,7 +448,8 @@ function PlayerController:_bindInputs()
 			return
 		elseif InputConfig.matchesInput("ResetPlay", input) then
 			self.State = "Free"
-			self.ChargingKind = nil
+			self.IsChargingShot = false
+			self:_setCurveMode("Off")
 			self:_hideTracer()
 			self.CurrentVel = Vector3.zero
 			self.Stamina = Config.Movement.MaxStamina
@@ -425,6 +472,7 @@ function PlayerController:_bindInputs()
 
 		if InputConfig.matchesInput("TestLaunch", input) then
 			if self.State == "Free" or self.State == "Action" then
+				self.LocalReleaseLockUntil = os.clock() + 0.5
 				self.Remotes.Action:FireServer("TestLaunch", { aimDir = self.FacingDir })
 				self:triggerLaunch(-self.FacingDir)
 				self.HUD:showBanner("LAUNCHED! (RECOVERING)", "Miss")
@@ -437,6 +485,7 @@ function PlayerController:_bindInputs()
 		end
 		local now = os.clock()
 
+		-- LMB shoots (uses CurveMode if Left or Right is selected)
 		if InputConfig.matchesInput("NormalShot", input) then
 			if now < self.ActionCooldownUntil then
 				return
@@ -444,20 +493,11 @@ function PlayerController:_bindInputs()
 			local ball = Workspace:FindFirstChild("Football") :: BasePart?
 			if self:_getAerialOption(ball) ~= nil then
 				self.ChargeStartTime = now
-				self:_releaseShot("NormalShot")
+				self:_releaseShot()
 			else
-				self.ChargingKind = "NormalShot"
+				self.IsChargingShot = true
 				self.ChargeStartTime = now
 			end
-			return
-		end
-
-		if InputConfig.matchesInput("CurveShot", input) then
-			if now < self.ActionCooldownUntil then
-				return
-			end
-			self.ChargingKind = "CurveShot"
-			self.ChargeStartTime = now
 			return
 		end
 
@@ -467,6 +507,7 @@ function PlayerController:_bindInputs()
 			end
 			local aimDir = self.CameraController:getPlanarForward()
 			self.FacingDir = aimDir
+			self.LocalReleaseLockUntil = now + 0.35
 			self.State = "Action"
 			self.StateEndTime = now + 0.36
 			self.ActionCooldownUntil = now + Config.Actions.RainbowFlick.Cooldown
@@ -502,27 +543,71 @@ function PlayerController:_bindInputs()
 			local slideDir = if moveDir.Magnitude > 0.1 then moveDir else self.CameraController:getPlanarForward()
 			self.FacingDir = slideDir
 			self.SlideDir = slideDir
-			self.ChargingKind = nil
+			self.IsChargingShot = false
 			self:_hideTracer()
 			self.State = "Slide"
 			self.StateEndTime = now + cfg.SlideDuration
 			self.LastSlideFleckTime = now
 			self:_setAnim("SlideTackle", 0)
-			self:_emitFootVFX("GrassFlecks", 16)
+			self:_emitFootVFX("GrassFlecks", 14)
 			self.Remotes.Action:FireServer("SlideTackle", { aimDir = slideDir })
 			return
 		end
 	end)
 
 	UserInputService.InputEnded:Connect(function(input: InputObject)
-		if self.ChargingKind == "NormalShot" and InputConfig.matchesInput("NormalShot", input) then
-			self.ChargingKind = nil
-			self:_releaseShot("NormalShot")
-		elseif self.ChargingKind == "CurveShot" and InputConfig.matchesInput("CurveShot", input) then
-			self.ChargingKind = nil
-			self:_releaseShot("CurveShot")
+		if self.IsChargingShot and InputConfig.matchesInput("NormalShot", input) then
+			self.IsChargingShot = false
+			self:_releaseShot()
 		end
 	end)
+end
+
+-- Smooth, zero-lag leading-foot ball positioning while local player holds possession
+function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root: BasePart)
+	local pSpeed = self.CurrentVel.Magnitude
+	local leadDir = ShotPhysics.flatUnit(self.FacingDir)
+	local rightDir = Vector3.new(-leadDir.Z, 0, leadDir.X)
+
+	if pSpeed > 1.5 then
+		self.DribblePhase += dt * (5.2 + pSpeed * 0.24)
+	end
+
+	-- Keep the ball directly beside the leading foot with subtle natural stride weave
+	local sideWeave = if pSpeed > 1.5
+		then math.sin(self.DribblePhase) * 0.34 + 0.18
+		else Config.Ball.FootSideOffset
+	local forwardDist = Config.Ball.FootLeadForward + math.min(pSpeed * 0.015, 0.45)
+
+	local halfW = (Config.Pitch.Width / 2) + 14.5
+	local halfL = (Config.Pitch.Length / 2) + 16.5
+	local targetX = math.clamp(root.Position.X + leadDir.X * forwardDist + rightDir.X * sideWeave, -halfW, halfW)
+	local targetZ = math.clamp(root.Position.Z + leadDir.Z * forwardDist + rightDir.Z * sideWeave, -halfL, halfL)
+	local targetPos = Vector3.new(targetX, Config.Ball.Radius + 0.02, targetZ)
+
+	-- Smooth, tight exponential follow directly on client RenderStepped (minimal lag, zero jitter/snapping)
+	local followAlpha = 1 - math.exp(-34 * dt)
+	local prevPos = ball.Position
+	local nextPos = prevPos:Lerp(targetPos, followAlpha)
+	local stepDelta = nextPos - prevPos
+	local stepFlat = Vector3.new(stepDelta.X, 0, stepDelta.Z)
+
+	-- Roll the 32-panel ball smoothly in the exact direction it moves across the grass
+	local nextRot = ball.CFrame.Rotation
+	if stepFlat.Magnitude > 0.002 then
+		local rollAxis = Vector3.yAxis:Cross(stepFlat.Unit)
+		local rollAngle = stepFlat.Magnitude / Config.Ball.Radius
+		nextRot = CFrame.fromAxisAngle(rollAxis, rollAngle) * nextRot
+	end
+
+	ball.CFrame = CFrame.new(nextPos) * nextRot
+	ball.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
+	if stepFlat.Magnitude > 0.002 and dt > 0.001 then
+		local rollAxis = Vector3.yAxis:Cross(stepFlat.Unit)
+		ball.AssemblyAngularVelocity = rollAxis * ((stepFlat.Magnitude / dt) / Config.Ball.Radius)
+	else
+		ball.AssemblyAngularVelocity = Vector3.zero
+	end
 end
 
 function PlayerController:update(dt: number)
@@ -536,9 +621,9 @@ function PlayerController:update(dt: number)
 	local now = os.clock()
 	local ball = Workspace:FindFirstChild("Football") :: BasePart?
 	local hasBall = self:_hasPossession(ball)
-	local moveDir, steerX = self:_getMoveInput()
+	local moveDir = self:_getMoveInput()
 
-	-- 1. Action & recovery state transitions
+	-- 1. Action & recovery state machine
 	if self.State == "Action" then
 		if now >= self.StateEndTime then
 			self.State = "Free"
@@ -576,12 +661,12 @@ function PlayerController:update(dt: number)
 		end
 	elseif self.State == "Launched" then
 		hum:Move(Vector3.zero, false)
-		local grounded = (root.Position.Y <= 4.3 and root.AssemblyLinearVelocity.Y <= 2)
+		local grounded = (root.Position.Y <= 4.2 and root.AssemblyLinearVelocity.Y <= 2)
 		if ((now - self.LaunchStartTime) > 0.22 and grounded) or now >= self.StateEndTime then
 			self.State = "LandRoll"
 			self.StateEndTime = now + Config.Actions.Launch.LandRollDuration
 			self:_setAnim("LandRoll", 0)
-			self:_emitFootVFX("DustPuff", 14)
+			self:_emitFootVFX("DustPuff", 12)
 		end
 	elseif self.State == "LandRoll" then
 		hum:Move(Vector3.zero, false)
@@ -627,8 +712,8 @@ function PlayerController:update(dt: number)
 		if hasBall then
 			targetSpeed *= Config.Movement.DribbleSpeedMultiplier
 		end
-		if self.ChargingKind ~= nil then
-			targetSpeed *= 0.74
+		if self.IsChargingShot then
+			targetSpeed *= 0.76
 		end
 
 		local targetVel = moveDir * targetSpeed
@@ -645,8 +730,7 @@ function PlayerController:update(dt: number)
 		if speed > 0.3 then
 			hum.WalkSpeed = speed
 			hum:Move(self.CurrentVel.Unit, false)
-			-- When charging a shot, face toward mouse aim; otherwise turn cleanly with movement
-			local desiredFace = if self.ChargingKind ~= nil
+			local desiredFace = if self.IsChargingShot
 				then self.CameraController:getPlanarForward()
 				else self.CurrentVel.Unit
 			self.FacingDir = ShotPhysics.flatUnit(
@@ -655,8 +739,7 @@ function PlayerController:update(dt: number)
 		else
 			hum.WalkSpeed = Config.Movement.WalkSpeed
 			hum:Move(Vector3.zero, false)
-			if self.ChargingKind ~= nil or hasBall then
-				-- Face cleanly toward mouse-look aim when dribbling or preparing a shot
+			if self.IsChargingShot or hasBall then
 				local camFwd = self.CameraController:getPlanarForward()
 				self.FacingDir = ShotPhysics.flatUnit(self.FacingDir:Lerp(camFwd, 1 - math.exp(-12 * dt)))
 			end
@@ -678,18 +761,20 @@ function PlayerController:update(dt: number)
 	local lookCF = CFrame.lookAt(pos, pos + self.FacingDir)
 	root.CFrame = CFrame.new(pos) * lookCF.Rotation
 
-	-- 3. Sync procedural animation parameters
-	local moveSpeed = if self.State == "Free" then self.CurrentVel.Magnitude else 0
-	local chargeAlpha = 0
-	if self.ChargingKind ~= nil then
-		chargeAlpha = math.clamp((now - self.ChargeStartTime) / 0.55, 0, 1)
+	-- 3. Tight foot-relative ball positioning during possession
+	if hasBall and ball then
+		self:_updatePossessedBall(dt, ball, root)
 	end
-	local curveBias = if self.ChargingKind == "CurveShot" then (if steerX ~= 0 then steerX else 1) else 0
+
+	-- 4. Sync procedural animation parameters
+	local moveSpeed = if self.State == "Free" then self.CurrentVel.Magnitude else 0
+	local chargeAlpha = if self.IsChargingShot then math.clamp((now - self.ChargeStartTime) / 0.52, 0, 1) else 0
+	local curveSign = self:_getCurveSign()
 
 	char:SetAttribute("MoveSpeed", moveSpeed)
 	char:SetAttribute("IsSprinting", isSprinting)
 	char:SetAttribute("ChargeAlpha", chargeAlpha)
-	char:SetAttribute("CurveBias", curveBias)
+	char:SetAttribute("CurveBias", if self.IsChargingShot then curveSign else 0)
 
 	if (now - self.LastSyncTime) >= 0.08 then
 		self.LastSyncTime = now
@@ -697,57 +782,50 @@ function PlayerController:update(dt: number)
 			moveSpeed = moveSpeed,
 			isSprinting = isSprinting,
 			chargeAlpha = chargeAlpha,
-			curveBias = curveBias,
+			curveBias = if self.IsChargingShot then curveSign else 0,
 		})
 	end
 
-	-- 4. Update HUD meters, possession ring, ball shadow, and solid white trajectory tracer
+	-- 5. Update HUD meters, possession ring, ball shadow, and subtle accurate trajectory guide
 	local aerialOption = if self.State == "Free" then self:_getAerialOption(ball) else nil
 	self.HUD:updateMeters(
 		self.Stamina / Config.Movement.MaxStamina,
 		isExhausted,
 		chargeAlpha,
-		self.ChargingKind == "CurveShot",
+		curveSign ~= 0,
 		aerialOption,
 		hasBall
 	)
 
 	if ball then
-		-- Ground shadow & subtle possession ring
 		local h = math.max(0, ball.Position.Y - Config.Ball.Radius)
-		local ringScale = math.clamp(2.6 + h * 0.16, 2.4, 5.4)
-		self.BallShadow.Size = Vector3.new(0.06, ringScale, ringScale)
+		local ringScale = math.clamp(1.9 + h * 0.15, 1.7, 4.4)
+		self.BallShadow.Size = Vector3.new(0.05, ringScale, ringScale)
 		self.BallShadow.CFrame = CFrame.new(ball.Position.X, 0.04, ball.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
 		self.BallShadow.Color = if aerialOption == "BicycleKick"
-			then Color3.fromRGB(249, 115, 22)
-			elseif aerialOption == "Volley" then Color3.fromRGB(250, 204, 21)
-			else Color3.fromRGB(20, 32, 46)
-		self.BallShadow.Transparency = if hasBall then 1 elseif aerialOption then 0.22 else math.clamp(0.45 + h * 0.03, 0.45, 0.82)
+			then Color3.fromRGB(224, 114, 42)
+			elseif aerialOption == "Volley" then Color3.fromRGB(228, 184, 52)
+			else Color3.fromRGB(24, 34, 44)
+		self.BallShadow.Transparency = if hasBall then 1 elseif aerialOption then 0.30 else math.clamp(0.54 + h * 0.03, 0.54, 0.85)
 
 		if hasBall then
-			local pulse = 3.5 + math.sin(now * 6) * 0.18
-			self.PossessionRing.Size = Vector3.new(0.05, pulse, pulse)
-			self.PossessionRing.CFrame = CFrame.new(ball.Position.X, 0.06, ball.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
-			self.PossessionRing.Transparency = 0.28
+			self.PossessionRing.Size = Vector3.new(0.04, 2.5, 2.5)
+			self.PossessionRing.CFrame = CFrame.new(ball.Position.X, 0.05, ball.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
+			self.PossessionRing.Transparency = 0.55
 		else
 			self.PossessionRing.Transparency = 1
 		end
 
-		-- Solid white opaque trajectory tracer before a shot (disappears promptly after shot)
+		-- Subtle semi-transparent white trajectory guide (matches exact launch origin, speed, gravity & curve)
 		local canShootBall = hasBall or (ball.Position - root.Position).Magnitude <= Config.Actions.CurveShot.Range
-		if self.ChargingKind ~= nil and self.State == "Free" and canShootBall then
+		if self.IsChargingShot and self.State == "Free" and canShootBall then
 			local camAim = self.CameraController:getAimDirection()
-			local flatAim = ShotPhysics.flatUnit(camAim)
 			local launchOrigin = if hasBall
-				then Vector3.new(root.Position.X + flatAim.X * 2.8, Config.Ball.Radius + 0.06, root.Position.Z + flatAim.Z * 2.8)
+				then ShotPhysics.computeLaunchOrigin(root.Position, camAim)
 				else ball.Position
 
-			local curveSign = steerX
-			if curveSign == 0 then
-				curveSign = if ball.Position.X >= 0 then -1 else 1
-			end
-
-			local vel, spin = ShotPhysics.computeShot(camAim, chargeAlpha, self.ChargingKind, curveSign)
+			local shotKind = if curveSign ~= 0 then "CurveShot" else "NormalShot"
+			local vel, spin = ShotPhysics.computeShot(camAim, chargeAlpha, shotKind, curveSign)
 			self:_updateTracer(launchOrigin, vel, spin)
 		else
 			self:_hideTracer()

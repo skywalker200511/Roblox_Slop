@@ -2,7 +2,7 @@
 -- Client bootstrap:
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
 -- - Initializes close mouse-look CameraController, HUDController, PlayerController
--- - Drives 60 FPS procedural Motor6D animations for both Player and Goalkeeper
+-- - Drives 60 FPS procedural Motor6D animations for Player, Goalkeeper, and OpponentDummy
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -59,6 +59,8 @@ local playerController = PlayerController.new({
 local playerAnimator: any = nil
 local gkAnimator: any = nil
 local trackedGKModel: Model? = nil
+local oppAnimator: any = nil
+local trackedOppModel: Model? = nil
 
 local function bindPlayerCharacter(character: Model)
 	playerController:setCharacter(character)
@@ -98,10 +100,17 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local timeNow = workspace:GetServerTimeNow()
 
 	local ball = Workspace:FindFirstChild("Football") :: BasePart?
+
 	local gk = Workspace:FindFirstChild("Goalkeeper") :: Model?
 	if gk ~= trackedGKModel then
 		trackedGKModel = gk
 		gkAnimator = if gk then ProceduralAnimator.new(gk) else nil
+	end
+
+	local opp = Workspace:FindFirstChild("OpponentDummy") :: Model?
+	if opp ~= trackedOppModel then
+		trackedOppModel = opp
+		oppAnimator = if opp then ProceduralAnimator.new(opp) else nil
 	end
 
 	playerController:update(clampedDt)
@@ -113,5 +122,8 @@ RunService.RenderStepped:Connect(function(dt: number)
 	end
 	if gkAnimator then
 		gkAnimator:update(clampedDt, timeNow)
+	end
+	if oppAnimator then
+		oppAnimator:update(clampedDt, timeNow)
 	end
 end)
