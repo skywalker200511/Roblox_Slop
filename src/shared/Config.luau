@@ -1,8 +1,8 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Scaled for a larger stadium/pitch, smooth gliding low-gravity ball flight,
--- controlled readable curve shots, bold opaque trajectory guide, Power Shots (LMB+RMB),
--- and dynamic shot camera framing.
+-- punchier shot speeds, slightly stronger controlled curve, bold opaque tracer,
+-- Power Shots (LMB+RMB), and dynamic shot camera framing.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -82,8 +82,8 @@ local Config = {
 		GravityScale = 0.26, -- Smooth gliding flight instead of rapid drop
 		AirDrag = 0.08,
 		GroundDrag = 0.82,
-		MagnusStrength = 0.36, -- Controlled, realistic lateral bend (no extreme boomerang)
-		SpinDecayAir = 0.28,
+		MagnusStrength = 0.46, -- Slightly stronger controlled lateral bend
+		SpinDecayAir = 0.24,
 		SpinDecayGround = 2.4,
 
 		-- Explicit player possession parameters (tight leading-foot tracking)
@@ -96,37 +96,37 @@ local Config = {
 		BodyDeflectRadius = 2.2,
 	},
 
-	-- Shooting and skill tuning (slower, gliding readable ball speeds + Power Shot)
+	-- Shooting and skill tuning (punchier gliding shots + Power Shot)
 	Actions = {
 		NormalShot = {
 			Range = 8.4,
-			MinPower = 60,
-			MaxPower = 94,
-			BaseLift = 0.20,
+			MinPower = 74,
+			MaxPower = 116,
+			BaseLift = 0.19,
 			ChargeLiftBonus = 0.08,
 			Cooldown = 0.34,
 		},
 
 		CurveShot = {
 			Range = 8.6,
-			MinPower = 56,
-			MaxPower = 86,
-			BaseLift = 0.22,
+			MinPower = 68,
+			MaxPower = 104,
+			BaseLift = 0.21,
 			ChargeLiftBonus = 0.08,
-			SpinAmount = 16, -- Tuned for graceful ~10-stud bend across box-to-goal flight
-			CounterAimOffset = 0.075, -- Gentle outward launch so ball curls back onto crosshair
+			SpinAmount = 21, -- Slightly more curl without over-bending
+			CounterAimOffset = 0.095, -- Counter-angle matches slightly increased bend back onto target
 			Cooldown = 0.40,
 		},
 
 		-- LMB + RMB together: scorching driven Power Shot
 		PowerShot = {
 			Range = 8.8,
-			MinPower = 92,
-			MaxPower = 128,
+			MinPower = 110,
+			MaxPower = 152,
 			BaseLift = 0.14,
 			ChargeLiftBonus = 0.06,
-			SpinAmount = 10,
-			CounterAimOffset = 0.04,
+			SpinAmount = 13,
+			CounterAimOffset = 0.05,
 			Cooldown = 0.48,
 		},
 
@@ -143,8 +143,8 @@ local Config = {
 			Range = 11.2,
 			MinBallY = 2.5,
 			MaxBallY = 11.5,
-			MinPower = 72,
-			MaxPower = 104,
+			MinPower = 86,
+			MaxPower = 124,
 			Lift = 0.15,
 			RecoveryTime = 0.38,
 		},
@@ -153,7 +153,7 @@ local Config = {
 			Range = 12.2,
 			MinBallY = 3.8,
 			MaxBallY = 13.5,
-			Power = 112,
+			Power = 132,
 			Lift = 0.17,
 			RecoveryTime = 0.68,
 		},
@@ -222,10 +222,10 @@ local Config = {
 
 	-- Bold, smooth, fully opaque white trajectory guide
 	Tracer = {
-		PreviewDuration = 0.68,
+		PreviewDuration = 0.65,
 		SegmentCount = 20,
-		Thickness = 0.28, -- Thick, smooth & anti-aliased against grass and sky
-		Transparency = 0, -- Completely opaque
+		Thickness = 0.28,
+		Transparency = 0,
 	},
 }
 
