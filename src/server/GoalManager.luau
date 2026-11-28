@@ -1,7 +1,7 @@
 --!strict
--- Authoritative goal detection (ball must fully cross the goal line inside
--- posts and below crossbar), single-score lock, miss detection, scoreboard
--- updates, goal VFX, and automatic kickoff reset.
+-- Authoritative goal detection (with swept goal-line check so fast Power Shots
+-- never skip detection), single-score lock, miss detection, scoreboard updates,
+-- goal VFX, and automatic 3-second reset back to the center of the pitch.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -10,7 +10,14 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local GoalManager = {}
 GoalManager.__index = GoalManager
 
-function GoalManager.new(pitchRefs: any, ballController: any, goalkeeperController: any, onGoalScored: (string, number, number) -> (), onShotResult: (string, string?) -> (), onResetPlay: () -> ())
+function GoalManager.new(
+	pitchRefs: any,
+	ballController: any,
+	goalkeeperController: any,
+	onGoalScored: (string, number, number) -> (),
+	onShotResult: (string, string?) -> (),
+	onResetPlay: () -> ()
+)
 	local self = setmetatable({}, GoalManager)
 	self.PitchRefs = pitchRefs
 	self.BallController = ballController
@@ -23,6 +30,7 @@ function GoalManager.new(pitchRefs: any, ballController: any, goalkeeperControll
 	self.AwayScore = 0
 	self.MatchElapsed = 0
 	self.GoalLock = false
+	self.LastBallPos = Config.Ball.SpawnPos
 
 	self:updateStadiumBoard()
 	return self
@@ -56,7 +64,7 @@ function GoalManager:_triggerGoalVFX(isAwayGoal: boolean)
 	end
 
 	task.spawn(function()
-		for pulse = 1, 5 do
+		for pulse = 1, 6 do
 			for _, light in lights do
 				light.Brightness = if pulse % 2 == 1 then 6 else 1.5
 			end
@@ -75,34 +83,44 @@ function GoalManager:step(dt: number)
 	self.MatchElapsed += dt
 	self:updateStadiumBoard()
 
-	if self.GoalLock then
-		return
-	end
-
 	local ball = self.BallController.Ball
 	if not ball or not ball.Parent then
 		return
 	end
 
 	local pos = ball.Position
+	local prevPos = self.LastBallPos
+	self.LastBallPos = pos
+
+	if self.GoalLock then
+		return
+	end
+
 	local r = Config.Ball.Radius
-	local halfGoalW = (Config.Goal.Width / 2) - 0.45
-	local maxGoalY = Config.Goal.Height - 0.45
+	local halfGoalW = (Config.Goal.Width / 2) - 0.35
+	local maxGoalY = Config.Goal.Height - 0.35
+	local maxDepth = Config.Goal.Depth + 4.5
 
 	local insideWidth = math.abs(pos.X) <= halfGoalW
-	local belowBar = pos.Y <= maxGoalY and pos.Y >= 0
+	local belowBar = pos.Y <= maxGoalY and pos.Y >= -0.5
 
-	-- Away Goal (Z = -120): Player's primary attack target -> increments Home score
-	local fullyPastAwayLine = pos.Z <= (Config.Goal.AwayGoalZ - r)
-	-- Home Goal (Z = +120): Own end -> increments Away score
-	local fullyPastHomeLine = pos.Z >= (Config.Goal.HomeGoalZ + r)
+	-- Away Goal (Z = -190): Primary target -> increments Home score
+	local awayLine = Config.Goal.AwayGoalZ - r * 0.65
+	local inAwayGoal = pos.Z <= awayLine and pos.Z >= (Config.Goal.AwayGoalZ - maxDepth)
+	local sweptAway = prevPos.Z > awayLine and pos.Z <= awayLine
 
-	if insideWidth and belowBar and (fullyPastAwayLine or fullyPastHomeLine) then
+	-- Home Goal (Z = +190): Own end -> increments Away score
+	local homeLine = Config.Goal.HomeGoalZ + r * 0.65
+	local inHomeGoal = pos.Z >= homeLine and pos.Z <= (Config.Goal.HomeGoalZ + maxDepth)
+	local sweptHome = prevPos.Z < homeLine and pos.Z >= homeLine
+
+	if insideWidth and belowBar and (inAwayGoal or sweptAway or inHomeGoal or sweptHome) then
 		self.GoalLock = true
 		self.BallController.ActiveShot = false
 		self.BallController.ShotReported = true
 
-		local scoringSide = if fullyPastAwayLine then "Home" else "Away"
+		local isAwayGoal = inAwayGoal or sweptAway
+		local scoringSide = if isAwayGoal then "Home" else "Away"
 		if scoringSide == "Home" then
 			self.HomeScore += 1
 		else
@@ -110,16 +128,18 @@ function GoalManager:step(dt: number)
 		end
 
 		self:updateStadiumBoard()
-		self:_triggerGoalVFX(fullyPastAwayLine)
+		self:_triggerGoalVFX(isAwayGoal)
 
 		if self.OnGoalScored then
 			self.OnGoalScored(scoringSide, self.HomeScore, self.AwayScore)
 		end
 
+		-- Auto-reset the entire scene cleanly to the middle after GoalResetDelay (3.0s)
 		task.delay(Config.Match.GoalResetDelay, function()
 			if self.OnResetPlay then
 				self.OnResetPlay()
 			end
+			self.LastBallPos = Config.Ball.SpawnPos
 			self.GoalLock = false
 		end)
 		return
@@ -127,8 +147,8 @@ function GoalManager:step(dt: number)
 
 	-- Detect clean MISS / WIDE when an active shot passes behind the goal line outside the goal frame
 	if self.BallController.ActiveShot and not self.BallController.ShotReported then
-		local pastAway = pos.Z < (Config.Goal.AwayGoalZ - r - 1.0)
-		local pastHome = pos.Z > (Config.Goal.HomeGoalZ + r + 1.0)
+		local pastAway = pos.Z < (Config.Goal.AwayGoalZ - r - 1.2)
+		local pastHome = pos.Z > (Config.Goal.HomeGoalZ + r + 1.2)
 		if pastAway or pastHome then
 			self.BallController.ShotReported = true
 			self.BallController.ActiveShot = false

@@ -1,8 +1,8 @@
 --!strict
 -- Clears legacy/clutter scene objects and builds a crisp, mellow daylight
--- football stadium using Roblox 2022 PBR materials (Grass, Concrete, Metal,
--- Fabric, Wood), high-resolution SurfaceGuis, soft depth smoothing,
--- enclosed stands with crisp 2D fan silhouettes, and outside scenery.
+-- football stadium using Roblox 2022 PBR materials, dynamic goal-net anchors
+-- (driven at 60 FPS by client NetSimulator), soft-catch recessed goal colliders,
+-- high-resolution SurfaceGuis, enclosed stands with 2D fans, and outside scenery.
 
 local Lighting = game:GetService("Lighting")
 local MaterialService = game:GetService("MaterialService")
@@ -106,7 +106,6 @@ local function makeArc(
 	end
 end
 
--- Natural mellow daylight with Roblox 2022 PBR textures and subtle far-distance smoothing
 local function configureLighting()
 	pcall(function()
 		MaterialService.Use2022Materials = true
@@ -160,7 +159,6 @@ local function configureLighting()
 	colorCorrection.Saturation = 0.06
 	colorCorrection.Parent = Lighting
 
-	-- Gentle distant-horizon smoothing only (keeps player, ball, and goal 100% sharp)
 	local dof = Instance.new("DepthOfFieldEffect")
 	dof.Name = "HorizonSoftener"
 	dof.FocusDistance = 260
@@ -230,6 +228,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		})
 	end
 
+	-- Rear support frame stanchions
 	local frameColor = Color3.fromRGB(204, 212, 220)
 	local barThick = 0.44
 	makePart({
@@ -280,17 +279,23 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		})
 	end
 
-	local netProps = PhysicalProperties.new(0.5, 0.9, 0.08, 1, 1)
-	local netColor = Color3.fromRGB(238, 242, 246)
-	local midZ = goalZ + outwardDir * (depth / 2)
+	-- Invisible recessed soft-catch colliders (+2.6 studs behind resting net plane) so fast shots
+	-- physically push deep into the billowing dynamic net before dropping softly onto the turf!
+	local netProps = PhysicalProperties.new(0.5, 1.0, 0.02, 1, 1)
+	local backBulgeAllowance = 2.6
+	local sideBulgeAllowance = 1.6
+	local topBulgeAllowance = 1.4
+	local catchBackZ = backZ + outwardDir * backBulgeAllowance
+	local catchDepth = depth + backBulgeAllowance
+	local catchMidZ = goalZ + outwardDir * (catchDepth / 2)
 
 	local backNet = makePart({
 		Name = "BackNet",
-		Size = Vector3.new(Config.Goal.Width, height, 0.25),
-		Position = Vector3.new(0, height / 2, backZ),
-		Color = netColor,
-		Material = Enum.Material.Fabric,
-		Transparency = 0.74,
+		Size = Vector3.new(Config.Goal.Width + sideBulgeAllowance * 2, height + topBulgeAllowance, 0.6),
+		Position = Vector3.new(0, (height + topBulgeAllowance) / 2, catchBackZ),
+		Color = Color3.fromRGB(255, 255, 255),
+		Transparency = 1,
+		CanQuery = false,
 		CastShadow = false,
 		Parent = model,
 	})
@@ -298,96 +303,48 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 
 	local topNet = makePart({
 		Name = "TopNet",
-		Size = Vector3.new(Config.Goal.Width, 0.25, depth),
-		Position = Vector3.new(0, height, midZ),
-		Color = netColor,
-		Material = Enum.Material.Fabric,
-		Transparency = 0.74,
+		Size = Vector3.new(Config.Goal.Width + sideBulgeAllowance * 2, 0.6, catchDepth),
+		Position = Vector3.new(0, height + topBulgeAllowance, catchMidZ),
+		Color = Color3.fromRGB(255, 255, 255),
+		Transparency = 1,
+		CanQuery = false,
 		CastShadow = false,
 		Parent = model,
 	})
 	topNet.CustomPhysicalProperties = netProps
 
-	for _, sideX in { -halfW, halfW } do
+	for _, sideX in { -(halfW + sideBulgeAllowance), halfW + sideBulgeAllowance } do
 		local sideNet = makePart({
 			Name = "SideNet",
-			Size = Vector3.new(0.25, height, depth),
-			Position = Vector3.new(sideX, height / 2, midZ),
-			Color = netColor,
-			Material = Enum.Material.Fabric,
-			Transparency = 0.74,
+			Size = Vector3.new(0.6, height + topBulgeAllowance, catchDepth),
+			Position = Vector3.new(sideX, (height + topBulgeAllowance) / 2, catchMidZ),
+			Color = Color3.fromRGB(255, 255, 255),
+			Transparency = 1,
+			CanQuery = false,
 			CastShadow = false,
 			Parent = model,
 		})
 		sideNet.CustomPhysicalProperties = netProps
 	end
 
-	-- Anti-aliased thicker net mesh strands (0.14 studs prevents pixel shimmering at distance)
-	local meshFolder = Instance.new("Folder")
-	meshFolder.Name = "NetMesh"
-	meshFolder.Parent = model
-
-	local strandColor = Color3.fromRGB(242, 246, 250)
-	local strandThick = 0.14
-	for x = -halfW + 2.0, halfW - 2.0, 2.6 do
-		makePart({
-			Name = "BackV",
-			Size = Vector3.new(strandThick, height, strandThick),
-			Position = Vector3.new(x, height / 2, backZ),
-			Color = strandColor,
-			Material = Enum.Material.Fabric,
-			Transparency = 0.30,
-			CanCollide = false,
-			CanQuery = false,
-			CanTouch = false,
-			CastShadow = false,
-			Parent = meshFolder,
-		})
-		makePart({
-			Name = "TopV",
-			Size = Vector3.new(strandThick, strandThick, depth),
-			Position = Vector3.new(x, height, midZ),
-			Color = strandColor,
-			Material = Enum.Material.Fabric,
-			Transparency = 0.30,
-			CanCollide = false,
-			CanQuery = false,
-			CanTouch = false,
-			CastShadow = false,
-			Parent = meshFolder,
-		})
-	end
-
-	for y = 2.0, height - 1.2, 2.5 do
-		makePart({
-			Name = "BackH",
-			Size = Vector3.new(Config.Goal.Width, strandThick, strandThick),
-			Position = Vector3.new(0, y, backZ),
-			Color = strandColor,
-			Material = Enum.Material.Fabric,
-			Transparency = 0.30,
-			CanCollide = false,
-			CanQuery = false,
-			CanTouch = false,
-			CastShadow = false,
-			Parent = meshFolder,
-		})
-		for _, sideX in { -halfW, halfW } do
-			makePart({
-				Name = "SideH",
-				Size = Vector3.new(strandThick, strandThick, depth),
-				Position = Vector3.new(sideX, y, midZ),
-				Color = strandColor,
-				Material = Enum.Material.Fabric,
-				Transparency = 0.30,
-				CanCollide = false,
-				CanQuery = false,
-				CanTouch = false,
-				CastShadow = false,
-				Parent = meshFolder,
-			})
-		end
-	end
+	-- Anchor for client-side 60Hz spring-mass dynamic net rope mesh (NetSimulator.luau)
+	local netAnchor = makePart({
+		Name = "NetAnchor",
+		Size = Vector3.new(1, 1, 1),
+		CFrame = CFrame.new(0, 0, goalZ),
+		Color = Color3.fromRGB(255, 255, 255),
+		Transparency = 1,
+		CanCollide = false,
+		CanQuery = false,
+		CanTouch = false,
+		CastShadow = false,
+		Parent = model,
+	})
+	netAnchor:SetAttribute("GoalZ", goalZ)
+	netAnchor:SetAttribute("OutwardDir", outwardDir)
+	netAnchor:SetAttribute("Width", Config.Goal.Width)
+	netAnchor:SetAttribute("Height", height)
+	netAnchor:SetAttribute("Depth", depth)
 
 	local vfxAnchor = makePart({
 		Name = "GoalVFXAnchor",
@@ -446,7 +403,6 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 	return lights, emitter
 end
 
--- Crisp high-DPI 2D fan silhouettes (PixelsPerStud = 30 prevents low-res pixelation)
 local function add2DFanRow(
 	parent: Instance,
 	name: string,
@@ -860,7 +816,6 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		end
 	end
 
-	-- High-resolution 3D Stadium Scoreboard mounted above Away-End roof
 	local boardPos = Vector3.new(0, 36.5, -(boardOffsetZ + 20))
 	local boardFrame = makePart({
 		Name = "StadiumScoreboard",
@@ -887,7 +842,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 	local surfaceGui = Instance.new("SurfaceGui")
 	surfaceGui.Name = "ScoreboardDisplay"
 	surfaceGui.Face = Enum.NormalId.Back
-	surfaceGui.CanvasSize = Vector2.new(1920, 560) -- Crisp Full-HD canvas
+	surfaceGui.CanvasSize = Vector2.new(1920, 560)
 	surfaceGui.LightInfluence = 0.25
 	surfaceGui.AlwaysOnTop = false
 	surfaceGui.Parent = boardFrame
@@ -989,7 +944,6 @@ function PitchBuilder.build(): PitchRefs
 	local pad = Config.Pitch.ApronPadding
 	local lineW = Config.Pitch.LineWidth
 
-	-- Natural PBR Grass stadium apron
 	local baseGround = makePart({
 		Name = "StadiumApron",
 		Size = Vector3.new(pitchWidth + pad * 2 + 56, 4, pitchLength + pad * 2 + 56),
@@ -1001,7 +955,6 @@ function PitchBuilder.build(): PitchRefs
 	})
 	baseGround.CustomPhysicalProperties = PhysicalProperties.new(0.8, 0.50, 0.24, 1, 1)
 
-	-- Fresh natural green PBR Grass mowed turf stripes
 	local stripesFolder = Instance.new("Folder")
 	stripesFolder.Name = "PitchTurf"
 	stripesFolder.Parent = root
@@ -1025,7 +978,6 @@ function PitchBuilder.build(): PitchRefs
 		stripe.CustomPhysicalProperties = PhysicalProperties.new(0.8, 0.50, 0.26, 1, 1)
 	end
 
-	-- Crisp regulation pitch markings
 	local linesFolder = Instance.new("Folder")
 	linesFolder.Name = "PitchMarkings"
 	linesFolder.Parent = root

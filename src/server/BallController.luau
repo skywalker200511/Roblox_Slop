@@ -1,7 +1,7 @@
 --!strict
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
--- low-gravity gliding flight via continuous VectorForce lift, zero-lag possession
--- handoff, and exact shared ShotPhysics integration (Normal, Curve, Power Shots).
+-- floaty low-gravity flight via continuous VectorForce lift, soft net-catch
+-- damping inside the goal, zero-lag possession handoff, and shared ShotPhysics.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -72,7 +72,6 @@ local function build32PanelSurface(ball: Part)
 				local seamLen = r * 0.56
 				local seamPos = midDir * (r - 0.01)
 
-				-- Slightly thicker anti-aliased seams (0.055) stay smooth without pixel shimmer
 				local seam = Instance.new("Part")
 				seam.Name = "Seam_" .. tostring(seamIndex)
 				seam.Size = Vector3.new(0.055, 0.055, seamLen)
@@ -498,6 +497,41 @@ function BallController:launchFromGoalkeeper(originPos: Vector3, clearDir: Vecto
 	self:applyKick(vel, -rightAxis * 10, Color3.fromRGB(168, 224, 96), "GKClear", true)
 end
 
+-- Soft twine energy absorption when the ball pushes into either goal's net
+local function applyGoalNetCatch(pos: Vector3, vel: Vector3, dt: number): Vector3
+	local halfW = Config.Goal.Width / 2
+	local height = Config.Goal.Height
+	local depth = Config.Goal.Depth
+
+	local inAway = pos.Z < Config.Goal.AwayGoalZ
+		and pos.Z > (Config.Goal.AwayGoalZ - depth - 3.5)
+		and math.abs(pos.X) <= (halfW + 2.2)
+		and pos.Y <= (height + 1.8)
+	local inHome = pos.Z > Config.Goal.HomeGoalZ
+		and pos.Z < (Config.Goal.HomeGoalZ + depth + 3.5)
+		and math.abs(pos.X) <= (halfW + 2.2)
+		and pos.Y <= (height + 1.8)
+
+	if not (inAway or inHome) then
+		return vel
+	end
+
+	local goalZ = if inAway then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
+	local distPastLine = math.abs(pos.Z - goalZ)
+
+	-- Near the back net, side nets, or roof of the net: absorb shot momentum like real braided twine
+	local nearBack = distPastLine >= (depth - 2.0)
+	local nearSide = math.abs(pos.X) >= (halfW - 1.4)
+	local nearTop = pos.Y >= (height - 1.4)
+
+	if nearBack or nearSide or nearTop then
+		local absorb = math.exp(-7.5 * dt)
+		vel = Vector3.new(vel.X * absorb, math.min(vel.Y * absorb, 2.0), vel.Z * absorb)
+	end
+
+	return vel
+end
+
 function BallController:step(dt: number, players: { Player }, onDribbleTouch: (Player) -> ())
 	local ball = self.Ball
 	if not ball or not ball.Parent then
@@ -541,6 +575,7 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 	local isGrounded = pos.Y <= (Config.Ball.Radius + 0.16) and math.abs(vel.Y) < 2.2
 
 	vel, self.SpinVec = ShotPhysics.stepAero(vel, self.SpinVec, isGrounded, dt)
+	vel = applyGoalNetCatch(pos, vel, dt)
 	if isGrounded and Vector3.new(vel.X, 0, vel.Z).Magnitude < 0.35 then
 		vel = Vector3.new(0, vel.Y, 0)
 	end

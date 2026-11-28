@@ -1,8 +1,7 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Scaled for a larger stadium/pitch, smooth gliding low-gravity ball flight,
--- punchier shot speeds, slightly stronger controlled curve, bold opaque tracer,
--- Power Shots (LMB+RMB), and dynamic shot camera framing.
+-- Tuned for floaty gliding shots, snappy zero-pole-orbit player turns,
+-- centered camera framing, dynamic goal nets, and 3-second auto goal reset.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -39,13 +38,13 @@ local Config = {
 		MaxThirdPersonDistance = 19.0,
 		FirstPersonThreshold = 2.0,
 		FocusHeight = 2.05,
-		ShoulderOffset = 0.80,
+		ShoulderOffset = 0.0, -- Centered directly on the player model (shifts only when curving)
 		FirstPersonEyeHeight = 2.38,
 		DefaultPitchDeg = -8,
 		MinPitchDeg = -28,
 		MaxPitchDeg = 46,
 		MouseSensitivity = 0.24,
-		FollowSmoothness = 18,
+		FollowSmoothness = 26, -- Tight follow so quick 180° turns keep player dead-center
 		FieldOfView = 72,
 
 		-- Shot zoom-in & curve camera shift/angle
@@ -53,20 +52,20 @@ local Config = {
 		PowerShotZoomIn = 3.8,
 		ShotFovDelta = -5.5,
 		PowerShotFovDelta = -9.5,
-		CurveIdleShift = 1.45,
-		CurveShootShift = 2.9,
+		CurveIdleShift = 1.65,
+		CurveShootShift = 3.1,
 		CurveIdleRollDeg = 2.2,
 		CurveShootRollDeg = 5.0,
 	},
 
-	-- Player movement and stamina tuning (~6.8-stud lean athletic footballer)
+	-- Crisp, agile arcade player movement and quick pivots (~6.8-stud footballer)
 	Movement = {
 		WalkSpeed = 26,
 		SprintSpeed = 40,
 		DribbleSpeedMultiplier = 0.95,
-		Acceleration = 125,
-		Deceleration = 108,
-		TurnResponsiveness = 17,
+		Acceleration = 220, -- Snappy ground acceleration
+		Deceleration = 190, -- Crisp stop with no floaty slide
+		TurnResponsiveness = 34, -- Fast angular pivot (no slow pole-orbit turns)
 		MaxStamina = 100,
 		StaminaDrainPerSec = 24,
 		StaminaRegenPerSec = 25,
@@ -74,14 +73,14 @@ local Config = {
 		JumpPower = 48,
 	},
 
-	-- Gliding, lighter football physics & tight foot-attached possession
+	-- Floaty, gliding football physics & tight foot-attached possession
 	Ball = {
-		Radius = 0.88, -- Clean readable football size next to cleats
+		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
 		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
-		GravityScale = 0.26, -- Smooth gliding flight instead of rapid drop
-		AirDrag = 0.08,
-		GroundDrag = 0.82,
+		GravityScale = 0.15, -- Floaty low-gravity (~15%) so normal & curve shots glide smoothly
+		AirDrag = 0.06,
+		GroundDrag = 0.80,
 		MagnusStrength = 0.46, -- Slightly stronger controlled lateral bend
 		SpinDecayAir = 0.24,
 		SpinDecayGround = 2.4,
@@ -96,34 +95,34 @@ local Config = {
 		BodyDeflectRadius = 2.2,
 	},
 
-	-- Shooting and skill tuning (punchier gliding shots + Power Shot)
+	-- Shooting and skill tuning (floaty normal/curve shots + scorching Power Shot)
 	Actions = {
 		NormalShot = {
 			Range = 8.4,
-			MinPower = 74,
-			MaxPower = 116,
-			BaseLift = 0.19,
+			MinPower = 76,
+			MaxPower = 118,
+			BaseLift = 0.23, -- Clean loft so even quick normal shots float smoothly toward goal
 			ChargeLiftBonus = 0.08,
 			Cooldown = 0.34,
 		},
 
 		CurveShot = {
 			Range = 8.6,
-			MinPower = 68,
-			MaxPower = 104,
-			BaseLift = 0.21,
+			MinPower = 70,
+			MaxPower = 106,
+			BaseLift = 0.23,
 			ChargeLiftBonus = 0.08,
-			SpinAmount = 21, -- Slightly more curl without over-bending
-			CounterAimOffset = 0.095, -- Counter-angle matches slightly increased bend back onto target
+			SpinAmount = 21,
+			CounterAimOffset = 0.095,
 			Cooldown = 0.40,
 		},
 
-		-- LMB + RMB together: scorching driven Power Shot
+		-- LMB + RMB together: driven Power Shot
 		PowerShot = {
 			Range = 8.8,
-			MinPower = 110,
-			MaxPower = 152,
-			BaseLift = 0.14,
+			MinPower = 112,
+			MaxPower = 154,
+			BaseLift = 0.15,
 			ChargeLiftBonus = 0.06,
 			SpinAmount = 13,
 			CounterAimOffset = 0.05,
@@ -133,7 +132,7 @@ local Config = {
 		RainbowFlick = {
 			Range = 7.4,
 			MaxGroundBallY = 3.4,
-			UpwardVelocity = 23,
+			UpwardVelocity = 18.5, -- Recalibrated for 0.15 floaty gravity (~6-stud smooth arc)
 			ForwardVelocity = 22,
 			Backspin = 14,
 			Cooldown = 0.60,
@@ -145,7 +144,7 @@ local Config = {
 			MaxBallY = 11.5,
 			MinPower = 86,
 			MaxPower = 124,
-			Lift = 0.15,
+			Lift = 0.16,
 			RecoveryTime = 0.38,
 		},
 
@@ -154,7 +153,7 @@ local Config = {
 			MinBallY = 3.8,
 			MaxBallY = 13.5,
 			Power = 132,
-			Lift = 0.17,
+			Lift = 0.18,
 			RecoveryTime = 0.68,
 		},
 
@@ -213,16 +212,17 @@ local Config = {
 		SaveReachRadius = 5.4,
 		DiveSaveReachRadius = 6.8,
 		ClearPower = 84,
-		ClearUpward = 25,
+		ClearUpward = 20, -- Recalibrated for 0.15 floaty gravity
 	},
 
+	-- Auto-reset the scene to center pitch 3 seconds after a goal is scored
 	Match = {
-		GoalResetDelay = 2.6,
+		GoalResetDelay = 3.0,
 	},
 
 	-- Bold, smooth, fully opaque white trajectory guide
 	Tracer = {
-		PreviewDuration = 0.65,
+		PreviewDuration = 0.72,
 		SegmentCount = 20,
 		Thickness = 0.28,
 		Transparency = 0,
