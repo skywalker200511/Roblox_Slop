@@ -1,0 +1,192 @@
+--!strict
+-- Centralized action-based input bindings.
+-- Designed so keyboard/mouse defaults avoid Roblox conflicts and gamepad/mobile
+-- bindings can be added cleanly without rewriting gameplay logic.
+
+export type ActionBinding = {
+	Action: string,
+	Category: string,
+	DisplayKey: string,
+	Description: string,
+	KeyCodes: { Enum.KeyCode },
+	UserInputTypes: { Enum.UserInputType },
+	GamepadCodes: { Enum.KeyCode },
+}
+
+local InputConfig = {}
+
+InputConfig.Bindings = {
+	Move = {
+		Action = "Move",
+		Category = "Movement",
+		DisplayKey = "W A S D",
+		Description = "Move & Dribble",
+		KeyCodes = { Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.Thumbstick1 },
+	},
+	Sprint = {
+		Action = "Sprint",
+		Category = "Movement",
+		DisplayKey = "Shift",
+		Description = "Sprint (Stamina)",
+		KeyCodes = { Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.ButtonL3 },
+	},
+	NormalShot = {
+		Action = "NormalShot",
+		Category = "Shooting & Skills",
+		DisplayKey = "LMB (Hold)",
+		Description = "Shot / Volley / Bicycle",
+		KeyCodes = {},
+		UserInputTypes = { Enum.UserInputType.MouseButton1 },
+		GamepadCodes = { Enum.KeyCode.ButtonB },
+	},
+	CurveShot = {
+		Action = "CurveShot",
+		Category = "Shooting & Skills",
+		DisplayKey = "RMB / E (Hold)",
+		Description = "Curve Shot (A/D bends)",
+		KeyCodes = { Enum.KeyCode.E },
+		UserInputTypes = { Enum.UserInputType.MouseButton2 },
+		GamepadCodes = { Enum.KeyCode.ButtonR1 },
+	},
+	RainbowFlick = {
+		Action = "RainbowFlick",
+		Category = "Shooting & Skills",
+		DisplayKey = "R",
+		Description = "Rainbow Flick",
+		KeyCodes = { Enum.KeyCode.R },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.ButtonY },
+	},
+	StandingTackle = {
+		Action = "StandingTackle",
+		Category = "Tackles & Reactions",
+		DisplayKey = "F",
+		Description = "Standing Tackle / Poke",
+		KeyCodes = { Enum.KeyCode.F },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.ButtonX },
+	},
+	SlideTackle = {
+		Action = "SlideTackle",
+		Category = "Tackles & Reactions",
+		DisplayKey = "C",
+		Description = "Slide Tackle",
+		KeyCodes = { Enum.KeyCode.C },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.ButtonL2 },
+	},
+	TestLaunch = {
+		Action = "TestLaunch",
+		Category = "Tackles & Reactions",
+		DisplayKey = "X",
+		Description = "Test Launch & Recovery",
+		KeyCodes = { Enum.KeyCode.X },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.DPadDown },
+	},
+	GKDiveLeft = {
+		Action = "GKDiveLeft",
+		Category = "Goalkeeper Test",
+		DisplayKey = "1 / Left",
+		Description = "Keeper Dive Left",
+		KeyCodes = { Enum.KeyCode.One, Enum.KeyCode.Left },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.DPadLeft },
+	},
+	GKDiveRight = {
+		Action = "GKDiveRight",
+		Category = "Goalkeeper Test",
+		DisplayKey = "2 / Right",
+		Description = "Keeper Dive Right",
+		KeyCodes = { Enum.KeyCode.Two, Enum.KeyCode.Right },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.DPadRight },
+	},
+	GKLongBall = {
+		Action = "GKLongBall",
+		Category = "Goalkeeper Test",
+		DisplayKey = "3 / Up",
+		Description = "Keeper Long Ball / Clear",
+		KeyCodes = { Enum.KeyCode.Three, Enum.KeyCode.Up },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.DPadUp },
+	},
+	ResetPlay = {
+		Action = "ResetPlay",
+		Category = "Utility",
+		DisplayKey = "T",
+		Description = "Reset Ball & Kickoff",
+		KeyCodes = { Enum.KeyCode.T },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.ButtonSelect },
+	},
+	ToggleCamera = {
+		Action = "ToggleCamera",
+		Category = "Utility",
+		DisplayKey = "V",
+		Description = "Switch Camera View",
+		KeyCodes = { Enum.KeyCode.V },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.ButtonR3 },
+	},
+	ToggleHelp = {
+		Action = "ToggleHelp",
+		Category = "Utility",
+		DisplayKey = "H",
+		Description = "Show / Hide Controls",
+		KeyCodes = { Enum.KeyCode.H },
+		UserInputTypes = {},
+		GamepadCodes = {},
+	},
+}
+
+-- Ordered display list so the HUD control guide stays clean and exact
+InputConfig.DisplayOrder = {
+	"Move",
+	"Sprint",
+	"NormalShot",
+	"CurveShot",
+	"RainbowFlick",
+	"StandingTackle",
+	"SlideTackle",
+	"TestLaunch",
+	"GKDiveLeft",
+	"GKDiveRight",
+	"GKLongBall",
+	"ResetPlay",
+	"ToggleCamera",
+	"ToggleHelp",
+}
+
+function InputConfig.matchesInput(actionName: string, input: InputObject): boolean
+	local binding = (InputConfig.Bindings :: any)[actionName]
+	if not binding then
+		return false
+	end
+
+	for _, keyCode in binding.KeyCodes do
+		if input.KeyCode == keyCode then
+			return true
+		end
+	end
+
+	for _, inputType in binding.UserInputTypes do
+		if input.UserInputType == inputType then
+			return true
+		end
+	end
+
+	for _, padCode in binding.GamepadCodes do
+		if input.KeyCode == padCode then
+			return true
+		end
+	end
+
+	return false
+end
+
+return InputConfig
