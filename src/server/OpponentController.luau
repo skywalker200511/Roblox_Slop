@@ -1,14 +1,15 @@
 --!strict
 -- Practice tackle opponent dummy controller:
--- Can trap/take possession of balls passed or kicked near it so you can test
--- standing tackles (F) and slide tackles (C), and reacts with knockback or
--- airborne launch + recovery when tackled.
+-- Traps passed balls for tackle practice, and triggers real server-side physics
+-- ragdoll (unanchored + BallSocketConstraints + limb collisions + tumble impulse)
+-- when hit by a standing tackle (F) or slide tackle (C), then recovers cleanly.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local CharacterBuilder = require(script.Parent.CharacterBuilder)
 local Config = require(ReplicatedStorage.Shared.Config)
+local RagdollUtil = require(ReplicatedStorage.Shared.RagdollUtil)
 
 local OpponentController = {}
 OpponentController.__index = OpponentController
@@ -33,16 +34,13 @@ function OpponentController.new(onHitFeedback: (string, string?) -> ())
 	self.HomePos = homePos
 	self.OnHitFeedback = onHitFeedback
 
-	self.State = "Idle" -- Idle | HasBall | Fall | Launched | LandRoll | StandUp | Return
+	self.State = "Idle" -- Idle | HasBall | Ragdoll | StandUp | Return
 	self.StateStart = os.clock()
+	self.RagdollEndTime = 0
 	self.ReturnAt = 0
 	self.AnimStart = self.StateStart
-	self.StartPos = homePos
-	self.TargetPos = homePos
-	self.LaunchHeight = 0
 	self.FacingDir = Vector3.new(0, 0, 1)
 	self.HasBallUntil = 0
-	self.LastDribbleStepTime = 0
 
 	self:_setAnim("Idle", 0)
 	return self
@@ -66,8 +64,11 @@ function OpponentController:_setAnim(animState: string, animDir: number)
 end
 
 function OpponentController:reset()
+	RagdollUtil.setRagdoll(self.Model, false)
+	self.Root.Anchored = true
 	self.State = "Idle"
 	self.StateStart = os.clock()
+	self.RagdollEndTime = 0
 	self.ReturnAt = 0
 	self.HasBallUntil = 0
 	self.FacingDir = Vector3.new(0, 0, 1)
@@ -114,7 +115,6 @@ function OpponentController:stepPossession(dt: number, ball: BasePart)
 		forward = forward.Unit
 	end
 
-	-- Face toward center pitch so the player can approach & tackle easily
 	local towardCenter = Vector3.new(-root.Position.X, 0, -root.Position.Z)
 	if towardCenter.Magnitude > 2 then
 		self.FacingDir = towardCenter.Unit
@@ -147,7 +147,7 @@ end
 
 function OpponentController:tryHitByTackle(attackerRoot: BasePart, tackleDir: Vector3, isSlide: boolean): boolean
 	local now = os.clock()
-	if (now - self.AnimStart) < 0.25 and (self.State == "Fall" or self.State == "Launched") then
+	if self.State == "Ragdoll" and (now - self.StateStart) < 0.45 then
 		return false
 	end
 
@@ -169,31 +169,40 @@ function OpponentController:tryHitByTackle(attackerRoot: BasePart, tackleDir: Ve
 		flatDir = flatDir.Unit
 	end
 
-	self.StartPos = myPos
+	local rightAxis = flatDir:Cross(Vector3.yAxis)
+	if rightAxis.Magnitude < 0.01 then
+		rightAxis = Vector3.new(1, 0, 0)
+	else
+		rightAxis = rightAxis.Unit
+	end
+
+	self.State = "Ragdoll"
 	self.StateStart = now
-	self.ReturnAt = now + cfg.ReturnDelay
+	self.RagdollEndTime = now + (if isSlide then cfg.LaunchDuration else cfg.FallDuration)
+	self.ReturnAt = self.RagdollEndTime + cfg.StandUpDuration + cfg.ReturnDelay
 	self.FacingDir = -flatDir
 	self.HasBallUntil = 0
 	self.Model:SetAttribute("MoveSpeed", 0)
 
-	if isSlide then
-		self.State = "Launched"
-		self.TargetPos = myPos + flatDir * cfg.SlideLaunchDistance
-		self.LaunchHeight = cfg.SlideLaunchHeight
-		self:_setAnim("Launched", 0)
-		self:_emitDust(10)
-		if self.OnHitFeedback then
-			self.OnHitFeedback("OPPONENT LAUNCHED!", "Accent")
-		end
-	else
-		self.State = "Fall"
-		self.TargetPos = myPos + flatDir * cfg.StandingKnockDistance
-		self.LaunchHeight = 0
-		self:_setAnim("Fall", 0)
-		self:_emitDust(6)
-		if self.OnHitFeedback then
-			self.OnHitFeedback("TACKLE HIT!", "Info")
-		end
+	-- Unanchor & let server physics simulate full-body limb ragdoll tumble
+	self.Root.Anchored = false
+	pcall(function()
+		self.Root:SetNetworkOwner(nil)
+	end)
+
+	local launchVel = if isSlide
+		then flatDir * 44 + Vector3.new(0, 26, 0)
+		else flatDir * 22 + Vector3.new(0, 12, 0)
+	local tumbleSpin = if isSlide
+		then rightAxis * 10 + Vector3.new(0, 7, 0)
+		else rightAxis * 6 + Vector3.new(0, 4, 0)
+
+	self:_setAnim("Ragdoll", 0)
+	RagdollUtil.setRagdoll(self.Model, true, launchVel, tumbleSpin)
+	self:_emitDust(if isSlide then 12 else 7)
+
+	if self.OnHitFeedback then
+		self.OnHitFeedback(if isSlide then "OPPONENT LAUNCHED!" else "TACKLE HIT!", if isSlide then "Accent" else "Info")
 	end
 
 	return true
@@ -215,37 +224,29 @@ function OpponentController:step(dt: number, players: { Player })
 		return
 	end
 
-	if self.State == "Fall" then
-		local dur = cfg.FallDuration
-		local t = math.clamp(elapsed / dur, 0, 1)
-		local eased = 1 - (1 - t) * (1 - t)
-		local pos = self.StartPos:Lerp(self.TargetPos, eased)
-		root.CFrame = CFrame.lookAt(pos, pos + self.FacingDir)
+	if self.State == "Ragdoll" then
+		-- Safety bounds check if knocked off-map
+		if root.Position.Y < -8 then
+			self:reset()
+			return
+		end
 
-		if t >= 1 then
+		if now >= self.RagdollEndTime then
+			local halfW = (Config.Pitch.Width / 2) + 12
+			local halfL = (Config.Pitch.Length / 2) + 12
+			local landedX = math.clamp(root.Position.X, -halfW, halfW)
+			local landedZ = math.clamp(root.Position.Z, -halfL, halfL)
+			local recoverPos = Vector3.new(landedX, self.HomePos.Y, landedZ)
+
+			RagdollUtil.setRagdoll(self.Model, false)
+			root.Anchored = true
+			root.CFrame = CFrame.lookAt(recoverPos, recoverPos + self.FacingDir)
+
 			self.State = "StandUp"
 			self.StateStart = now
 			self:_setAnim("StandUp", 0)
 		end
-	elseif self.State == "Launched" then
-		local dur = cfg.LaunchDuration
-		local t = math.clamp(elapsed / dur, 0, 1)
-		local pos = self.StartPos:Lerp(self.TargetPos, t)
-		local arcY = math.sin(t * math.pi) * self.LaunchHeight
-		root.CFrame = CFrame.lookAt(Vector3.new(pos.X, pos.Y + arcY, pos.Z), Vector3.new(pos.X, pos.Y + arcY, pos.Z) + self.FacingDir)
-
-		if t >= 1 then
-			self.State = "LandRoll"
-			self.StateStart = now
-			self:_setAnim("LandRoll", 0)
-			self:_emitDust(12)
-		end
-	elseif self.State == "LandRoll" then
-		if elapsed >= cfg.LandRollDuration then
-			self.State = "StandUp"
-			self.StateStart = now
-			self:_setAnim("StandUp", 0)
-		end
+		return
 	elseif self.State == "StandUp" then
 		if elapsed >= cfg.StandUpDuration then
 			self.State = "Return"
@@ -271,7 +272,6 @@ function OpponentController:step(dt: number, players: { Player })
 		end
 	end
 
-	-- When a ball is trapped by the dummy, keep possession active for tackle testing
 	if self.State == "Idle" and (now - self.AnimStart) > 0.25 and (root.Position - self.HomePos).Magnitude < 0.5 then
 		local ball = Workspace:FindFirstChild("Football") :: BasePart?
 		if ball and ball:GetAttribute("PossessedByOpponent") == true and self.HasBallUntil == 0 then

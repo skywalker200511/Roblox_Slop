@@ -1,43 +1,55 @@
 --!strict
--- Builds the white articulated artist-mannequin footballer rig (~6.8 studs tall)
--- with sculpted head, chest/abdomen torso, pelvis, tapered upper/lower arms,
--- tapered upper/lower legs, sculpted feet, spherical joint caps, paired Motor6D
--- joints for locomotion/action animations, and BallSocketConstraints for
--- full-body ragdoll physics.
+-- Builds the white articulated mannequin footballer rig (~6.8 studs tall) wearing
+-- a colored football jersey with back number, sculpted V-tapered athletic torso
+-- (no boxy square block), properly proportioned head with layered hair, spherical
+-- mannequin joint caps, Motor6D locomotion joints, BallSocketConstraint ragdoll
+-- sockets, and NoCollisionConstraints for jitter-free ragdoll physics.
 
 local PhysicsService = game:GetService("PhysicsService")
 
 local CharacterBuilder = {}
 
 export type KitColors = {
-	Primary: Color3,
-	Accent: Color3,
+	Mannequin: Color3,
 	Joint: Color3,
-	Foot: Color3,
-	Material: Enum.Material,
+	Jersey: Color3,
+	JerseyAccent: Color3,
+	Hair: Color3,
+	Boots: Color3,
+	Gloves: Color3?,
+	NumberText: string,
 }
 
 local KITS: { [string]: KitColors } = {
 	Player = {
-		Primary = Color3.fromRGB(246, 248, 252),
-		Accent = Color3.fromRGB(224, 229, 236),
-		Joint = Color3.fromRGB(214, 220, 228),
-		Foot = Color3.fromRGB(242, 245, 249),
-		Material = Enum.Material.SmoothPlastic,
+		Mannequin = Color3.fromRGB(246, 248, 252),
+		Joint = Color3.fromRGB(210, 216, 224),
+		Jersey = Color3.fromRGB(30, 96, 214),
+		JerseyAccent = Color3.fromRGB(246, 249, 255),
+		Hair = Color3.fromRGB(36, 30, 26),
+		Boots = Color3.fromRGB(238, 242, 248),
+		Gloves = nil,
+		NumberText = "10",
 	},
 	Goalkeeper = {
-		Primary = Color3.fromRGB(238, 244, 210),
-		Accent = Color3.fromRGB(210, 218, 178),
-		Joint = Color3.fromRGB(196, 204, 168),
-		Foot = Color3.fromRGB(232, 238, 208),
-		Material = Enum.Material.SmoothPlastic,
+		Mannequin = Color3.fromRGB(246, 248, 252),
+		Joint = Color3.fromRGB(210, 216, 224),
+		Jersey = Color3.fromRGB(208, 222, 42),
+		JerseyAccent = Color3.fromRGB(24, 30, 40),
+		Hair = Color3.fromRGB(30, 25, 22),
+		Boots = Color3.fromRGB(238, 242, 248),
+		Gloves = Color3.fromRGB(246, 249, 255),
+		NumberText = "1",
 	},
 	Opponent = {
-		Primary = Color3.fromRGB(248, 236, 236),
-		Accent = Color3.fromRGB(228, 208, 208),
-		Joint = Color3.fromRGB(214, 194, 194),
-		Foot = Color3.fromRGB(244, 232, 232),
-		Material = Enum.Material.SmoothPlastic,
+		Mannequin = Color3.fromRGB(246, 248, 252),
+		Joint = Color3.fromRGB(210, 216, 224),
+		Jersey = Color3.fromRGB(208, 44, 52),
+		JerseyAccent = Color3.fromRGB(248, 250, 252),
+		Hair = Color3.fromRGB(48, 34, 24),
+		Boots = Color3.fromRGB(238, 242, 248),
+		Gloves = nil,
+		NumberText = "9",
 	},
 }
 
@@ -73,6 +85,7 @@ local function makeBodyPart(
 	p.CanCollide = if canCollide ~= nil then canCollide else false
 	p.Massless = (name ~= "HumanoidRootPart")
 	p.CollisionGroup = "Character"
+	p.CustomPhysicalProperties = PhysicalProperties.new(0.85, 0.42, 0.10, 1.0, 1.0)
 	if meshType then
 		local mesh = Instance.new("SpecialMesh")
 		mesh.MeshType = meshType
@@ -138,6 +151,13 @@ local function createMotor(name: string, part0: BasePart, part1: BasePart, c0: C
 	return m
 end
 
+local function createNoCollision(part0: BasePart, part1: BasePart)
+	local nc = Instance.new("NoCollisionConstraint")
+	nc.Part0 = part0
+	nc.Part1 = part1
+	nc.Parent = part0
+end
+
 local function createRagdollJoint(
 	name: string,
 	part0: BasePart,
@@ -166,10 +186,11 @@ local function createRagdollJoint(
 	socket.TwistLimitsEnabled = true
 	socket.TwistLowerAngle = -twistAngleDeg
 	socket.TwistUpperAngle = twistAngleDeg
-	socket.Restitution = 0.08
+	socket.Restitution = 0.06
 	socket.Enabled = false
 	socket.Parent = part0
 
+	createNoCollision(part0, part1)
 	return socket
 end
 
@@ -221,70 +242,124 @@ function CharacterBuilder.createRig(name: string, isGoalkeeper: boolean, spawnCF
 	ensureCollisionGroups()
 	local kitKey = kitOverride or (if isGoalkeeper then "Goalkeeper" else "Player")
 	local kit = KITS[kitKey] or KITS.Player
-	local mat = kit.Material
+	local bodyMat = Enum.Material.SmoothPlastic
+	local jerseyMat = Enum.Material.Fabric
 
 	local model = Instance.new("Model")
 	model.Name = name
 
-	local root = makeBodyPart("HumanoidRootPart", Vector3.new(1.56, 1.95, 0.90), kit.Primary, model, true, nil, nil, mat)
+	local root = makeBodyPart("HumanoidRootPart", Vector3.new(1.56, 1.95, 0.90), kit.Mannequin, model, true, nil, nil, bodyMat)
 	root.Transparency = 1
 	root.CFrame = spawnCF
 	root.CustomPhysicalProperties = PhysicalProperties.new(1.0, 0.3, 0.0, 1.0, 1.0)
 	attachMovementVFX(root)
 
-	-- Sculpted mannequin pelvis & chest/torso (~6.8-stud total rig height)
-	local lowerTorso = makeBodyPart("LowerTorso", Vector3.new(1.40, 0.76, 0.84), kit.Primary, model, false, nil, nil, mat)
-	weldVisual(lowerTorso, "PelvisSculpt", Vector3.new(1.36, 0.72, 0.82), CFrame.new(0, 0, 0), kit.Primary, nil, Enum.MeshType.Sphere, Vector3.new(1.04, 0.96, 1.02), mat)
-	weldVisual(lowerTorso, "WaistPinch", Vector3.new(1.02, 0.34, 0.66), CFrame.new(0, 0.36, 0), kit.Accent, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 1.0, 1.0), mat)
+	-- Invisible physics cores for LowerTorso & UpperTorso (eliminates the boxy square silhouette!)
+	local lowerTorso = makeBodyPart("LowerTorso", Vector3.new(1.36, 0.76, 0.80), kit.Mannequin, model, false, nil, nil, bodyMat)
+	lowerTorso.Transparency = 1
 
-	local upperTorso = makeBodyPart("UpperTorso", Vector3.new(1.62, 1.48, 0.88), kit.Primary, model, false, nil, nil, mat)
-	weldVisual(upperTorso, "ChestSculpt", Vector3.new(1.58, 1.26, 0.88), CFrame.new(0, 0.14, -0.02), kit.Primary, nil, Enum.MeshType.Sphere, Vector3.new(1.04, 1.05, 1.02), mat)
-	weldVisual(upperTorso, "RibTaper", Vector3.new(1.18, 0.68, 0.70), CFrame.new(0, -0.44, 0), kit.Accent, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 1.0, 1.0), mat)
-	weldVisual(upperTorso, "CollarNeckStem", Vector3.new(0.42, 0.36, 0.42), CFrame.new(0, 0.82, 0), kit.Joint, Enum.PartType.Cylinder, nil, nil, mat)
+	-- White articulated mannequin pelvis & narrow waist joint ball
+	weldVisual(lowerTorso, "PelvisSculpt", Vector3.new(1.38, 0.76, 0.82), CFrame.new(0, -0.02, 0), kit.Mannequin, nil, Enum.MeshType.Sphere, Vector3.new(1.02, 0.98, 0.98), bodyMat)
+	weldVisual(lowerTorso, "WaistJointBall", Vector3.new(0.96, 0.40, 0.66), CFrame.new(0, 0.36, 0), kit.Joint, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 1.0, 1.0), bodyMat)
 
-	-- Smooth elongated mannequin head with subtle brow/chin sculpting
-	local head = makeBodyPart("Head", Vector3.new(0.96, 1.34, 1.08), kit.Primary, model, false, Enum.MeshType.Sphere, Vector3.new(0.92, 1.18, 1.04), mat)
-	weldVisual(head, "BrowRidge", Vector3.new(0.84, 0.24, 0.92), CFrame.new(0, 0.12, -0.08), kit.Primary, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 0.85, 1.04), mat)
-	weldVisual(head, "ChinContour", Vector3.new(0.68, 0.34, 0.78), CFrame.new(0, -0.34, -0.06), kit.Accent, nil, Enum.MeshType.Sphere, Vector3.new(0.94, 0.95, 1.0), mat)
+	local upperTorso = makeBodyPart("UpperTorso", Vector3.new(1.52, 1.44, 0.84), kit.Jersey, model, false, nil, nil, jerseyMat)
+	upperTorso.Transparency = 1
 
-	-- Articulated arms with spherical shoulder & elbow joint caps and tapered mannequin hands
-	local leftUpperArm = makeBodyPart("LeftUpperArm", Vector3.new(0.42, 1.24, 0.42), kit.Primary, model, false, Enum.MeshType.Sphere, Vector3.new(0.94, 1.18, 0.94), mat)
-	weldVisual(leftUpperArm, "ShoulderCapL", Vector3.new(0.50, 0.50, 0.50), CFrame.new(0, 0.54, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
-	weldVisual(leftUpperArm, "ElbowCapL", Vector3.new(0.42, 0.42, 0.42), CFrame.new(0, -0.56, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
+	-- Sculpted V-tapered athletic jersey torso (broad rounded chest tapering cleanly to waist)
+	weldVisual(upperTorso, "JerseyChestUpper", Vector3.new(1.66, 0.90, 0.90), CFrame.new(0, 0.28, -0.02), kit.Jersey, nil, Enum.MeshType.Sphere, Vector3.new(1.02, 1.04, 0.96), jerseyMat)
+	weldVisual(upperTorso, "JerseyShoulderL", Vector3.new(0.68, 0.56, 0.72), CFrame.new(-0.56, 0.44, 0), kit.Jersey, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
+	weldVisual(upperTorso, "JerseyShoulderR", Vector3.new(0.68, 0.56, 0.72), CFrame.new(0.56, 0.44, 0), kit.Jersey, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
+	weldVisual(upperTorso, "JerseyTorsoMid", Vector3.new(1.36, 0.92, 0.80), CFrame.new(0, -0.12, 0), kit.Jersey, nil, Enum.MeshType.Head, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
+	weldVisual(upperTorso, "JerseyWaistHem", Vector3.new(1.24, 0.38, 0.74), CFrame.new(0, -0.54, 0), kit.Jersey, nil, Enum.MeshType.Head, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
 
-	local leftLowerArm = makeBodyPart("LeftLowerArm", Vector3.new(0.38, 1.20, 0.38), kit.Primary, model, false, Enum.MeshType.Sphere, Vector3.new(0.88, 1.18, 0.88), mat)
-	weldVisual(leftLowerArm, "WristCapL", Vector3.new(0.32, 0.32, 0.32), CFrame.new(0, -0.54, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
-	weldVisual(leftLowerArm, "LeftHand", Vector3.new(0.30, 0.54, 0.42), CFrame.new(0, -0.76, -0.03), kit.Foot, nil, Enum.MeshType.Sphere, Vector3.new(0.82, 1.22, 1.05), mat)
+	-- Clean athletic jersey collar & subtle center accent stripe
+	weldVisual(upperTorso, "JerseyCollar", Vector3.new(0.76, 0.18, 0.76), CFrame.new(0, 0.70, 0), kit.JerseyAccent, nil, Enum.MeshType.Head, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
+	weldVisual(upperTorso, "JerseyStripeFront", Vector3.new(0.28, 1.24, 0.10), CFrame.new(0, 0.04, -0.40), kit.JerseyAccent, nil, Enum.MeshType.Head, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
 
-	local rightUpperArm = makeBodyPart("RightUpperArm", Vector3.new(0.42, 1.24, 0.42), kit.Primary, model, false, Enum.MeshType.Sphere, Vector3.new(0.94, 1.18, 0.94), mat)
-	weldVisual(rightUpperArm, "ShoulderCapR", Vector3.new(0.50, 0.50, 0.50), CFrame.new(0, 0.54, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
-	weldVisual(rightUpperArm, "ElbowCapR", Vector3.new(0.42, 0.42, 0.42), CFrame.new(0, -0.56, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
+	-- White mannequin neck stem
+	weldVisual(upperTorso, "NeckStem", Vector3.new(0.42, 0.42, 0.42), CFrame.new(0, 0.82, 0), kit.Mannequin, nil, Enum.MeshType.Head, Vector3.new(1.0, 1.0, 1.0), bodyMat)
 
-	local rightLowerArm = makeBodyPart("RightLowerArm", Vector3.new(0.38, 1.20, 0.38), kit.Primary, model, false, Enum.MeshType.Sphere, Vector3.new(0.88, 1.18, 0.88), mat)
-	weldVisual(rightLowerArm, "WristCapR", Vector3.new(0.32, 0.32, 0.32), CFrame.new(0, -0.54, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
-	weldVisual(rightLowerArm, "RightHand", Vector3.new(0.30, 0.54, 0.42), CFrame.new(0, -0.76, -0.03), kit.Foot, nil, Enum.MeshType.Sphere, Vector3.new(0.82, 1.22, 1.05), mat)
+	-- Crisp 512x512 back jersey number
+	local numPlate = weldVisual(upperTorso, "NumberPlate", Vector3.new(0.92, 0.92, 0.04), CFrame.new(0, 0.06, 0.44), kit.Jersey, nil, nil, nil, bodyMat)
+	numPlate.Transparency = 1
+	local backGui = Instance.new("SurfaceGui")
+	backGui.Name = "JerseyNumber"
+	backGui.Face = Enum.NormalId.Back
+	backGui.CanvasSize = Vector2.new(512, 512)
+	backGui.Parent = numPlate
+	local numLabel = Instance.new("TextLabel")
+	numLabel.Size = UDim2.fromScale(1, 1)
+	numLabel.BackgroundTransparency = 1
+	numLabel.Font = Enum.Font.GothamBlack
+	numLabel.Text = kit.NumberText
+	numLabel.TextColor3 = kit.JerseyAccent
+	numLabel.TextScaled = true
+	numLabel.Parent = backGui
 
-	-- Articulated legs with spherical hip & knee joints and contoured mannequin feet
-	local leftUpperLeg = makeBodyPart("LeftUpperLeg", Vector3.new(0.56, 1.62, 0.58), kit.Primary, model, false, Enum.MeshType.Sphere, Vector3.new(0.96, 1.16, 1.02), mat)
-	weldVisual(leftUpperLeg, "HipCapL", Vector3.new(0.56, 0.56, 0.56), CFrame.new(0, 0.68, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
-	weldVisual(leftUpperLeg, "KneeCapL", Vector3.new(0.48, 0.48, 0.48), CFrame.new(0, -0.74, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
+	-- Properly proportioned human-mannequin head (no stretched egg shape!) with layered hair
+	local head = makeBodyPart("Head", Vector3.new(1.06, 1.12, 1.08), kit.Mannequin, model, false, Enum.MeshType.Sphere, Vector3.new(1.0, 1.02, 1.0), bodyMat)
+	weldVisual(head, "JawContour", Vector3.new(0.84, 0.46, 0.88), CFrame.new(0, -0.26, -0.05), kit.Mannequin, nil, Enum.MeshType.Sphere, Vector3.new(0.98, 0.96, 1.0), bodyMat)
 
-	local leftLowerLeg = makeBodyPart("LeftLowerLeg", Vector3.new(0.46, 1.56, 0.48), kit.Primary, model, false, Enum.MeshType.Sphere, Vector3.new(0.90, 1.16, 0.96), mat)
-	weldVisual(leftLowerLeg, "AnkleCapL", Vector3.new(0.38, 0.38, 0.38), CFrame.new(0, -0.70, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
-	weldVisual(leftLowerLeg, "LeftFoot", Vector3.new(0.48, 0.34, 1.06), CFrame.new(0, -0.82, -0.24), kit.Foot, nil, Enum.MeshType.Sphere, Vector3.new(0.96, 0.88, 1.24), mat)
+	-- Sculpted layered athletic hair
+	weldVisual(head, "HairCrown", Vector3.new(1.14, 0.66, 1.18), CFrame.new(0, 0.28, 0.05), kit.Hair, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 1.0, 1.0), bodyMat)
+	weldVisual(head, "HairBack", Vector3.new(1.10, 0.80, 0.72), CFrame.new(0, 0.02, 0.28), kit.Hair, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 1.0, 1.0), bodyMat)
+	weldVisual(head, "HairSideL", Vector3.new(0.32, 0.62, 0.78), CFrame.new(-0.44, 0.14, 0.08), kit.Hair, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 1.0, 1.0), bodyMat)
+	weldVisual(head, "HairSideR", Vector3.new(0.32, 0.62, 0.78), CFrame.new(0.44, 0.14, 0.08), kit.Hair, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 1.0, 1.0), bodyMat)
+	weldVisual(head, "HairFrontSweep", Vector3.new(0.94, 0.36, 0.62), CFrame.new(0.04, 0.42, -0.26) * CFrame.Angles(math.rad(-14), math.rad(8), math.rad(-6)), kit.Hair, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 1.0, 1.0), bodyMat)
+	weldVisual(head, "HairQuiff", Vector3.new(0.66, 0.28, 0.54), CFrame.new(-0.08, 0.52, -0.10) * CFrame.Angles(math.rad(-10), math.rad(-6), math.rad(8)), kit.Hair, nil, Enum.MeshType.Sphere, Vector3.new(1.0, 1.0, 1.0), bodyMat)
 
-	local rightUpperLeg = makeBodyPart("RightUpperLeg", Vector3.new(0.56, 1.62, 0.58), kit.Primary, model, false, Enum.MeshType.Sphere, Vector3.new(0.96, 1.16, 1.02), mat)
-	weldVisual(rightUpperLeg, "HipCapR", Vector3.new(0.56, 0.56, 0.56), CFrame.new(0, 0.68, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
-	weldVisual(rightUpperLeg, "KneeCapR", Vector3.new(0.48, 0.48, 0.48), CFrame.new(0, -0.74, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
+	-- Articulated white mannequin arms with jersey sleeves & spherical joint caps
+	local leftUpperArm = makeBodyPart("LeftUpperArm", Vector3.new(0.42, 1.24, 0.42), kit.Mannequin, model, false, Enum.MeshType.Sphere, Vector3.new(0.94, 1.16, 0.94), bodyMat)
+	weldVisual(leftUpperArm, "ShoulderCapL", Vector3.new(0.50, 0.50, 0.50), CFrame.new(0, 0.54, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
+	weldVisual(leftUpperArm, "ElbowCapL", Vector3.new(0.42, 0.42, 0.42), CFrame.new(0, -0.56, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
 
-	local rightLowerLeg = makeBodyPart("RightLowerLeg", Vector3.new(0.46, 1.56, 0.48), kit.Primary, model, false, Enum.MeshType.Sphere, Vector3.new(0.90, 1.16, 0.96), mat)
-	weldVisual(rightLowerLeg, "AnkleCapR", Vector3.new(0.38, 0.38, 0.38), CFrame.new(0, -0.70, 0), kit.Joint, Enum.PartType.Ball, nil, nil, mat)
-	weldVisual(rightLowerLeg, "RightFoot", Vector3.new(0.48, 0.34, 1.06), CFrame.new(0, -0.82, -0.24), kit.Foot, nil, Enum.MeshType.Sphere, Vector3.new(0.96, 0.88, 1.24), mat)
+	local leftLowerArm = makeBodyPart("LeftLowerArm", Vector3.new(0.38, 1.20, 0.38), kit.Mannequin, model, false, Enum.MeshType.Sphere, Vector3.new(0.88, 1.16, 0.88), bodyMat)
+	weldVisual(leftLowerArm, "WristCapL", Vector3.new(0.32, 0.32, 0.32), CFrame.new(0, -0.54, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
+
+	local rightUpperArm = makeBodyPart("RightUpperArm", Vector3.new(0.42, 1.24, 0.42), kit.Mannequin, model, false, Enum.MeshType.Sphere, Vector3.new(0.94, 1.16, 0.94), bodyMat)
+	weldVisual(rightUpperArm, "ShoulderCapR", Vector3.new(0.50, 0.50, 0.50), CFrame.new(0, 0.54, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
+	weldVisual(rightUpperArm, "ElbowCapR", Vector3.new(0.42, 0.42, 0.42), CFrame.new(0, -0.56, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
+
+	local rightLowerArm = makeBodyPart("RightLowerArm", Vector3.new(0.38, 1.20, 0.38), kit.Mannequin, model, false, Enum.MeshType.Sphere, Vector3.new(0.88, 1.16, 0.88), bodyMat)
+	weldVisual(rightLowerArm, "WristCapR", Vector3.new(0.32, 0.32, 0.32), CFrame.new(0, -0.54, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
+
+	if isGoalkeeper then
+		weldVisual(leftUpperArm, "SleeveL", Vector3.new(0.49, 1.18, 0.49), CFrame.new(0, 0.04, 0), kit.Jersey, nil, Enum.MeshType.Head, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
+		weldVisual(rightUpperArm, "SleeveR", Vector3.new(0.49, 1.18, 0.49), CFrame.new(0, 0.04, 0), kit.Jersey, nil, Enum.MeshType.Head, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
+		weldVisual(leftLowerArm, "LongSleeveL", Vector3.new(0.44, 0.88, 0.44), CFrame.new(0, 0.14, 0), kit.Jersey, nil, Enum.MeshType.Head, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
+		weldVisual(rightLowerArm, "LongSleeveR", Vector3.new(0.44, 0.88, 0.44), CFrame.new(0, 0.14, 0), kit.Jersey, nil, Enum.MeshType.Head, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
+	else
+		weldVisual(leftUpperArm, "SleeveL", Vector3.new(0.50, 0.62, 0.50), CFrame.new(0, 0.28, 0), kit.Jersey, nil, Enum.MeshType.Head, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
+		weldVisual(rightUpperArm, "SleeveR", Vector3.new(0.50, 0.62, 0.50), CFrame.new(0, 0.28, 0), kit.Jersey, nil, Enum.MeshType.Head, Vector3.new(1.0, 1.0, 1.0), jerseyMat)
+	end
+
+	local handSize = if kit.Gloves then Vector3.new(0.44, 0.56, 0.46) else Vector3.new(0.30, 0.54, 0.42)
+	local handCol = kit.Gloves or kit.Mannequin
+	local handMat = if kit.Gloves then Enum.Material.Leather else bodyMat
+	weldVisual(leftLowerArm, "LeftHand", handSize, CFrame.new(0, -0.76, -0.03), handCol, nil, Enum.MeshType.Sphere, Vector3.new(0.86, 1.18, 1.04), handMat)
+	weldVisual(rightLowerArm, "RightHand", handSize, CFrame.new(0, -0.76, -0.03), handCol, nil, Enum.MeshType.Sphere, Vector3.new(0.86, 1.18, 1.04), handMat)
+
+	-- Articulated white mannequin legs with spherical hip/knee/ankle caps & contoured feet
+	local leftUpperLeg = makeBodyPart("LeftUpperLeg", Vector3.new(0.56, 1.62, 0.58), kit.Mannequin, model, false, Enum.MeshType.Sphere, Vector3.new(0.96, 1.16, 1.02), bodyMat)
+	weldVisual(leftUpperLeg, "HipCapL", Vector3.new(0.56, 0.56, 0.56), CFrame.new(0, 0.68, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
+	weldVisual(leftUpperLeg, "KneeCapL", Vector3.new(0.48, 0.48, 0.48), CFrame.new(0, -0.74, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
+
+	local leftLowerLeg = makeBodyPart("LeftLowerLeg", Vector3.new(0.46, 1.56, 0.48), kit.Mannequin, model, false, Enum.MeshType.Sphere, Vector3.new(0.90, 1.16, 0.96), bodyMat)
+	weldVisual(leftLowerLeg, "AnkleCapL", Vector3.new(0.38, 0.38, 0.38), CFrame.new(0, -0.70, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
+	weldVisual(leftLowerLeg, "LeftFoot", Vector3.new(0.48, 0.34, 1.06), CFrame.new(0, -0.82, -0.24), kit.Boots, nil, Enum.MeshType.Sphere, Vector3.new(0.96, 0.88, 1.24), bodyMat)
+
+	local rightUpperLeg = makeBodyPart("RightUpperLeg", Vector3.new(0.56, 1.62, 0.58), kit.Mannequin, model, false, Enum.MeshType.Sphere, Vector3.new(0.96, 1.16, 1.02), bodyMat)
+	weldVisual(rightUpperLeg, "HipCapR", Vector3.new(0.56, 0.56, 0.56), CFrame.new(0, 0.68, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
+	weldVisual(rightUpperLeg, "KneeCapR", Vector3.new(0.48, 0.48, 0.48), CFrame.new(0, -0.74, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
+
+	local rightLowerLeg = makeBodyPart("RightLowerLeg", Vector3.new(0.46, 1.56, 0.48), kit.Mannequin, model, false, Enum.MeshType.Sphere, Vector3.new(0.90, 1.16, 0.96), bodyMat)
+	weldVisual(rightLowerLeg, "AnkleCapR", Vector3.new(0.38, 0.38, 0.38), CFrame.new(0, -0.70, 0), kit.Joint, Enum.PartType.Ball, nil, nil, bodyMat)
+	weldVisual(rightLowerLeg, "RightFoot", Vector3.new(0.48, 0.34, 1.06), CFrame.new(0, -0.82, -0.24), kit.Boots, nil, Enum.MeshType.Sphere, Vector3.new(0.96, 0.88, 1.24), bodyMat)
 
 	-- Active Motor6Ds for normal animation + matching BallSocketConstraints for ragdoll
 	createMotor("RootJoint", root, lowerTorso, CFrame.new(0, -0.22, 0), CFrame.new(0, 0, 0))
 	local mWaist = createMotor("Waist", lowerTorso, upperTorso, CFrame.new(0, 0.34, 0), CFrame.new(0, -0.70, 0))
-	local mNeck = createMotor("Neck", upperTorso, head, CFrame.new(0, 0.82, 0), CFrame.new(0, -0.58, 0))
+	local mNeck = createMotor("Neck", upperTorso, head, CFrame.new(0, 0.84, 0), CFrame.new(0, -0.54, 0))
 
 	local mLShoulder = createMotor("LeftShoulder", upperTorso, leftUpperArm, CFrame.new(-0.88, 0.54, 0), CFrame.new(0, 0.54, 0))
 	local mLElbow = createMotor("LeftElbow", leftUpperArm, leftLowerArm, CFrame.new(0, -0.56, 0), CFrame.new(0, 0.52, 0))
@@ -307,6 +382,15 @@ function CharacterBuilder.createRig(name: string, isGoalkeeper: boolean, spawnCF
 	createRagdollJoint("RightHip", mRHip.Part0 :: BasePart, mRHip.Part1 :: BasePart, mRHip.C0, mRHip.C1, 75, 35)
 	createRagdollJoint("RightKnee", mRKnee.Part0 :: BasePart, mRKnee.Part1 :: BasePart, mRKnee.C0, mRKnee.C1, 85, 15)
 
+	-- Extra NoCollision pairs prevent self-intersection jitter during ragdoll physics
+	createNoCollision(root, lowerTorso)
+	createNoCollision(root, upperTorso)
+	createNoCollision(root, leftUpperLeg)
+	createNoCollision(root, rightUpperLeg)
+	createNoCollision(leftUpperLeg, rightUpperLeg)
+	createNoCollision(upperTorso, leftUpperLeg)
+	createNoCollision(upperTorso, rightUpperLeg)
+
 	local humanoid = Instance.new("Humanoid")
 	humanoid.Name = "Humanoid"
 	humanoid.RigType = Enum.HumanoidRigType.R15
@@ -327,6 +411,7 @@ function CharacterBuilder.createRig(name: string, isGoalkeeper: boolean, spawnCF
 	model:SetAttribute("AnimDir", 0)
 	model:SetAttribute("IsSprinting", false)
 	model:SetAttribute("IsGoalkeeper", isGoalkeeper)
+	model:SetAttribute("IsRagdolled", false)
 	model:SetAttribute("ChargeAlpha", 0)
 	model:SetAttribute("CurveBias", 0)
 	model:SetAttribute("MoveSpeed", 0)

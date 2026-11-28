@@ -2,8 +2,8 @@
 -- Agile arcade football player movement with snappy 180-degree pivots,
 -- stamina/sprint, zero-lag leading-foot ball possession, Q/E curve toggles,
 -- LMB+RMB Power Shot, power-meter-driven trajectory line color gradient,
--- heavy player transparency while charging/shooting (routed through
--- CameraController so it isn't overwritten), slower power-bar timing, and recovery.
+-- heavy player transparency while charging/shooting, true physical ragdoll
+-- on launch/impacts (without overwriting root CFrame), and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -12,6 +12,7 @@ local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local InputConfig = require(ReplicatedStorage.Shared.InputConfig)
+local RagdollUtil = require(ReplicatedStorage.Shared.RagdollUtil)
 local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 
 local PlayerController = {}
@@ -32,8 +33,6 @@ local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: nu
 	return Vector3.new(math.sin(nextYaw), 0, math.cos(nextYaw))
 end
 
--- Smoothly shifts trajectory color along charge power (0 -> 1):
--- Cool cyan (low) -> bright gold/amber (mid) -> fiery red-orange (full/power)
 local function computeChargeTrajectoryColor(chargeAlpha: number, isPowerShot: boolean): Color3
 	local t = math.clamp(chargeAlpha, 0, 1)
 	if isPowerShot then
@@ -184,6 +183,9 @@ function PlayerController:setCharacter(character: Model?)
 end
 
 function PlayerController:resetLocalState()
+	if self.Character then
+		RagdollUtil.setRagdoll(self.Character, false)
+	end
 	self.CurrentVel = Vector3.zero
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.State = "Free"
@@ -229,8 +231,6 @@ function PlayerController:_emitFootVFX(emitterName: string, count: number)
 	end
 end
 
--- Routes shooting ghost transparency through CameraController so it is never
--- overwritten on the same RenderStepped frame.
 function PlayerController:_updateShootingModelTransparency(dt: number, isShootingPose: boolean)
 	local goalAlpha = if isShootingPose then 1 else 0
 	local rate = if goalAlpha > self.CurrentShootGhostAlpha then 24 else 14
@@ -374,10 +374,10 @@ function PlayerController:_getAerialOption(ball: BasePart?): string?
 end
 
 function PlayerController:triggerLaunch(impulseDir: Vector3)
-	if not self.Root or not self.Humanoid then
+	if not self.Character or not self.Root or not self.Humanoid then
 		return
 	end
-	if self.State == "Launched" or self.State == "LandRoll" then
+	if self.State == "Launched" then
 		return
 	end
 
@@ -386,14 +386,25 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 	self:_hideTracer()
 	self.State = "Launched"
 	self.LaunchStartTime = os.clock()
-	self.StateEndTime = self.LaunchStartTime + 1.35
+	self.StateEndTime = self.LaunchStartTime + 1.85
 
 	local dir = ShotPhysics.flatUnit(impulseDir)
+	local rightAxis = dir:Cross(Vector3.yAxis)
+	if rightAxis.Magnitude < 0.01 then
+		rightAxis = Vector3.new(1, 0, 0)
+	else
+		rightAxis = rightAxis.Unit
+	end
+
 	self.CurrentVel = Vector3.zero
 	self.Humanoid:Move(Vector3.zero, false)
-	self.Root.AssemblyLinearVelocity = dir * Config.Actions.Launch.HorizontalSpeed
+
+	local launchVel = dir * Config.Actions.Launch.HorizontalSpeed
 		+ Vector3.new(0, Config.Actions.Launch.UpwardSpeed, 0)
+	local tumbleSpin = rightAxis * 9 + Vector3.new(0, 6, 0)
+
 	self:_setAnim("Launched", 0)
+	RagdollUtil.setRagdoll(self.Character, true, launchVel, tumbleSpin)
 end
 
 function PlayerController:_releaseShot()
@@ -536,7 +547,7 @@ function PlayerController:_bindInputs()
 				self.LocalReleaseLockUntil = os.clock() + 0.5
 				self.Remotes.Action:FireServer("TestLaunch", { aimDir = self.FacingDir })
 				self:triggerLaunch(-self.FacingDir)
-				self.HUD:showBanner("LAUNCHED! (RECOVERING)", "Miss")
+				self.HUD:showBanner("RAGDOLL LAUNCHED!", "Miss")
 			end
 			return
 		end
@@ -737,25 +748,20 @@ function PlayerController:update(dt: number)
 			self:_setAnim("StandUp", 0)
 		end
 	elseif self.State == "Launched" then
-		hum:Move(Vector3.zero, false)
-		local grounded = (root.Position.Y <= 4.2 and root.AssemblyLinearVelocity.Y <= 2)
-		if ((now - self.LaunchStartTime) > 0.22 and grounded) or now >= self.StateEndTime then
-			self.State = "LandRoll"
-			self.StateEndTime = now + Config.Actions.Launch.LandRollDuration
-			self:_setAnim("LandRoll", 0)
-			self:_emitFootVFX("DustPuff", 12)
-		end
-	elseif self.State == "LandRoll" then
-		hum:Move(Vector3.zero, false)
-		root.AssemblyLinearVelocity = Vector3.new(
-			root.AssemblyLinearVelocity.X * math.exp(-7 * dt),
-			root.AssemblyLinearVelocity.Y,
-			root.AssemblyLinearVelocity.Z * math.exp(-7 * dt)
-		)
-		if now >= self.StateEndTime then
+		-- True physics ragdoll: do NOT overwrite root.CFrame or call hum:Move!
+		local elapsedLaunch = now - self.LaunchStartTime
+		local settledOnTurf = (elapsedLaunch >= 0.85)
+			and (root.Position.Y <= 3.8)
+			and (root.AssemblyLinearVelocity.Magnitude < 5.5)
+
+		if settledOnTurf or now >= self.StateEndTime then
+			local recoverPos = Vector3.new(root.Position.X, 3.65, root.Position.Z)
+			RagdollUtil.setRagdoll(char, false)
+			root.CFrame = CFrame.lookAt(recoverPos, recoverPos + self.FacingDir)
 			self.State = "StandUp"
 			self.StateEndTime = now + Config.Actions.Launch.StandUpDuration
 			self:_setAnim("StandUp", 0)
+			self:_emitFootVFX("DustPuff", 10)
 		end
 	elseif self.State == "StandUp" then
 		hum:Move(Vector3.zero, false)
@@ -845,9 +851,12 @@ function PlayerController:update(dt: number)
 		end
 	end
 
-	local pos = root.Position
-	local lookCF = CFrame.lookAt(pos, pos + self.FacingDir)
-	root.CFrame = CFrame.new(pos) * lookCF.Rotation
+	-- Only keep root upright when NOT physically ragdolled!
+	if self.State ~= "Launched" then
+		local pos = root.Position
+		local lookCF = CFrame.lookAt(pos, pos + self.FacingDir)
+		root.CFrame = CFrame.new(pos) * lookCF.Rotation
+	end
 
 	if hasBall and ball then
 		self:_updatePossessedBall(dt, ball, root)

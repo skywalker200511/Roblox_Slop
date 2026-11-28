@@ -1,9 +1,9 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Scaled for ~6.8-stud lean athletic footballers, balanced GK, mouse-pitch-
--- controlled elevation (decoupled from power meter), upward-biased ShotError,
--- Ctrl camera lock toggle, airborne skill pops, dummy ball possession, and
--- always-visible trajectory line that overlays cleanly over the player/world.
+-- Scaled for ~6.8-stud lean athletic footballers, balanced GK, strong ground
+-- curve for whipped through balls, mouse-pitch-controlled elevation, upward-biased
+-- ShotError, Ctrl camera lock toggle, airborne skill pops, dummy ball possession,
+-- and straight end-fading trajectory line.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -73,17 +73,18 @@ local Config = {
 		JumpPower = 48,
 	},
 
-	-- Floaty, gliding football physics & tight foot-attached possession
+	-- Floaty, gliding football physics + noticeable ground curve for whipped through balls
 	Ball = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
 		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
 		GravityScale = 0.15,
 		AirDrag = 0.06,
-		GroundDrag = 0.80,
-		MagnusStrength = 0.46,
-		SpinDecayAir = 0.24,
-		SpinDecayGround = 2.4,
+		GroundDrag = 0.66, -- Lets curved ground through balls glide smoothly across the pitch
+		MagnusStrength = 0.50,
+		GroundMagnusMultiplier = 1.75, -- Extra lateral bend on turf for Q/E curved ground passes
+		SpinDecayAir = 0.22,
+		SpinDecayGround = 0.35, -- Preserves spin on the ground so through balls bend cleanly
 
 		ClaimRange = 5.4,
 		ClaimMaxHeight = 3.4,
@@ -130,11 +131,11 @@ local Config = {
 
 		CurveShot = {
 			Range = 8.6,
-			MinPower = 70,
-			MaxPower = 106,
+			MinPower = 68,
+			MaxPower = 108,
 			BaseLift = 0.15,
-			SpinAmount = 21,
-			CounterAimOffset = 0.095,
+			SpinAmount = 26, -- Strong whip for both curling shots and ground through balls
+			CounterAimOffset = 0.12,
 			Cooldown = 0.40,
 		},
 
@@ -143,8 +144,8 @@ local Config = {
 			MinPower = 112,
 			MaxPower = 154,
 			BaseLift = 0.10,
-			SpinAmount = 13,
-			CounterAimOffset = 0.05,
+			SpinAmount = 16,
+			CounterAimOffset = 0.06,
 			Cooldown = 0.48,
 		},
 
@@ -199,7 +200,7 @@ local Config = {
 
 		Launch = {
 			HorizontalSpeed = 42,
-			UpwardSpeed = 32,
+			UpwardSpeed = 30,
 			LandRollDuration = 0.32,
 			StandUpDuration = 0.42,
 			HighImpactBallSpeed = 84,
@@ -214,8 +215,8 @@ local Config = {
 		StandingKnockDistance = 6.5,
 		SlideLaunchDistance = 16.0,
 		SlideLaunchHeight = 6.2,
-		FallDuration = 0.55,
-		LaunchDuration = 0.58,
+		FallDuration = 1.05,
+		LaunchDuration = 1.55,
 		LandRollDuration = 0.36,
 		StandUpDuration = 0.45,
 		ReturnDelay = 0.45,
@@ -239,10 +240,8 @@ local Config = {
 		GoalResetDelay = 3.0,
 	},
 
-	-- Straight, solid-feeling opaque trajectory line with constant thickness,
-	-- smooth end-fade, and player-overlay visibility whenever aiming/shooting.
 	Tracer = {
-		PreviewDuration = 0.52,
+		PreviewDuration = 0.56,
 		SegmentCount = 20,
 		Thickness = 0.22,
 		StartTransparency = 0,

@@ -1,7 +1,7 @@
 --!strict
 -- Shared deterministic shot launch, mouse-pitch-controlled elevation (independent
--- of power bar charge), slightly upward-biased power-scaled ShotError, and
--- gliding flight integrator used identically by server kicks and the tracer.
+-- of power bar charge), strong ground-pass curve via boosted ground Magnus + low
+-- ground spin decay, slightly upward-biased ShotError, and gliding flight integrator.
 
 local Workspace = game:GetService("Workspace")
 local Config = require(script.Parent.Config)
@@ -98,7 +98,6 @@ function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector
 	end
 
 	local deviatedDir = (CFrame.fromAxisAngle(Vector3.yAxis, yawOffset) * CFrame.fromAxisAngle(rightAxis, pitchOffset)):VectorToWorldSpace(dir)
-	-- Preserve grounded shots when aiming downward; keep positive floor only on lifted shots
 	local minY = if math.abs(dir.Y) < 0.015 then -0.02 else 0.03
 	if deviatedDir.Y < minY then
 		deviatedDir = Vector3.new(deviatedDir.X, minY, deviatedDir.Z).Unit
@@ -144,7 +143,7 @@ function ShotPhysics.computeShot(
 		local startFlat = ShotPhysics.flatUnit(flatAim - rightVec * (sign * cfg.CounterAimOffset))
 		local launchDir = (startFlat + Vector3.new(0, elev, 0)).Unit
 
-		local spinY = -sign * (cfg.SpinAmount * (0.82 + 0.28 * t))
+		local spinY = -sign * (cfg.SpinAmount * (0.85 + 0.28 * t))
 		return launchDir * power, Vector3.new(0, spinY, 0)
 	elseif shotKind == "BicycleKick" then
 		local cfg = Config.Actions.BicycleKick
@@ -168,9 +167,11 @@ function ShotPhysics.computeShot(
 	end
 end
 
+-- Applies Magnus curve (both aerial and boosted ground-pass whip), aerodynamic drag, and spin decay.
 function ShotPhysics.stepAero(vel: Vector3, spin: Vector3, isGrounded: boolean, dt: number): (Vector3, Vector3)
-	if math.abs(spin.Y) > 0.5 and vel.Magnitude > 4 then
-		local magnusAccel = Vector3.new(0, spin.Y, 0):Cross(vel) * (Config.Ball.MagnusStrength * 0.028)
+	if math.abs(spin.Y) > 0.3 and vel.Magnitude > 2.5 then
+		local groundBoost = if isGrounded then (Config.Ball.GroundMagnusMultiplier or 1.75) else 1.0
+		local magnusAccel = Vector3.new(0, spin.Y, 0):Cross(vel) * (Config.Ball.MagnusStrength * groundBoost * 0.028)
 		vel += Vector3.new(magnusAccel.X, 0, magnusAccel.Z) * dt
 	end
 
