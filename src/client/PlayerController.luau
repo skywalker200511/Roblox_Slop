@@ -773,6 +773,15 @@ function PlayerController:update(dt: number)
 		return
 	end
 
+	if self.State ~= "Launched" then
+		if hum.PlatformStand then
+			hum.PlatformStand = false
+		end
+		if not hum.AutoRotate then
+			hum.AutoRotate = false
+		end
+	end
+
 	local now = os.clock()
 	local ball = Workspace:FindFirstChild("Football") :: BasePart?
 	local hasBall = self:_hasPossession(ball)
