@@ -2,7 +2,8 @@
 -- Practice tackle opponent dummy controller:
 -- Traps passed balls for tackle practice, and triggers real server-side physics
 -- ragdoll (unanchored + BallSocketConstraints + limb collisions + tumble impulse)
--- when hit by a standing tackle (F) or slide tackle (C), then recovers cleanly.
+-- when hit by a standing tackle (F) or slide tackle (C), then recovers cleanly
+-- inside the actual pitch lines.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -184,7 +185,6 @@ function OpponentController:tryHitByTackle(attackerRoot: BasePart, tackleDir: Ve
 	self.HasBallUntil = 0
 	self.Model:SetAttribute("MoveSpeed", 0)
 
-	-- Unanchor & let server physics simulate full-body limb ragdoll tumble
 	self.Root.Anchored = false
 	pcall(function()
 		self.Root:SetNetworkOwner(nil)
@@ -225,15 +225,14 @@ function OpponentController:step(dt: number, players: { Player })
 	end
 
 	if self.State == "Ragdoll" then
-		-- Safety bounds check if knocked off-map
 		if root.Position.Y < -8 then
 			self:reset()
 			return
 		end
 
 		if now >= self.RagdollEndTime then
-			local halfW = (Config.Pitch.Width / 2) + 12
-			local halfL = (Config.Pitch.Length / 2) + 12
+			local halfW = (Config.Pitch.Width / 2) - 4
+			local halfL = (Config.Pitch.Length / 2) - 4
 			local landedX = math.clamp(root.Position.X, -halfW, halfW)
 			local landedZ = math.clamp(root.Position.Z, -halfL, halfL)
 			local recoverPos = Vector3.new(landedX, self.HomePos.Y, landedZ)

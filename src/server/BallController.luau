@@ -1,7 +1,8 @@
 --!strict
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
 -- floaty low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
--- catch damping, and possession handoff to either players or the practice opponent.
+-- catch damping, anti-tunneling pitch-line rebounds so the ball never goes out,
+-- and possession handoff to either players or the practice opponent.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -567,6 +568,55 @@ local function applyGoalNetCatch(pos: Vector3, vel: Vector3, dt: number): Vector
 	return vel
 end
 
+-- Anti-tunneling pitch-line rebound safety: keeps the ball strictly inside the actual
+-- pitch lines while leaving both goal mouths completely open for scoring.
+local function enforcePitchLineBounds(ball: Part, pos: Vector3, vel: Vector3): (Vector3, Vector3)
+	local r = Config.Ball.Radius
+	local limitX = (Config.Pitch.Width / 2) - r + 0.15
+	local limitZ = (Config.Pitch.Length / 2) - r + 0.15
+	local goalHalfW = Config.Goal.Width / 2
+	local goalH = Config.Goal.Height
+
+	local newPos = pos
+	local newVel = vel
+	local bounced = false
+
+	-- Left / Right touchline bounds
+	if newPos.X < -limitX then
+		newPos = Vector3.new(-limitX, newPos.Y, newPos.Z)
+		newVel = Vector3.new(math.abs(newVel.X) * 0.72, newVel.Y, newVel.Z)
+		bounced = true
+	elseif newPos.X > limitX then
+		newPos = Vector3.new(limitX, newPos.Y, newPos.Z)
+		newVel = Vector3.new(-math.abs(newVel.X) * 0.72, newVel.Y, newVel.Z)
+		bounced = true
+	end
+
+	-- Goal-line bounds (allow passage into the goal mouth & goal net)
+	local inGoalOpening = (math.abs(newPos.X) <= (goalHalfW - r * 0.35)) and (newPos.Y <= (goalH - r * 0.25))
+	local insideNetVolume = (math.abs(newPos.Z) > (Config.Pitch.Length / 2))
+		and (math.abs(newPos.X) <= (goalHalfW + 1.8))
+		and (newPos.Y <= (goalH + 1.6))
+
+	if not inGoalOpening and not insideNetVolume then
+		if newPos.Z < -limitZ then
+			newPos = Vector3.new(newPos.X, newPos.Y, -limitZ)
+			newVel = Vector3.new(newVel.X, newVel.Y, math.abs(newVel.Z) * 0.72)
+			bounced = true
+		elseif newPos.Z > limitZ then
+			newPos = Vector3.new(newPos.X, newPos.Y, limitZ)
+			newVel = Vector3.new(newVel.X, newVel.Y, -math.abs(newVel.Z) * 0.72)
+			bounced = true
+		end
+	end
+
+	if bounced then
+		ball.CFrame = CFrame.new(newPos) * ball.CFrame.Rotation
+	end
+
+	return newPos, newVel
+end
+
 function BallController:step(dt: number, players: { Player }, onDribbleTouch: (Player) -> (), opponentController: any?)
 	local ball = self.Ball
 	if not ball or not ball.Parent then
@@ -620,6 +670,7 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 	vel, self.SpinVec = ShotPhysics.stepAero(vel, self.SpinVec, isGrounded, dt)
 	vel = applyGoalNetCatch(pos, vel, dt)
+	pos, vel = enforcePitchLineBounds(ball, pos, vel)
 	if isGrounded and Vector3.new(vel.X, 0, vel.Z).Magnitude < 0.35 then
 		vel = Vector3.new(0, vel.Y, 0)
 	end
@@ -630,8 +681,8 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 		self.Trail.Enabled = false
 	end
 
-	local maxBoundX = (Config.Pitch.Width / 2) + 68
-	local maxBoundZ = (Config.Pitch.Length / 2) + 68
+	local maxBoundX = (Config.Pitch.Width / 2) + 40
+	local maxBoundZ = (Config.Pitch.Length / 2) + 40
 	if pos.Y < -12 or math.abs(pos.X) > maxBoundX or math.abs(pos.Z) > maxBoundZ then
 		self:reset()
 		return
@@ -641,7 +692,6 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 		return
 	end
 
-	-- Allow the practice opponent to trap & take possession of passed/loose balls for tackle practice
 	if opponentController and opponentController:canClaimBall(pos, vel) then
 		self:setOpponentPossession(true)
 		return

@@ -1,11 +1,11 @@
 --!strict
 -- Clears legacy/clutter scene objects and builds a high-FPS textured daylight
 -- football stadium:
--- - PBR Grass turf stripes, Concrete stands & skyline, Metal goalposts & trim
--- - Replaces 60 heavy SurfaceGui fan panels (~2,400 UICorner UI nodes) with
---   ultra-cheap instanced static 3D crowd blocks for massive GPU/FPS savings
--- - Disables unnecessary shadow casting on distant static stadium geometry
--- - Drops heavy SunRays full-screen pass while keeping crisp daylight lighting
+-- - PBR Grass turf stripes, Concrete side stands & skyline, Metal goalposts & trim
+-- - Side stands & lightweight 3D crowd ONLY on the left/right sidelines (open behind both goals)
+-- - Pitch borders & invisible rebound containment walls aligned directly to the actual
+--   pitch lines (with clean cutouts for both goal mouths) so the ball never goes out
+-- - Full-height pylon 3D scoreboard behind the Away goal and corner floodlights
 
 local Lighting = game:GetService("Lighting")
 local MaterialService = game:GetService("MaterialService")
@@ -158,7 +158,6 @@ local function configureLighting()
 	atmosphere.Haze = 0.05
 	atmosphere.Parent = Lighting
 
-	-- Single lightweight color correction pass (dropped full-screen SunRays & Bloom passes for smooth FPS)
 	local colorCorrection = Instance.new("ColorCorrectionEffect")
 	colorCorrection.Brightness = 0.02
 	colorCorrection.Contrast = 0.07
@@ -418,50 +417,54 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 	return lights, emitter
 end
 
-local function buildSegmentedBoards(
+-- Builds segmented color-blocked boards spanning [spanStart, spanEnd] along either X or Z
+local function buildBoardSegmentSpan(
 	parent: Instance,
 	isSideWall: boolean,
 	fixedCoord: number,
-	totalSpan: number,
-	height: number
+	spanStart: number,
+	spanEnd: number,
+	segCount: number,
+	height: number,
+	wallProps: PhysicalProperties
 )
 	local palette = {
 		{ main = Color3.fromRGB(26, 68, 146), trim = Color3.fromRGB(244, 196, 46) },
 		{ main = Color3.fromRGB(22, 92, 134), trim = Color3.fromRGB(92, 202, 248) },
 		{ main = Color3.fromRGB(32, 54, 108), trim = Color3.fromRGB(238, 244, 250) },
 	}
-	local segCount = if isSideWall then 10 else 6
+	local totalSpan = spanEnd - spanStart
 	local segLen = totalSpan / segCount
-	local startPos = -totalSpan / 2
 
 	for i = 0, segCount - 1 do
 		local colors = palette[(i % #palette) + 1]
-		local center = startPos + (i + 0.5) * segLen
+		local center = spanStart + (i + 0.5) * segLen
 		local mainSize = if isSideWall
-			then Vector3.new(1.4, height - 0.65, segLen - 0.25)
-			else Vector3.new(segLen - 0.25, height - 0.65, 1.4)
+			then Vector3.new(1.4, height - 0.55, segLen - 0.15)
+			else Vector3.new(segLen - 0.15, height - 0.55, 1.4)
 		local mainPos = if isSideWall
-			then Vector3.new(fixedCoord, (height - 0.65) / 2 + 0.65, center)
-			else Vector3.new(center, (height - 0.65) / 2 + 0.65, fixedCoord)
+			then Vector3.new(fixedCoord, (height - 0.55) / 2 + 0.55, center)
+			else Vector3.new(center, (height - 0.55) / 2 + 0.55, fixedCoord)
 
-		makePart({
-			Name = "AdPanel_" .. tostring(i + 1),
+		local panel = makePart({
+			Name = "PitchBorderPanel_" .. tostring(i + 1),
 			Size = mainSize,
 			Position = mainPos,
 			Color = colors.main,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = parent,
 		})
+		panel.CustomPhysicalProperties = wallProps
 
 		local trimSize = if isSideWall
-			then Vector3.new(1.46, 0.65, segLen - 0.25)
-			else Vector3.new(segLen - 0.25, 0.65, 1.46)
+			then Vector3.new(1.46, 0.55, segLen - 0.15)
+			else Vector3.new(segLen - 0.15, 0.55, 1.46)
 		local trimPos = if isSideWall
-			then Vector3.new(fixedCoord, 0.325, center)
-			else Vector3.new(center, 0.325, fixedCoord)
+			then Vector3.new(fixedCoord, 0.275, center)
+			else Vector3.new(center, 0.275, fixedCoord)
 
 		makePart({
-			Name = "AdTrim_" .. tostring(i + 1),
+			Name = "PitchBorderTrim_" .. tostring(i + 1),
 			Size = trimSize,
 			Position = trimPos,
 			Color = colors.trim,
@@ -534,8 +537,7 @@ local function buildTeamDugout(parent: Instance, xPos: number, zCenter: number, 
 	end
 end
 
--- Ultra-lightweight static 3D stylized crowd blocks (replaces 60 SurfaceGuis & ~2,400 UICorner UI elements)
--- Batched natively on the GPU with zero offscreen UI render-target overhead!
+-- Ultra-lightweight static 3D stylized crowd blocks (placed ONLY on left/right side stands)
 local function addLightweightCrowdRow(
 	parent: Instance,
 	centerCF: CFrame,
@@ -577,7 +579,7 @@ local function addLightweightCrowdRow(
 	end
 end
 
-local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, boardOffsetZ: number)
+local function buildOutsideEnvironment(parent: Instance, refOffsetX: number, refOffsetZ: number)
 	local envFolder = Instance.new("Folder")
 	envFolder.Name = "OutsideEnvironment"
 	envFolder.Parent = parent
@@ -598,8 +600,8 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 
 	for hIdx = 1, 12 do
 		local angle = (hIdx / 12) * math.pi * 2
-		local rx = boardOffsetX + 360 + rng:NextNumber(0, 110)
-		local rz = boardOffsetZ + 360 + rng:NextNumber(0, 110)
+		local rx = refOffsetX + 360 + rng:NextNumber(0, 110)
+		local rz = refOffsetZ + 360 + rng:NextNumber(0, 110)
 		local hillW = rng:NextNumber(190, 280)
 		local hillH = rng:NextNumber(42, 82)
 		makePart({
@@ -657,8 +659,8 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 
 	for angleIdx = 1, 24 do
 		local angle = (angleIdx / 24) * math.pi * 2
-		local rx = (boardOffsetX + 86) + rng:NextNumber(0, 60)
-		local rz = (boardOffsetZ + 86) + rng:NextNumber(0, 60)
+		local rx = (refOffsetX + 86) + rng:NextNumber(0, 60)
+		local rz = (refOffsetZ + 86) + rng:NextNumber(0, 60)
 		spawnTree(math.cos(angle) * rx, math.sin(angle) * rz)
 	end
 
@@ -671,8 +673,8 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 
 	for b = 1, 28 do
 		local angle = (b / 28) * math.pi * 2 + rng:NextNumber(-0.04, 0.04)
-		local distX = (boardOffsetX + 205) + rng:NextNumber(0, 105)
-		local distZ = (boardOffsetZ + 205) + rng:NextNumber(0, 105)
+		local distX = (refOffsetX + 205) + rng:NextNumber(0, 105)
+		local distZ = (refOffsetZ + 205) + rng:NextNumber(0, 105)
 		local w = rng:NextNumber(24, 48)
 		local d = rng:NextNumber(24, 44)
 		local h = rng:NextNumber(30, 92)
@@ -701,50 +703,120 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 
 	local halfL = Config.Pitch.Length / 2
 	local halfW = Config.Pitch.Width / 2
+	local goalHalfW = Config.Goal.Width / 2
+	local goalH = Config.Goal.Height
+	local postHalfThick = Config.Goal.PostThickness * 0.5
+	local lineHalfW = Config.Pitch.LineWidth * 0.5
 
-	local boardHeight = 3.8
+	-- Pitch border sits right at the outer edge of the actual white pitch lines!
+	-- Inner collision face sits flush at ±(halfW + lineHalfW) and ±(halfL + lineHalfW).
+	local boardHeight = 3.2
 	local boardY = boardHeight / 2
-	local boardOffsetX = halfW + 19
-	local boardOffsetZ = halfL + 21
+	local boardThick = 1.4
+	local borderX = halfW + lineHalfW + (boardThick * 0.5)
+	local borderZ = halfL + lineHalfW + (boardThick * 0.5)
 	local railWhite = Color3.fromRGB(240, 244, 248)
+	local wallProps = PhysicalProperties.new(1.0, 0.25, 0.72, 1.0, 1.0)
+	local wallHeight = 96
 
-	for _, sideX in { -boardOffsetX, boardOffsetX } do
-		buildSegmentedBoards(stadiumModel, true, sideX, boardOffsetZ * 2, boardHeight)
+	-- 1. Left & Right Touchline Borders (aligned directly to the touchlines)
+	for _, sideSign in { -1, 1 } do
+		local sx = sideSign * borderX
+		buildBoardSegmentSpan(stadiumModel, true, sx, -borderZ, borderZ, 10, boardHeight, wallProps)
 		makePart({
 			Name = "SideBoardRail",
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(boardOffsetZ * 2, 0.72, 0.72),
-			CFrame = CFrame.new(sideX, boardHeight, 0) * CFrame.Angles(0, math.rad(90), 0),
+			Size = Vector3.new(borderZ * 2, 0.58, 0.58),
+			CFrame = CFrame.new(sx, boardHeight, 0) * CFrame.Angles(0, math.rad(90), 0),
 			Color = railWhite,
 			Material = Enum.Material.Metal,
+			CanCollide = false,
 			CanQuery = false,
 			CanTouch = false,
 			Parent = stadiumModel,
 		})
-	end
 
-	for _, sideZ in { -boardOffsetZ, boardOffsetZ } do
-		buildSegmentedBoards(stadiumModel, false, sideZ, boardOffsetX * 2, boardHeight)
-		makePart({
-			Name = "EndBoardRail",
-			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(boardOffsetX * 2, 0.72, 0.72),
-			CFrame = CFrame.new(0, boardHeight, sideZ),
-			Color = railWhite,
-			Material = Enum.Material.Metal,
+		-- Tall invisible rebound wall directly along the touchline so balls never leave the pitch
+		local sideWall = makePart({
+			Name = "TouchlineContainmentWall",
+			Size = Vector3.new(boardThick, wallHeight, borderZ * 2 + 2),
+			Position = Vector3.new(sx, wallHeight / 2, 0),
+			Color = Color3.fromRGB(255, 255, 255),
+			Transparency = 1,
 			CanQuery = false,
-			CanTouch = false,
+			CastShadow = false,
 			Parent = stadiumModel,
 		})
+		sideWall.CustomPhysicalProperties = wallProps
 	end
 
+	-- 2. Away & Home Goal-Line Borders (split cleanly around the goal mouth!)
+	-- Left wing: [-borderX, -(goalHalfW + postHalfThick)]
+	-- Right wing: [+(goalHalfW + postHalfThick), +borderX]
+	-- Plus invisible wall ABOVE the crossbar so high shots rebound back into play!
+	local wingInnerEdge = goalHalfW + postHalfThick - 0.15
+	local wingSpan = borderX - wingInnerEdge
+	local wingCenterAbs = (borderX + wingInnerEdge) * 0.5
+
+	for _, endSign in { -1, 1 } do
+		local sz = endSign * borderZ
+
+		-- Left & Right visible boards + rails along the goal line
+		buildBoardSegmentSpan(stadiumModel, false, sz, -borderX, -wingInnerEdge, 4, boardHeight, wallProps)
+		buildBoardSegmentSpan(stadiumModel, false, sz, wingInnerEdge, borderX, 4, boardHeight, wallProps)
+
+		for _, xSign in { -1, 1 } do
+			makePart({
+				Name = "GoalLineRail",
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(wingSpan, 0.58, 0.58),
+				CFrame = CFrame.new(xSign * wingCenterAbs, boardHeight, sz),
+				Color = railWhite,
+				Material = Enum.Material.Metal,
+				CanCollide = false,
+				CanQuery = false,
+				CanTouch = false,
+				Parent = stadiumModel,
+			})
+
+			-- Tall invisible containment wall along each goal-line wing
+			local wingWall = makePart({
+				Name = "GoalLineWingWall",
+				Size = Vector3.new(wingSpan + 0.6, wallHeight, boardThick),
+				Position = Vector3.new(xSign * wingCenterAbs, wallHeight / 2, sz),
+				Color = Color3.fromRGB(255, 255, 255),
+				Transparency = 1,
+				CanQuery = false,
+				CastShadow = false,
+				Parent = stadiumModel,
+			})
+			wingWall.CustomPhysicalProperties = wallProps
+		end
+
+		-- Invisible containment wall directly ABOVE the crossbar (leaves goal mouth wide open!)
+		local overBottomY = goalH + postHalfThick + 0.05
+		local overHeight = wallHeight - overBottomY
+		local overBarWall = makePart({
+			Name = "OverCrossbarWall",
+			Size = Vector3.new(Config.Goal.Width + Config.Goal.PostThickness, overHeight, boardThick),
+			Position = Vector3.new(0, overBottomY + overHeight * 0.5, sz),
+			Color = Color3.fromRGB(255, 255, 255),
+			Transparency = 1,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = stadiumModel,
+		})
+		overBarWall.CustomPhysicalProperties = wallProps
+	end
+
+	-- Neat corner posts sealing the 4 pitch-line corners
 	for _, sx in { -1, 1 } do
 		for _, sz in { -1, 1 } do
 			makePart({
 				Name = "CornerBoardCap",
 				Shape = Enum.PartType.Cylinder,
-				Size = Vector3.new(boardHeight + 0.4, 1.8, 1.8),
-				CFrame = CFrame.new(sx * boardOffsetX, boardY, sz * boardOffsetZ) * CFrame.Angles(0, 0, math.rad(90)),
+				Size = Vector3.new(boardHeight + 0.4, 1.7, 1.7),
+				CFrame = CFrame.new(sx * borderX, boardY, sz * borderZ) * CFrame.Angles(0, 0, math.rad(90)),
 				Color = railWhite,
 				Material = Enum.Material.Metal,
 				CanQuery = false,
@@ -754,35 +826,12 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		end
 	end
 
-	buildTeamDugout(stadiumModel, -(boardOffsetX - 3.6), -36, 1)
-	buildTeamDugout(stadiumModel, -(boardOffsetX - 3.6), 36, 1)
+	-- Sideline team dugouts tucked neatly behind the left touchline border
+	buildTeamDugout(stadiumModel, -(borderX + 4.2), -36, 1)
+	buildTeamDugout(stadiumModel, -(borderX + 4.2), 36, 1)
 
-	local wallHeight = 76
-	for _, sideX in { -(boardOffsetX + 2), boardOffsetX + 2 } do
-		makePart({
-			Name = "SafetyWallX",
-			Size = Vector3.new(2, wallHeight, (boardOffsetZ + 4) * 2),
-			Position = Vector3.new(sideX, wallHeight / 2, 0),
-			Color = Color3.fromRGB(255, 255, 255),
-			Transparency = 1,
-			CanQuery = false,
-			CastShadow = false,
-			Parent = stadiumModel,
-		})
-	end
-	for _, sideZ in { -(boardOffsetZ + 2), boardOffsetZ + 2 } do
-		makePart({
-			Name = "SafetyWallZ",
-			Size = Vector3.new((boardOffsetX + 4) * 2, wallHeight, 2),
-			Position = Vector3.new(0, wallHeight / 2, sideZ),
-			Color = Color3.fromRGB(255, 255, 255),
-			Transparency = 1,
-			CanQuery = false,
-			CastShadow = false,
-			Parent = stadiumModel,
-		})
-	end
-
+	-- 3. Side Stands & Fans ONLY on Left & Right Sidelines (NO stands or fans behind either goal!)
+	local standBaseX = borderX + 8.5
 	local tierCount = 5
 	local concreteColor = Color3.fromRGB(198, 204, 214)
 	local stairColor = Color3.fromRGB(218, 222, 228)
@@ -793,32 +842,19 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		Color3.fromRGB(36, 78, 150),
 	}
 
-	local sideStandLen = boardOffsetZ * 2 + 12
-	local endStandLen = boardOffsetX * 2 + 12
+	local sideStandLen = halfL * 2 - 12
 
 	for tier = 1, tierCount do
 		local tierY = 2.8 + tier * 3.1
-		local tierOffset = 6 + tier * 5.0
+		local tierOffset = (tier - 1) * 5.0
 		local seatCol = seatColors[((tier - 1) % #seatColors) + 1]
 
 		for _, sign in { -1, 1 } do
-			local sx = sign * (boardOffsetX + tierOffset)
+			local sx = sign * (standBaseX + tierOffset)
 			makePart({
 				Name = "SideStandTier",
-				Size = Vector3.new(4.8, 2.9, sideStandLen + tier * 6),
+				Size = Vector3.new(4.8, 2.9, sideStandLen),
 				Position = Vector3.new(sx, tierY, 0),
-				Color = seatCol,
-				Material = Enum.Material.Concrete,
-				CanQuery = false,
-				CanTouch = false,
-				Parent = stadiumModel,
-			})
-
-			local sz = sign * (boardOffsetZ + tierOffset)
-			makePart({
-				Name = "EndStandTier",
-				Size = Vector3.new(endStandLen + tier * 6, 2.9, 4.8),
-				Position = Vector3.new(0, tierY, sz),
 				Color = seatCol,
 				Material = Enum.Material.Concrete,
 				CanQuery = false,
@@ -829,21 +865,19 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			if tier == 1 or tier == 3 or tier == 5 then
 				local sideFanX = sx - sign * 1.4
 				local sideCF = CFrame.new(sideFanX, tierY + 2.55, 0) * CFrame.Angles(0, math.rad(90), 0)
-				addLightweightCrowdRow(stadiumModel, sideCF, sideStandLen * 0.88, tier * 100 + (if sign > 0 then 1 else 2))
-
-				local endFanZ = sz - sign * 1.4
-				local endCF = CFrame.new(0, tierY + 2.55, endFanZ)
-				addLightweightCrowdRow(stadiumModel, endCF, endStandLen * 0.86, tier * 200 + (if sign > 0 then 3 else 4))
+				addLightweightCrowdRow(stadiumModel, sideCF, sideStandLen * 0.90, tier * 100 + (if sign > 0 then 1 else 2))
 			end
 		end
 	end
 
+	-- Concrete stair aisles & side exterior walls + side roof canopies (sidelines only)
+	local outerX = standBaseX + (tierCount * 5.0) + 1.5
 	for _, sign in { -1, 1 } do
 		for zAisle = -150, 150, 75 do
 			makePart({
 				Name = "SideStairAisle",
 				Size = Vector3.new(27, 1.2, 4.2),
-				CFrame = CFrame.new(sign * (boardOffsetX + 20), 12.2, zAisle) * CFrame.Angles(0, 0, math.rad(sign * 31)),
+				CFrame = CFrame.new(sign * (standBaseX + 10.5), 12.2, zAisle) * CFrame.Angles(0, 0, math.rad(sign * 31)),
 				Color = stairColor,
 				Material = Enum.Material.Concrete,
 				CanCollide = false,
@@ -852,27 +886,10 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Parent = stadiumModel,
 			})
 		end
-		for xAisle = -90, 90, 60 do
-			makePart({
-				Name = "EndStairAisle",
-				Size = Vector3.new(4.2, 1.2, 27),
-				CFrame = CFrame.new(xAisle, 12.2, sign * (boardOffsetZ + 20)) * CFrame.Angles(math.rad(-sign * 31), 0, 0),
-				Color = stairColor,
-				Material = Enum.Material.Concrete,
-				CanCollide = false,
-				CanQuery = false,
-				CanTouch = false,
-				Parent = stadiumModel,
-			})
-		end
-	end
 
-	local outerX = boardOffsetX + 33.5
-	local outerZ = boardOffsetZ + 33.5
-	for _, sign in { -1, 1 } do
 		makePart({
 			Name = "OuterWallSide",
-			Size = Vector3.new(2.4, 26, outerZ * 2 + 2),
+			Size = Vector3.new(2.4, 26, sideStandLen + 4),
 			Position = Vector3.new(sign * outerX, 13, 0),
 			Color = exteriorWallColor,
 			Material = Enum.Material.Concrete,
@@ -880,23 +897,11 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			CanTouch = false,
 			Parent = stadiumModel,
 		})
-		makePart({
-			Name = "OuterWallEnd",
-			Size = Vector3.new(outerX * 2 + 2, 26, 2.4),
-			Position = Vector3.new(0, 13, sign * outerZ),
-			Color = exteriorWallColor,
-			Material = Enum.Material.Concrete,
-			CanQuery = false,
-			CanTouch = false,
-			Parent = stadiumModel,
-		})
-	end
 
-	for _, sign in { -1, 1 } do
-		local roofX = sign * (boardOffsetX + 19.5)
+		local roofX = sign * (standBaseX + 11.5)
 		makePart({
 			Name = "StandRoof",
-			Size = Vector3.new(29, 1.4, outerZ * 2),
+			Size = Vector3.new(29, 1.4, sideStandLen + 4),
 			Position = Vector3.new(roofX, 27.5, 0),
 			Color = concreteColor,
 			Material = Enum.Material.Concrete,
@@ -907,7 +912,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		makePart({
 			Name = "StandRoofTrim",
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(outerZ * 2, 1.7, 1.7),
+			Size = Vector3.new(sideStandLen + 4, 1.7, 1.7),
 			CFrame = CFrame.new(roofX - sign * 14.5, 27.5, 0) * CFrame.Angles(0, math.rad(90), 0),
 			Color = Color3.fromRGB(42, 98, 178),
 			Material = Enum.Material.Metal,
@@ -916,7 +921,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			Parent = stadiumModel,
 		})
 
-		for zRib = -180, 180, 60 do
+		for zRib = -150, 150, 60 do
 			makePart({
 				Name = "RoofTrussSide",
 				Size = Vector3.new(30, 1.6, 1.2),
@@ -929,47 +934,11 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Parent = stadiumModel,
 			})
 		end
-
-		local roofZ = sign * (boardOffsetZ + 22.5)
-		makePart({
-			Name = "EndStandRoof",
-			Size = Vector3.new(outerX * 2, 1.4, 23),
-			Position = Vector3.new(0, 27.5, roofZ),
-			Color = concreteColor,
-			Material = Enum.Material.Concrete,
-			CanQuery = false,
-			CanTouch = false,
-			Parent = stadiumModel,
-		})
-		makePart({
-			Name = "EndRoofTrim",
-			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(outerX * 2, 1.7, 1.7),
-			CFrame = CFrame.new(0, 27.5, roofZ - sign * 11.5),
-			Color = Color3.fromRGB(42, 98, 178),
-			Material = Enum.Material.Metal,
-			CanQuery = false,
-			CanTouch = false,
-			Parent = stadiumModel,
-		})
-
-		for xRib = -120, 120, 60 do
-			makePart({
-				Name = "RoofTrussEnd",
-				Size = Vector3.new(1.2, 1.6, 24),
-				Position = Vector3.new(xRib, 28.6, roofZ),
-				Color = railWhite,
-				Material = Enum.Material.Metal,
-				CanCollide = false,
-				CanQuery = false,
-				CanTouch = false,
-				Parent = stadiumModel,
-			})
-		end
 	end
 
+	-- 4. Corner Floodlight Towers
 	local towerDistX = outerX + 4
-	local towerDistZ = outerZ + 4
+	local towerDistZ = halfL + 22
 	for _, sx in { -1, 1 } do
 		for _, sz in { -1, 1 } do
 			local tx = sx * towerDistX
@@ -1012,10 +981,11 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		end
 	end
 
-	local boardPos = Vector3.new(0, 38.5, -(boardOffsetZ + 20))
+	-- 5. Standalone Pylon 3D Scoreboard behind the open Away Goal end
+	local boardPos = Vector3.new(0, 34.5, -(halfL + 28))
 	local boardFrame = makePart({
 		Name = "StadiumScoreboard",
-		Size = Vector3.new(66, 19, 2.4),
+		Size = Vector3.new(64, 18.5, 2.4),
 		Position = boardPos,
 		Color = Color3.fromRGB(26, 34, 46),
 		Material = Enum.Material.Metal,
@@ -1024,12 +994,12 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		CanTouch = false,
 		Parent = stadiumModel,
 	})
-	for _, px in { -22, 22 } do
+	for _, px in { -20, 20 } do
 		makePart({
 			Name = "ScoreboardPillar",
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(13, 2.4, 2.4),
-			CFrame = CFrame.new(px, 31.5, boardPos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+			Size = Vector3.new(27, 2.4, 2.4),
+			CFrame = CFrame.new(px, 13.5, boardPos.Z) * CFrame.Angles(0, 0, math.rad(90)),
 			Color = concreteColor,
 			Material = Enum.Material.Metal,
 			CanCollide = false,
@@ -1093,7 +1063,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 	bannerLabel.ZIndex = 5
 	bannerLabel.Parent = bg
 
-	buildOutsideEnvironment(parent, boardOffsetX, boardOffsetZ)
+	buildOutsideEnvironment(parent, outerX, halfL + 22)
 
 	return scoreLabel, timerLabel, bannerLabel
 end

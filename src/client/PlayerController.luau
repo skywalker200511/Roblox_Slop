@@ -1,9 +1,10 @@
 --!strict
 -- Agile arcade football player movement with snappy 180-degree pivots,
--- stamina/sprint, zero-lag leading-foot ball possession, Q/E curve toggles,
+-- stamina/sprint, zero-lag leading-foot ball possession (clamped cleanly inside
+-- pitch lines while allowing walk-ins through the goal mouth), Q/E curve toggles,
 -- LMB+RMB Power Shot, power-meter-driven trajectory line color gradient,
 -- heavy player transparency while charging/shooting, true physical ragdoll
--- on launch/impacts (without overwriting root CFrame), and smooth recovery.
+-- on launch/impacts, and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -670,10 +671,17 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		else Config.Ball.FootSideOffset
 	local forwardDist = Config.Ball.FootLeadForward + math.min(pSpeed * 0.015, 0.45)
 
-	local halfW = (Config.Pitch.Width / 2) + 14.5
-	local halfL = (Config.Pitch.Length / 2) + 16.5
-	local targetX = math.clamp(root.Position.X + leadDir.X * forwardDist + rightDir.X * sideWeave, -halfW, halfW)
-	local targetZ = math.clamp(root.Position.Z + leadDir.Z * forwardDist + rightDir.Z * sideWeave, -halfL, halfL)
+	-- Clamp possessed ball cleanly inside actual pitch lines, while allowing walk-ins into the goal mouth
+	local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.05
+	local rawX = root.Position.X + leadDir.X * forwardDist + rightDir.X * sideWeave
+	local targetX = math.clamp(rawX, -limitX, limitX)
+
+	local inGoalMouthX = math.abs(targetX) <= ((Config.Goal.Width / 2) - Config.Ball.Radius - 0.35)
+	local limitZ = if inGoalMouthX
+		then (Config.Pitch.Length / 2) + Config.Goal.Depth - Config.Ball.Radius
+		else (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.05
+	local rawZ = root.Position.Z + leadDir.Z * forwardDist + rightDir.Z * sideWeave
+	local targetZ = math.clamp(rawZ, -limitZ, limitZ)
 	local targetPos = Vector3.new(targetX, Config.Ball.Radius + 0.02, targetZ)
 
 	local followAlpha = 1 - math.exp(-36 * dt)
@@ -748,14 +756,15 @@ function PlayerController:update(dt: number)
 			self:_setAnim("StandUp", 0)
 		end
 	elseif self.State == "Launched" then
-		-- True physics ragdoll: do NOT overwrite root.CFrame or call hum:Move!
 		local elapsedLaunch = now - self.LaunchStartTime
 		local settledOnTurf = (elapsedLaunch >= 0.85)
 			and (root.Position.Y <= 3.8)
 			and (root.AssemblyLinearVelocity.Magnitude < 5.5)
 
 		if settledOnTurf or now >= self.StateEndTime then
-			local recoverPos = Vector3.new(root.Position.X, 3.65, root.Position.Z)
+			local recoverX = math.clamp(root.Position.X, -(Config.Pitch.Width / 2) + 3, (Config.Pitch.Width / 2) - 3)
+			local recoverZ = math.clamp(root.Position.Z, -(Config.Pitch.Length / 2) + 3, (Config.Pitch.Length / 2) - 3)
+			local recoverPos = Vector3.new(recoverX, 3.65, recoverZ)
 			RagdollUtil.setRagdoll(char, false)
 			root.CFrame = CFrame.lookAt(recoverPos, recoverPos + self.FacingDir)
 			self.State = "StandUp"
@@ -851,7 +860,6 @@ function PlayerController:update(dt: number)
 		end
 	end
 
-	-- Only keep root upright when NOT physically ragdolled!
 	if self.State ~= "Launched" then
 		local pos = root.Position
 		local lookCF = CFrame.lookAt(pos, pos + self.FacingDir)
