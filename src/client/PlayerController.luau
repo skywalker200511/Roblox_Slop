@@ -75,7 +75,6 @@ local function createClientVisuals(): (Part, Part, TracerRig)
 	possRing.Transparency = 1
 	possRing.Parent = container
 
-	-- Compact frosted-glass trajectory ribbon with thin crisp edge rails
 	local tracerFolder = Instance.new("Folder")
 	tracerFolder.Name = "ShotTracer"
 	tracerFolder.Parent = container
@@ -142,7 +141,6 @@ local function createClientVisuals(): (Part, Part, TracerRig)
 		rightEdges[i] = rightE
 	end
 
-	-- Sleek thin end-cap bar closing the front of the ribbon
 	local tipBar = Instance.new("Part")
 	tipBar.Name = "TracerTip"
 	tipBar.Shape = Enum.PartType.Cylinder
@@ -280,7 +278,6 @@ function PlayerController:_hideTracer()
 	rig.TipBar.CFrame = hiddenCF
 end
 
--- Renders the compact frosted-glass ribbon that widens cleanly with power/ShotError
 function PlayerController:_updateTracer(
 	origin: Vector3,
 	velocity: Vector3,
@@ -396,7 +393,6 @@ function PlayerController:_updateTracer(
 		end
 	end
 
-	-- Position sleek horizontal cap bar spanning leftTip -> rightTip
 	local lTip = leftPts[segCount + 1]
 	local rTip = rightPts[segCount + 1]
 	local tipDelta = rTip - lTip
@@ -860,7 +856,7 @@ function PlayerController:update(dt: number)
 		end
 	elseif self.State == "Launched" then
 		hum:Move(Vector3.zero, false)
-		local grounded = (root.Position.Y <= 4.2 and root.AssemblyLinearVelocity.Y <= 2)
+		local grounded = (root.Position.Y <= 5.6 and root.AssemblyLinearVelocity.Y <= 2)
 		if ((now - self.LaunchStartTime) > 0.22 and grounded) or now >= self.StateEndTime then
 			self.State = "LandRoll"
 			self.StateEndTime = now + Config.Actions.Launch.LandRollDuration

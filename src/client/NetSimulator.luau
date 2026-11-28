@@ -1,8 +1,7 @@
 --!strict
--- Real-time 60Hz Position-Based Verlet hanging rope/twine goal net simulator.
--- Replaces elastic springs with true inextensible rope distance constraints +
--- gravity drape so the net hangs naturally like braided twine, billows heavily
--- when struck by a shot, and settles smoothly under gravity with zero rubbery bounce.
+-- Real-time 60Hz Position-Based Verlet hanging rope/twine goal net simulator
+-- with distance-adaptive LOD smoothing so the net looks crisp up close and
+-- clean (never noisy/pixelated) from 200+ studs across the pitch.
 
 local Workspace = game:GetService("Workspace")
 
@@ -39,32 +38,37 @@ type GoalNet = {
 	Height: number,
 	Depth: number,
 	Panels: { NetPanel },
+	Beams: { Beam },
+	LastLodAlpha: number,
 	SimTime: number,
 }
 
--- Crisp, high-visibility braided white twine readable from across the entire 380-stud pitch
-local NET_COLOR = ColorSequence.new(Color3.fromRGB(250, 252, 255))
-local NET_TRANSPARENCY = NumberSequence.new(0.05)
-local STRAND_WIDTH = 0.20
+local NET_COLOR = ColorSequence.new(Color3.fromRGB(234, 240, 246))
+local NEAR_WIDTH = 0.16
+local FAR_WIDTH = 0.28
+local NEAR_TRANSPARENCY = 0.12
+local FAR_TRANSPARENCY = 0.44
 
-local function makeStrand(parent: Instance, a0: Attachment, a1: Attachment)
+local function makeStrand(parent: Instance, a0: Attachment, a1: Attachment, beamsOut: { Beam })
 	local b = Instance.new("Beam")
 	b.Attachment0 = a0
 	b.Attachment1 = a1
-	b.Width0 = STRAND_WIDTH
-	b.Width1 = STRAND_WIDTH
+	b.Width0 = NEAR_WIDTH
+	b.Width1 = NEAR_WIDTH
 	b.Color = NET_COLOR
-	b.Transparency = NET_TRANSPARENCY
+	b.Transparency = NumberSequence.new(NEAR_TRANSPARENCY)
 	b.FaceCamera = true
-	b.LightInfluence = 0.35
+	b.LightInfluence = 0.55
 	b.LightEmission = 0
 	b.Segments = 1
 	b.Parent = parent
+	table.insert(beamsOut, b)
 end
 
 local function createPanel(
 	anchor: BasePart,
 	beamsFolder: Folder,
+	beamsOut: { Beam },
 	cols: number,
 	rows: number,
 	outwardNormal: Vector3,
@@ -96,13 +100,12 @@ local function createPanel(
 		nodes[c] = colTable
 	end
 
-	-- Create inextensible rope distance constraints with natural hanging slack
 	for c = 1, cols do
 		for r = 1, rows do
 			local node = nodes[c][r]
 			if c < cols then
 				local right = nodes[c + 1][r]
-				makeStrand(beamsFolder, node.Att, right.Att)
+				makeStrand(beamsFolder, node.Att, right.Att, beamsOut)
 				table.insert(constraints, {
 					A = node,
 					B = right,
@@ -111,7 +114,7 @@ local function createPanel(
 			end
 			if r < rows then
 				local up = nodes[c][r + 1]
-				makeStrand(beamsFolder, node.Att, up.Att)
+				makeStrand(beamsFolder, node.Att, up.Att, beamsOut)
 				table.insert(constraints, {
 					A = node,
 					B = up,
@@ -151,40 +154,39 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 	local backTopY = height - 0.8
 
 	local panels: { NetPanel } = {}
+	local beams: { Beam } = {}
 
-	-- 1. Back Net (13x7): pinned along top bar, ground bar, and outer back posts.
-	-- Slight slack (1.035 vertical, 1.015 horizontal) lets the rope curtain hang naturally!
 	table.insert(
 		panels,
 		createPanel(
 			anchor,
 			beamsFolder,
-			13,
-			7,
+			beams,
+			11,
+			6,
 			Vector3.new(0, 0, outward),
 			1.015,
 			1.04,
 			function(u: number, v: number): Vector3
 				local x = -halfW + u * width
 				local y = 0.25 + v * (backTopY - 0.25)
-				-- Start with gentle hanging drape outward at the middle so it settles cleanly
 				local drape = math.sin(v * math.pi) * math.sin(u * math.pi) * 0.45
 				return Vector3.new(x, y, backLocalZ + outward * drape)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 13 or r == 1 or r == 7
+				return c == 1 or c == 11 or r == 1 or r == 6
 			end
 		)
 	)
 
-	-- 2. Top Net (13x6): drapes softly downward in a realistic catenary curve under gravity
 	table.insert(
 		panels,
 		createPanel(
 			anchor,
 			beamsFolder,
-			13,
-			6,
+			beams,
+			11,
+			5,
 			Vector3.new(0, 1, 0),
 			1.015,
 			1.035,
@@ -196,19 +198,19 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 				return Vector3.new(x, y, z)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 13 or r == 1 or r == 6
+				return c == 1 or c == 11 or r == 1 or r == 5
 			end
 		)
 	)
 
-	-- 3. Left Side Net (6x7): drapes naturally between front post, back post, top & bottom side bars
 	table.insert(
 		panels,
 		createPanel(
 			anchor,
 			beamsFolder,
+			beams,
+			5,
 			6,
-			7,
 			Vector3.new(-1, 0, 0),
 			1.018,
 			1.038,
@@ -220,19 +222,19 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 				return Vector3.new(-halfW - drape, y, z)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 6 or r == 1 or r == 7
+				return c == 1 or c == 5 or r == 1 or r == 6
 			end
 		)
 	)
 
-	-- 4. Right Side Net (6x7)
 	table.insert(
 		panels,
 		createPanel(
 			anchor,
 			beamsFolder,
+			beams,
+			5,
 			6,
-			7,
 			Vector3.new(1, 0, 0),
 			1.018,
 			1.038,
@@ -244,7 +246,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 				return Vector3.new(halfW + drape, y, z)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 6 or r == 1 or r == 7
+				return c == 1 or c == 5 or r == 1 or r == 6
 			end
 		)
 	)
@@ -258,10 +260,11 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		Height = height,
 		Depth = depth,
 		Panels = panels,
+		Beams = beams,
+		LastLodAlpha = -1,
 		SimTime = 0,
 	}
 
-	-- Pre-settle hanging rope drape for 20 steps so the net hangs realistically from frame 1
 	for _ = 1, 20 do
 		NetSimulator._stepGoalNet(goalNet, 1 / 60, nil, Vector3.zero)
 	end
@@ -300,6 +303,29 @@ function NetSimulator:_scanGoals()
 	end
 end
 
+function NetSimulator._updateDistanceLOD(net: GoalNet, camPos: Vector3?)
+	if not camPos then
+		return
+	end
+
+	local goalCenter = net.AnchorPos + Vector3.new(0, net.Height * 0.5, net.OutwardDir * (net.Depth * 0.5))
+	local dist = (camPos - goalCenter).Magnitude
+	local lodAlpha = math.clamp((dist - 75) / 170, 0, 1)
+
+	if math.abs(lodAlpha - net.LastLodAlpha) < 0.03 then
+		return
+	end
+	net.LastLodAlpha = lodAlpha
+
+	local width = NEAR_WIDTH + (FAR_WIDTH - NEAR_WIDTH) * lodAlpha
+	local trans = NumberSequence.new(NEAR_TRANSPARENCY + (FAR_TRANSPARENCY - NEAR_TRANSPARENCY) * lodAlpha)
+	for _, b in net.Beams do
+		b.Width0 = width
+		b.Width1 = width
+		b.Transparency = trans
+	end
+end
+
 function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vector3?, ballVel: Vector3)
 	net.SimTime += dt
 	local stepDt = math.min(dt, 1 / 45)
@@ -313,9 +339,8 @@ function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 		end
 	end
 
-	-- Heavy rope physics constants: real gravity + strong air drag + inextensible constraints
 	local gravity = Vector3.new(0, -34, 0)
-	local damping = 0.91 -- Heavy twine damping eliminates rubbery/elastic oscillation
+	local damping = 0.91
 	local constraintIterations = 5
 	local ballContactRadius = 2.05
 	local ballWakeRadius = 6.2
@@ -327,7 +352,6 @@ function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 		local nodes = panel.Nodes
 		local constraints = panel.Constraints
 
-		-- 1. Verlet integration (gravity hang + subtle stadium breeze)
 		for c = 1, cols do
 			for r = 1, rows do
 				local node = nodes[c][r]
@@ -338,14 +362,12 @@ function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 				local vel = (node.Pos - node.PrevPos) * damping
 				node.PrevPos = node.Pos
 
-				-- Subtle ambient breeze along the hanging rope
 				local breeze = math.sin(t * 1.35 + node.Pos.X * 0.16 + node.Pos.Y * 0.22) * 1.35
 				local accel = gravity + panel.OutwardNormal * breeze
 				node.Pos += vel + accel * dtSq
 			end
 		end
 
-		-- 2. Direct ball-rope impact & pocketing
 		if localBallPos then
 			local bSpeed = ballVel.Magnitude
 			local bDir = if bSpeed > 1.5 then ballVel.Unit else panel.OutwardNormal
@@ -363,7 +385,6 @@ function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 					if dist < ballWakeRadius and bSpeed > 4 then
 						local falloff = 1 - (dist / ballWakeRadius)
 						local push = (bDir * 0.78 + panel.OutwardNormal * 0.22).Unit
-						-- Feed shot momentum directly into the hanging ropes
 						node.Pos += push * (math.min(bSpeed, 120) * falloff * falloff * stepDt * 0.42)
 					end
 
@@ -376,7 +397,6 @@ function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 			end
 		end
 
-		-- 3. Inextensible rope distance constraints (prevents rubber-band stretching!)
 		for _ = 1, constraintIterations do
 			for i = 1, #constraints do
 				local con = constraints[i]
@@ -385,7 +405,6 @@ function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 				local delta = b.Pos - a.Pos
 				local dist = delta.Magnitude
 				if dist > 0.0001 and dist > con.RestLen then
-					-- Rope resists stretching taut, while still allowing slack/folding when pushed!
 					local corr = delta * ((dist - con.RestLen) / dist)
 					if a.Pinned and not b.Pinned then
 						b.Pos -= corr
@@ -399,7 +418,6 @@ function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 				end
 			end
 
-			-- Keep hanging net cleanly above turf floor
 			for c = 1, cols do
 				for r = 1, rows do
 					local node = nodes[c][r]
@@ -410,7 +428,6 @@ function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 			end
 		end
 
-		-- 4. Update visual Attachment positions
 		for c = 1, cols do
 			for r = 1, rows do
 				local node = nodes[c][r]
@@ -429,10 +446,13 @@ function NetSimulator:update(dt: number, ball: BasePart?)
 		self:_scanGoals()
 	end
 
+	local cam = Workspace.CurrentCamera
+	local camPos = if cam then cam.CFrame.Position else nil
 	local ballPos = if ball then ball.Position else nil
 	local ballVel = if ball then ball.AssemblyLinearVelocity else Vector3.zero
 
 	for _, net in self.GoalNets do
+		NetSimulator._updateDistanceLOD(net, camPos)
 		NetSimulator._stepGoalNet(net, dt, ballPos, ballVel)
 	end
 end
