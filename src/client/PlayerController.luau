@@ -1,8 +1,8 @@
 --!strict
 -- Agile arcade football player movement with snappy 180-degree pivots,
 -- stamina/sprint, zero-lag leading-foot ball possession, Q/E curve toggles,
--- LMB+RMB Power Shot, widening frosted-glass trajectory cone reflecting live
--- power-scaled ShotError, dynamic camera framing, skills, tackles, and recovery.
+-- LMB+RMB Power Shot, compact frosted-glass widening trajectory indicator,
+-- dynamic camera framing, skills, tackles, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -35,7 +35,7 @@ type TracerRig = {
 	Cores: { Part },
 	LeftEdges: { Part },
 	RightEdges: { Part },
-	TipDisc: Part,
+	TipBar: Part,
 }
 
 local function createClientVisuals(): (Part, Part, TracerRig)
@@ -75,7 +75,7 @@ local function createClientVisuals(): (Part, Part, TracerRig)
 	possRing.Transparency = 1
 	possRing.Parent = container
 
-	-- Wide, frosted-glass trajectory cone with crisp opaque edge boundary rails
+	-- Compact frosted-glass trajectory ribbon with thin crisp edge rails
 	local tracerFolder = Instance.new("Folder")
 	tracerFolder.Name = "ShotTracer"
 	tracerFolder.Parent = container
@@ -142,27 +142,27 @@ local function createClientVisuals(): (Part, Part, TracerRig)
 		rightEdges[i] = rightE
 	end
 
-	-- Frosted-glass end spread disc showing exact error width at preview tip
-	local tipDisc = Instance.new("Part")
-	tipDisc.Name = "TracerTip"
-	tipDisc.Shape = Enum.PartType.Cylinder
-	tipDisc.Size = Vector3.new(ribH * 1.15, baseW, baseW)
-	tipDisc.Anchored = true
-	tipDisc.CanCollide = false
-	tipDisc.CanQuery = false
-	tipDisc.CanTouch = false
-	tipDisc.CastShadow = false
-	tipDisc.Material = Enum.Material.Glass
-	tipDisc.Color = Color3.fromRGB(246, 250, 255)
-	tipDisc.Transparency = math.max(0.14, glassTrans - 0.06)
-	tipDisc.CFrame = hiddenCF
-	tipDisc.Parent = tracerFolder
+	-- Sleek thin end-cap bar closing the front of the ribbon
+	local tipBar = Instance.new("Part")
+	tipBar.Name = "TracerTip"
+	tipBar.Shape = Enum.PartType.Cylinder
+	tipBar.Size = Vector3.new(baseW, edgeT * 1.4, edgeT * 1.4)
+	tipBar.Anchored = true
+	tipBar.CanCollide = false
+	tipBar.CanQuery = false
+	tipBar.CanTouch = false
+	tipBar.CastShadow = false
+	tipBar.Material = Enum.Material.SmoothPlastic
+	tipBar.Color = Color3.fromRGB(255, 255, 255)
+	tipBar.Transparency = 0
+	tipBar.CFrame = hiddenCF
+	tipBar.Parent = tracerFolder
 
 	return shadow, possRing, {
 		Cores = cores,
 		LeftEdges = leftEdges,
 		RightEdges = rightEdges,
-		TipDisc = tipDisc,
+		TipBar = tipBar,
 	}
 end
 
@@ -277,11 +277,10 @@ function PlayerController:_hideTracer()
 		rig.LeftEdges[i].CFrame = hiddenCF
 		rig.RightEdges[i].CFrame = hiddenCF
 	end
-	rig.TipDisc.CFrame = hiddenCF
+	rig.TipBar.CFrame = hiddenCF
 end
 
--- Renders the wide frosted-glass ribbon whose width flares outward with both
--- distance and live power-scaled ShotError angle!
+-- Renders the compact frosted-glass ribbon that widens cleanly with power/ShotError
 function PlayerController:_updateTracer(
 	origin: Vector3,
 	velocity: Vector3,
@@ -301,11 +300,12 @@ function PlayerController:_updateTracer(
 	)
 
 	local baseW = Config.Tracer.BaseWidth
+	local maxHalfW = Config.Tracer.MaxWidth * 0.5
+	local spreadScale = Config.Tracer.SpreadVisualScale
 	local ribH = Config.Tracer.RibbonHeight
 	local edgeT = Config.Tracer.EdgeThickness
-	local tanErr = math.tan(errorRad)
+	local tanErr = math.tan(errorRad) * spreadScale
 
-	-- Clean frosted-glass tint reflecting shot mode
 	local glassColor = if shotKind == "PowerShot"
 		then Color3.fromRGB(255, 224, 186)
 		elseif shotKind == "CurveShot" then Color3.fromRGB(204, 236, 255)
@@ -315,7 +315,6 @@ function PlayerController:_updateTracer(
 		elseif shotKind == "CurveShot" then Color3.fromRGB(220, 244, 255)
 		else Color3.fromRGB(255, 255, 255)
 
-	-- Precompute cumulative arc distance & left/right boundary points at every node
 	local leftPts: { Vector3 } = table.create(segCount + 1)
 	local rightPts: { Vector3 } = table.create(segCount + 1)
 	local widths: { number } = table.create(segCount + 1)
@@ -347,14 +346,12 @@ function PlayerController:_updateTracer(
 			sideVec = sideVec.Unit
 		end
 
-		-- Exact cone half-width: starts wide at base and spreads wider with power/error!
-		local halfW = (baseW * 0.5) + accumDist * tanErr
+		local halfW = math.min(maxHalfW, (baseW * 0.5) + accumDist * tanErr)
 		widths[i] = halfW * 2
 		leftPts[i] = points[i] - sideVec * halfW
 		rightPts[i] = points[i] + sideVec * halfW
 	end
 
-	-- Position each frosted-glass ribbon slab + left/right opaque boundary rails
 	for i = 1, segCount do
 		local p0 = points[i]
 		local p1 = points[i + 1]
@@ -370,14 +367,14 @@ function PlayerController:_updateTracer(
 			local segWidth = (widths[i] + widths[i + 1]) * 0.5
 
 			core.Color = glassColor
-			core.Size = Vector3.new(segWidth, ribH, len + 0.16)
+			core.Size = Vector3.new(segWidth, ribH, len + 0.12)
 			core.CFrame = CFrame.lookAt(mid, p1, Vector3.yAxis)
 
 			local lDelta = leftPts[i + 1] - leftPts[i]
 			if lDelta.Magnitude > 0.04 then
 				local lMid = (leftPts[i] + leftPts[i + 1]) * 0.5
 				leftE.Color = edgeColor
-				leftE.Size = Vector3.new(lDelta.Magnitude + 0.12, edgeT, edgeT)
+				leftE.Size = Vector3.new(lDelta.Magnitude + 0.08, edgeT, edgeT)
 				leftE.CFrame = CFrame.lookAt(lMid, leftPts[i + 1]) * CFrame.Angles(0, math.rad(90), 0)
 			else
 				leftE.CFrame = CFrame.new(0, -100, 0)
@@ -387,7 +384,7 @@ function PlayerController:_updateTracer(
 			if rDelta.Magnitude > 0.04 then
 				local rMid = (rightPts[i] + rightPts[i + 1]) * 0.5
 				rightE.Color = edgeColor
-				rightE.Size = Vector3.new(rDelta.Magnitude + 0.12, edgeT, edgeT)
+				rightE.Size = Vector3.new(rDelta.Magnitude + 0.08, edgeT, edgeT)
 				rightE.CFrame = CFrame.lookAt(rMid, rightPts[i + 1]) * CFrame.Angles(0, math.rad(90), 0)
 			else
 				rightE.CFrame = CFrame.new(0, -100, 0)
@@ -399,14 +396,18 @@ function PlayerController:_updateTracer(
 		end
 	end
 
-	-- Position glass spread disc at the preview endpoint matching exact error diameter
-	local endPt = points[segCount + 1]
-	local prevPt = points[segCount]
-	local endWidth = widths[segCount + 1]
-	rig.TipDisc.Color = glassColor
-	rig.TipDisc.Size = Vector3.new(ribH * 1.25, endWidth, endWidth)
-	local endLook = CFrame.lookAt(endPt, endPt + (endPt - prevPt), Vector3.yAxis)
-	rig.TipDisc.CFrame = endLook * CFrame.Angles(0, 0, math.rad(90))
+	-- Position sleek horizontal cap bar spanning leftTip -> rightTip
+	local lTip = leftPts[segCount + 1]
+	local rTip = rightPts[segCount + 1]
+	local tipDelta = rTip - lTip
+	if tipDelta.Magnitude > 0.04 then
+		local tipMid = (lTip + rTip) * 0.5
+		rig.TipBar.Color = edgeColor
+		rig.TipBar.Size = Vector3.new(tipDelta.Magnitude + 0.04, edgeT * 1.45, edgeT * 1.45)
+		rig.TipBar.CFrame = CFrame.lookAt(tipMid, rTip) * CFrame.Angles(0, math.rad(90), 0)
+	else
+		rig.TipBar.CFrame = CFrame.new(0, -100, 0)
+	end
 end
 
 function PlayerController:_setAnim(animState: string, animDir: number?)

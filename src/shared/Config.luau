@@ -1,6 +1,6 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Includes power-scaled ShotError settings, wider frosted-glass trajectory cone,
+-- Includes power-scaled ShotError settings, compact frosted-glass trajectory cone,
 -- floaty gliding ball physics, snappy turns, hanging rope nets, and high-visibility pitch.
 
 local Config = {
@@ -26,7 +26,7 @@ local Config = {
 		Width = 38,
 		Height = 14.5,
 		Depth = 12.5,
-		PostThickness = 1.15, -- Bold, crisp visibility from anywhere on the 380-stud pitch
+		PostThickness = 1.15,
 		AwayGoalZ = -190,
 		HomeGoalZ = 190,
 	},
@@ -38,7 +38,7 @@ local Config = {
 		MaxThirdPersonDistance = 19.0,
 		FirstPersonThreshold = 2.0,
 		FocusHeight = 2.05,
-		ShoulderOffset = 0.0, -- Centered directly on the player model (shifts only when curving)
+		ShoulderOffset = 0.0,
 		FirstPersonEyeHeight = 2.38,
 		DefaultPitchDeg = -8,
 		MinPitchDeg = -28,
@@ -78,7 +78,7 @@ local Config = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
 		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
-		GravityScale = 0.15, -- Floaty low-gravity (~15%) so shots glide smoothly
+		GravityScale = 0.15,
 		AirDrag = 0.06,
 		GroundDrag = 0.80,
 		MagnusStrength = 0.46,
@@ -94,8 +94,7 @@ local Config = {
 		BodyDeflectRadius = 2.2,
 	},
 
-	-- Power-scaled shot accuracy error settings (degrees of max half-angle spread).
-	-- Low power = pinpoint accuracy; max power & Power Shots visibly widen the error cone!
+	-- Power-scaled shot accuracy error settings (degrees of max half-angle spread)
 	ShotError = {
 		Enabled = true,
 		NormalMinDeg = 0.5,
@@ -105,9 +104,9 @@ local Config = {
 		PowerMinDeg = 2.6,
 		PowerMaxDeg = 9.0,
 		AerialDeg = 3.4,
-		VerticalRatio = 0.48, -- Vertical spread is gentler than horizontal so shots stay playable
-		SprintPenaltyDeg = 1.35, -- Extra error when firing at full sprint speed
-		ChargeExponent = 1.30, -- Smooth curve: controlled up to ~60%, widens steeply near max power
+		VerticalRatio = 0.48,
+		SprintPenaltyDeg = 1.35,
+		ChargeExponent = 1.30,
 	},
 
 	-- Shooting and skill tuning
@@ -231,14 +230,16 @@ local Config = {
 		GoalResetDelay = 3.0,
 	},
 
-	-- Wider, frosted-glass-like widening trajectory cone matching ShotError
+	-- Compact, sleek frosted-glass widening trajectory indicator
 	Tracer = {
-		PreviewDuration = 0.72,
-		SegmentCount = 20,
-		BaseWidth = 0.90, -- Wide glass base right from the foot
-		RibbonHeight = 0.16, -- Sleek glassy slab thickness
-		EdgeThickness = 0.11, -- Crisp opaque white boundary edge rails
-		GlassTransparency = 0.24, -- Thick, semi-opaque frosted glass look
+		PreviewDuration = 0.44, -- Shorter, tighter arc
+		SegmentCount = 16,
+		BaseWidth = 0.20, -- Sleek narrow start at the foot
+		SpreadVisualScale = 0.16, -- Scales cone flare cleanly so it stays compact
+		MaxWidth = 2.4, -- Hard cap even on max-charge Power Shot
+		RibbonHeight = 0.06,
+		EdgeThickness = 0.045,
+		GlassTransparency = 0.24,
 	},
 }
 
