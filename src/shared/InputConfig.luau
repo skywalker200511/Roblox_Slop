@@ -25,16 +25,8 @@ local BINDINGS: { [string]: ActionBinding } = {
 		KeyCodes = { Enum.KeyCode.E },
 		UserInputTypes = {},
 	},
-	FlickUp = {
+	RainbowFlick = {
 		KeyCodes = { Enum.KeyCode.V },
-		UserInputTypes = {},
-	},
-	DribbleLeft = {
-		KeyCodes = { Enum.KeyCode.Z },
-		UserInputTypes = {},
-	},
-	DribbleRight = {
-		KeyCodes = { Enum.KeyCode.X },
 		UserInputTypes = {},
 	},
 	StandingTackle = {
@@ -43,6 +35,10 @@ local BINDINGS: { [string]: ActionBinding } = {
 	},
 	SlideTackle = {
 		KeyCodes = { Enum.KeyCode.C },
+		UserInputTypes = {},
+	},
+	TestLaunch = {
+		KeyCodes = { Enum.KeyCode.X },
 		UserInputTypes = {},
 	},
 	ToggleCamera = {

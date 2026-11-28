@@ -220,31 +220,20 @@ actionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 				broadcastFeedback(if curveSign < 0 then "CURVE LEFT!" else "CURVE RIGHT!", "Info")
 			end
 		end
-	elseif actionName == "FlickUp" then
-		local ok, reason = ballController:performFlickUp(player, root, aimDir)
+	elseif actionName == "RainbowFlick" then
+		local ok, reason = ballController:performRainbowFlick(player, root, aimDir)
 		if ok then
-			broadcastFeedback("FLICK UP!", "Accent")
+			broadcastFeedback("RAINBOW FLICK!", "Accent")
 		elseif reason then
 			feedbackRemote:FireClient(player, { text = reason, style = "Info" })
 		end
-	elseif actionName == "DribbleMove" then
-		if ballController.Owner == player then
-			local sideSign = if typeof(data.sideSign) == "number" then math.clamp(data.sideSign, -1, 1) else 1
-			ballController:performDribbleMoveTouch(player, root, aimDir, sideSign)
-		end
 	elseif actionName == "StandingTackle" then
-		if ballController.Owner == player then
-			return
-		end
 		local hitOpp = opponentController:tryHitByTackle(root, aimDir, false)
 		local touchedBall = ballController:performStandingTackle(player, root, aimDir)
 		if hitOpp and not touchedBall and ballController.OpponentHasBall then
 			ballController:dispossess(aimDir, Config.Actions.StandingTackle.PokePower, Config.Actions.StandingTackle.Lift, "BALL STOLEN!", "Info")
 		end
 	elseif actionName == "SlideTackle" then
-		if ballController.Owner == player then
-			return
-		end
 		local hitOpp = opponentController:tryHitByTackle(root, aimDir, true)
 		local touchedBall = ballController:performSlideTackleTouch(player, root, aimDir)
 		if hitOpp and not touchedBall and ballController.OpponentHasBall then
