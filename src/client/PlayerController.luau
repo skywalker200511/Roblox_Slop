@@ -751,22 +751,26 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	end
 end
 
+local function clampRootToPitch(pos: Vector3, standingY: number): Vector3
+	local halfW = (Config.Pitch.Width / 2) - 1.2
+	local halfL = (Config.Pitch.Length / 2) - 1.2
+	local goalHalfW = (Config.Goal.Width / 2) - 1.2
+	local goalDepth = Config.Goal.Depth
+
+	local clampedX = math.clamp(pos.X, -halfW, halfW)
+	local inGoalMouth = math.abs(clampedX) <= goalHalfW
+	local maxZ = if inGoalMouth then (halfL + goalDepth - 1.2) else halfL
+	local clampedZ = math.clamp(pos.Z, -maxZ, maxZ)
+	local safeY = math.max(pos.Y, standingY)
+	return Vector3.new(clampedX, safeY, clampedZ)
+end
+
 function PlayerController:update(dt: number)
 	local char = self.Character
 	local hum = self.Humanoid
 	local root = self.Root
 	if not char or not hum or not root or not root.Parent then
 		return
-	end
-
-	-- Keep movement & humanoid state unstuck if a prior ragdoll/launch or state left it locked
-	if self.State ~= "Launched" then
-		if hum.PlatformStand then
-			hum.PlatformStand = false
-		end
-		if not hum.AutoRotate then
-			hum.AutoRotate = false
-		end
 	end
 
 	local now = os.clock()
@@ -857,9 +861,11 @@ function PlayerController:update(dt: number)
 			local remainBurst = math.max(0, (self.DribbleMoveUntil - now) / math.max(Config.Actions.DribbleMove.Duration, 0.05))
 			local burstVel = self.DribbleMoveVel * (0.45 + 0.55 * remainBurst)
 			self.CurrentVel = burstVel
-			hum.WalkSpeed = burstVel.Magnitude
-			hum:Move(burstVel.Unit, false)
-			root.AssemblyLinearVelocity = Vector3.new(burstVel.X, root.AssemblyLinearVelocity.Y, burstVel.Z)
+			local desiredFace = rotateYawToward(self.FacingDir, burstVel.Unit, 36, dt)
+			self.FacingDir = desiredFace
+			local nextPos = clampRootToPitch(root.Position + burstVel * dt, 3.625)
+			root.CFrame = CFrame.lookAt(nextPos, nextPos + desiredFace)
+			root.AssemblyLinearVelocity = Vector3.new(burstVel.X, 0, burstVel.Z)
 		else
 			local targetSpeed = if isSprinting then Config.Movement.SprintSpeed else Config.Movement.WalkSpeed
 			if hasBall then
@@ -892,41 +898,35 @@ function PlayerController:update(dt: number)
 				self.CurrentVel += diff.Unit * maxStep
 			end
 
-			local speed = self.CurrentVel.Magnitude
-			if speed > 0.3 then
-				hum.WalkSpeed = speed
-				hum:Move(self.CurrentVel.Unit, false)
-				local desiredFace = if self.IsChargingShot
+			local desiredFace = self.FacingDir
+			if self.CurrentVel.Magnitude > 0.3 then
+				local faceGoal = if self.IsChargingShot
 					then self.CameraController:getPlanarForward()
 					elseif moveDir.Magnitude > 0.1 then moveDir
 					else self.CurrentVel.Unit
-				self.FacingDir = rotateYawToward(self.FacingDir, desiredFace, Config.Movement.TurnResponsiveness, dt)
-			else
-				hum.WalkSpeed = Config.Movement.WalkSpeed
-				hum:Move(Vector3.zero, false)
-				if self.IsChargingShot or hasBall then
-					local camFwd = self.CameraController:getPlanarForward()
-					self.FacingDir = rotateYawToward(self.FacingDir, camFwd, 20, dt)
-				end
+				desiredFace = rotateYawToward(self.FacingDir, faceGoal, Config.Movement.TurnResponsiveness, dt)
+				self.FacingDir = desiredFace
+			elseif self.IsChargingShot or hasBall then
+				desiredFace = rotateYawToward(self.FacingDir, self.CameraController:getPlanarForward(), 20, dt)
+				self.FacingDir = desiredFace
 			end
+
+			local steppedPos = root.Position + self.CurrentVel * dt
+			local finalPos = clampRootToPitch(steppedPos, 3.625)
+			root.CFrame = CFrame.lookAt(finalPos, finalPos + desiredFace)
+			root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
 		end
 	else
 		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
 		if self.State == "Action" then
 			self.CurrentVel *= math.exp(-6 * dt)
-			if self.CurrentVel.Magnitude > 0.5 then
-				hum.WalkSpeed = self.CurrentVel.Magnitude
-				hum:Move(self.CurrentVel.Unit, false)
-			else
-				hum:Move(Vector3.zero, false)
-			end
+			local stepPos = clampRootToPitch(root.Position + self.CurrentVel * dt, 3.625)
+			root.CFrame = CFrame.lookAt(stepPos, stepPos + self.FacingDir)
+		elseif self.State ~= "Launched" then
+			local pos = root.Position
+			local lookCF = CFrame.lookAt(pos, pos + self.FacingDir)
+			root.CFrame = CFrame.new(pos) * lookCF.Rotation
 		end
-	end
-
-	if self.State ~= "Launched" then
-		local pos = root.Position
-		local lookCF = CFrame.lookAt(pos, pos + self.FacingDir)
-		root.CFrame = CFrame.new(pos) * lookCF.Rotation
 	end
 
 	if hasBall and ball then

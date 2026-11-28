@@ -1,133 +1,176 @@
 --!strict
--- Client bootstrap:
--- - Disables conflicting default Roblox Backpack & ControlModule cleanly
--- - Initializes centered mouse-look CameraController, HUDController, PlayerController, NetSimulator
--- - Drives 60 FPS procedural Motor6D animations and dynamic goal-net cloth physics
+-- Client bootstrapper for the Roblox_Slop Arcade Football sandbox.
+-- Wires camera, HUD, player movement/actions, procedural rig animation,
+-- goal net physics, and server remote events cleanly.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local StarterGui = game:GetService("StarterGui")
 local Workspace = game:GetService("Workspace")
 
-local CameraController = require(script.CameraController)
-local HUDController = require(script.HUDController)
-local NetSimulator = require(script.NetSimulator)
-local PlayerController = require(script.PlayerController)
-local ProceduralAnimator = require(ReplicatedStorage.Shared.ProceduralAnimator)
+local SharedFolder = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(SharedFolder:WaitForChild("Config"))
+local ProceduralAnimator = require(SharedFolder:WaitForChild("ProceduralAnimator"))
 
-local localPlayer = Players.LocalPlayer
+local CameraController = require(script:WaitForChild("CameraController"))
+local HUDController = require(script:WaitForChild("HUDController"))
+local NetSimulator = require(script:WaitForChild("NetSimulator"))
+local PlayerController = require(script:WaitForChild("PlayerController"))
 
-pcall(function()
-	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
-	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
-end)
+local remotesFolder = ReplicatedStorage:WaitForChild("FootballRemotes")
+local actionRemote = remotesFolder:WaitForChild("Action") :: RemoteEvent
+local stateSyncRemote = remotesFolder:WaitForChild("StateSync") :: RemoteEvent
+local feedbackRemote = remotesFolder:WaitForChild("Feedback") :: RemoteEvent
+local matchStateRemote = remotesFolder:WaitForChild("MatchState") :: RemoteEvent
+local playerLaunchRemote = remotesFolder:WaitForChild("PlayerLaunch") :: RemoteEvent
 
-task.spawn(function()
-	local playerScripts = localPlayer:WaitForChild("PlayerScripts", 5)
-	if playerScripts then
-		local playerModuleScript = playerScripts:WaitForChild("PlayerModule", 5)
-		if playerModuleScript then
-			local ok, playerModule = pcall(require, playerModuleScript)
-			if ok and playerModule and playerModule.GetControls then
-				local controls = playerModule:GetControls()
-				if controls and controls.Disable then
-					controls:Disable()
-				end
-			end
-		end
+local cameraController = CameraController.new()
+local hudController = HUDController.new(function(actionName: string)
+	if actionName == "ResetPlay" then
+		actionRemote:FireServer("ResetPlay", {})
+	elseif actionName == "GKDiveLeft" then
+		actionRemote:FireServer("GKDiveLeft", {})
+	elseif actionName == "GKDiveRight" then
+		actionRemote:FireServer("GKDiveRight", {})
+	elseif actionName == "GKLongBall" then
+		actionRemote:FireServer("GKLongBall", {})
 	end
 end)
 
-local remotesFolder = ReplicatedStorage:WaitForChild("Remotes")
-local remotes = {
-	Action = remotesFolder:WaitForChild("PlayerAction") :: RemoteEvent,
-	StateSync = remotesFolder:WaitForChild("PlayerStateSync") :: RemoteEvent,
-	Feedback = remotesFolder:WaitForChild("FeedbackEvent") :: RemoteEvent,
-	ScoreUpdate = remotesFolder:WaitForChild("ScoreUpdate") :: RemoteEvent,
-	DribbleTouch = remotesFolder:WaitForChild("DribbleTouch") :: RemoteEvent,
-	LaunchPlayer = remotesFolder:WaitForChild("LaunchPlayer") :: RemoteEvent,
-	ResetCamera = remotesFolder:WaitForChild("ResetCamera") :: RemoteEvent,
-}
-
-local cameraController = CameraController.new()
-local hudController = HUDController.new()
-local netSimulator = NetSimulator.new()
 local playerController = PlayerController.new({
-	Action = remotes.Action,
-	StateSync = remotes.StateSync,
+	Action = actionRemote,
+	StateSync = stateSyncRemote,
 }, cameraController, hudController)
 
-local playerAnimator: any = nil
-local gkAnimator: any = nil
-local trackedGKModel: Model? = nil
-local oppAnimator: any = nil
-local trackedOppModel: Model? = nil
+local netSimulator = NetSimulator.new()
 
-local function bindPlayerCharacter(character: Model)
-	playerController:setCharacter(character)
-	playerAnimator = ProceduralAnimator.new(character)
+local animators: { [Model]: any } = {}
+local localAnimator: any = nil
+
+local function trackCharacter(model: Model)
+	if not animators[model] then
+		animators[model] = ProceduralAnimator.new(model)
+	end
+	return animators[model]
+end
+
+local localPlayer = Players.LocalPlayer
+
+local function attachLocalCharacter(char: Model?)
+	if not char then
+		localAnimator = nil
+		playerController:setCharacter(nil)
+		return
+	end
+	localAnimator = trackCharacter(char)
+	playerController:setCharacter(char)
 	cameraController:resetView()
 end
 
 if localPlayer.Character then
-	bindPlayerCharacter(localPlayer.Character)
+	attachLocalCharacter(localPlayer.Character)
 end
-localPlayer.CharacterAdded:Connect(bindPlayerCharacter)
 
-remotes.ScoreUpdate.OnClientEvent:Connect(function(homeScore: number, awayScore: number, timerText: string)
-	hudController:updateScore(homeScore, awayScore, timerText)
+localPlayer.CharacterAdded:Connect(function(char: Model)
+	attachLocalCharacter(char)
 end)
 
-remotes.Feedback.OnClientEvent:Connect(function(text: string, style: string?)
-	hudController:showBanner(text, style)
+localPlayer.CharacterRemoving:Connect(function(char: Model)
+	animators[char] = nil
+	if localAnimator and localAnimator.Character == char then
+		localAnimator = nil
+	end
+	playerController:setCharacter(nil)
 end)
 
-remotes.DribbleTouch.OnClientEvent:Connect(function()
-	if playerAnimator then
-		playerAnimator:triggerDribbleTap()
+task.spawn(function()
+	while true do
+		task.wait(1.0)
+		local currentChar = localPlayer.Character
+		if currentChar and currentChar.Parent and currentChar ~= playerController.Character then
+			attachLocalCharacter(currentChar)
+		end
 	end
 end)
 
-remotes.LaunchPlayer.OnClientEvent:Connect(function(impulseDir: Vector3)
-	playerController:triggerLaunch(impulseDir)
+local function scanNpcRigs()
+	for model, _ in animators do
+		if not model.Parent or model == localPlayer.Character then
+			animators[model] = nil
+		end
+	end
+	local gk = Workspace:FindFirstChild("Goalkeeper")
+	if gk and gk:IsA("Model") then
+		trackCharacter(gk)
+	end
+	local opp = Workspace:FindFirstChild("OpponentDummy")
+	if opp and opp:IsA("Model") then
+		trackCharacter(opp)
+	end
+end
+
+scanNpcRigs()
+local lastNpcScan = os.clock()
+
+feedbackRemote.OnClientEvent:Connect(function(payload: any)
+	if typeof(payload) ~= "table" then
+		return
+	end
+	if payload.dribbleTap == true then
+		if localAnimator and localAnimator.triggerDribbleTap then
+			localAnimator:triggerDribbleTap()
+		end
+		return
+	end
+	if typeof(payload.text) == "string" then
+		hudController:showBanner(payload.text, if typeof(payload.style) == "string" then payload.style else "Info")
+	end
 end)
 
-remotes.ResetCamera.OnClientEvent:Connect(function()
-	playerController:resetLocalState()
-	cameraController:resetView()
+matchStateRemote.OnClientEvent:Connect(function(payload: any)
+	if typeof(payload) ~= "table" then
+		return
+	end
+	hudController:updateMatchState(payload)
+	if payload.event == "Reset" or payload.event == "Goal" then
+		playerController:resetLocalState()
+		if localAnimator then
+			localAnimator.FeetNeedReset = true
+		end
+	end
 end)
 
+playerLaunchRemote.OnClientEvent:Connect(function(payload: any)
+	if typeof(payload) == "table" and typeof(payload.dir) == "Vector3" then
+		playerController:triggerLaunch(payload.dir)
+		hudController:showBanner("LAUNCHED BY SHOT!", "Miss")
+	end
+end)
+
+-- Drive movement, camera, and ball indicators on RenderStepped; move HumanoidRootPart
+-- cleanly on client (since the local player owns HumanoidRootPart physics) so WASD
+-- always moves reliably even if Humanoid state or HipHeight is finicky.
 RunService.RenderStepped:Connect(function(dt: number)
 	local clampedDt = math.min(dt, 0.05)
+	local now = os.clock()
 	local timeNow = workspace:GetServerTimeNow()
 
-	local ball = Workspace:FindFirstChild("Football") :: BasePart?
-
-	local gk = Workspace:FindFirstChild("Goalkeeper") :: Model?
-	if gk ~= trackedGKModel then
-		trackedGKModel = gk
-		gkAnimator = if gk then ProceduralAnimator.new(gk) else nil
-	end
-
-	local opp = Workspace:FindFirstChild("OpponentDummy") :: Model?
-	if opp ~= trackedOppModel then
-		trackedOppModel = opp
-		oppAnimator = if opp then ProceduralAnimator.new(opp) else nil
+	if (now - lastNpcScan) >= 1.5 then
+		lastNpcScan = now
+		scanNpcRigs()
 	end
 
 	playerController:update(clampedDt)
 	cameraController:update(clampedDt, localPlayer.Character)
-	netSimulator:update(clampedDt, ball)
-	hudController:updateFrame(ball, localPlayer.Character)
 
-	if playerAnimator then
-		playerAnimator:update(clampedDt, timeNow)
+	for model, animator in animators do
+		if model.Parent then
+			animator:update(clampedDt, timeNow)
+		end
 	end
-	if gkAnimator then
-		gkAnimator:update(clampedDt, timeNow)
-	end
-	if oppAnimator then
-		oppAnimator:update(clampedDt, timeNow)
-	end
+
+	local ball = Workspace:FindFirstChild("Football") :: BasePart?
+	netSimulator:update(clampedDt, ball)
 end)
+
+local _ = Config
