@@ -1,10 +1,7 @@
 --!strict
--- Familiar, responsive Roblox close third-person + first-person action camera:
--- - Centered directly on the player model during normal play (zero off-center pole feel)
--- - Smooth mouse-look rotation around the player (yaw & pitch)
--- - Zooms in smoothly when preparing/selecting a shot (extra zoom on Power Shot)
--- - Shifts camera to the left/right & angles subtly ONLY when curving Left/Right
--- - Respects external character transparency (e.g. heavy ghosting while aiming/shooting)
+-- Responsive Roblox close third-person + first-person action camera.
+-- Caches character parts and RaycastParams to eliminate per-frame GetDescendants
+-- traversals and garbage allocation on RenderStepped.
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -38,6 +35,14 @@ function CameraController.new()
 	self.CurrentLateralShift = 0
 	self.CurrentRollRad = 0
 	self.ExternalTransparency = 0
+
+	self.CachedCharacter = nil :: Model?
+	self.CachedParts = {} :: { BasePart }
+	self.LastAppliedTransparency = -1
+	self.LastRayFilterUpdate = 0
+	self.RayParams = RaycastParams.new()
+	self.RayParams.FilterType = Enum.RaycastFilterType.Exclude
+	self.RayParams.IgnoreWater = true
 
 	self.SmoothedFocus = Vector3.new(0, 6, 24)
 	self.Initialized = false
@@ -142,6 +147,7 @@ function CameraController:resetView()
 	self.CurrentLateralShift = 0
 	self.CurrentRollRad = 0
 	self.ExternalTransparency = 0
+	self.LastAppliedTransparency = -1
 	self.Initialized = false
 end
 
@@ -160,15 +166,56 @@ function CameraController:getPlanarRight(): Vector3
 	return rotCF.RightVector
 end
 
-function CameraController:_applyCharacterTransparency(character: Model, inFirstPerson: boolean)
-	local targetMod = if inFirstPerson then 1 else self.ExternalTransparency
+function CameraController:_cacheCharacterParts(character: Model)
+	if self.CachedCharacter == character then
+		return
+	end
+	self.CachedCharacter = character
+	self.LastAppliedTransparency = -1
+	local parts: { BasePart } = {}
 	for _, desc in character:GetDescendants() do
 		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
-			if desc.LocalTransparencyModifier ~= targetMod then
-				desc.LocalTransparencyModifier = targetMod
-			end
+			table.insert(parts, desc)
 		end
 	end
+	self.CachedParts = parts
+end
+
+function CameraController:_applyCharacterTransparency(character: Model, inFirstPerson: boolean)
+	self:_cacheCharacterParts(character)
+	local targetMod = if inFirstPerson then 1 else self.ExternalTransparency
+	if math.abs(targetMod - self.LastAppliedTransparency) < 0.002 then
+		return
+	end
+	self.LastAppliedTransparency = targetMod
+	for _, part in self.CachedParts do
+		part.LocalTransparencyModifier = targetMod
+	end
+end
+
+function CameraController:_refreshRayFilter(character: Model, now: number)
+	if (now - self.LastRayFilterUpdate) < 1.0 and self.CachedCharacter == character then
+		return
+	end
+	self.LastRayFilterUpdate = now
+	local ignoreList: { Instance } = { character }
+	local ball = Workspace:FindFirstChild("Football")
+	if ball then
+		table.insert(ignoreList, ball)
+	end
+	local gk = Workspace:FindFirstChild("Goalkeeper")
+	if gk then
+		table.insert(ignoreList, gk)
+	end
+	local opp = Workspace:FindFirstChild("OpponentDummy")
+	if opp then
+		table.insert(ignoreList, opp)
+	end
+	local clientInd = Workspace:FindFirstChild("ClientIndicators")
+	if clientInd then
+		table.insert(ignoreList, clientInd)
+	end
+	self.RayParams.FilterDescendantsInstances = ignoreList
 end
 
 function CameraController:update(dt: number, character: Model?)
@@ -252,31 +299,9 @@ function CameraController:update(dt: number, character: Model?)
 	local pivot = self.SmoothedFocus + baseRot.RightVector * totalRightOffset
 	local desiredCamPos = pivot - baseRot.LookVector * effectiveDist
 
-	local ignoreList: { Instance } = { character }
-	local ball = Workspace:FindFirstChild("Football")
-	if ball then
-		table.insert(ignoreList, ball)
-	end
-	local gk = Workspace:FindFirstChild("Goalkeeper")
-	if gk then
-		table.insert(ignoreList, gk)
-	end
-	local opp = Workspace:FindFirstChild("OpponentDummy")
-	if opp then
-		table.insert(ignoreList, opp)
-	end
-	local clientInd = Workspace:FindFirstChild("ClientIndicators")
-	if clientInd then
-		table.insert(ignoreList, clientInd)
-	end
-
-	local rayParams = RaycastParams.new()
-	rayParams.FilterType = Enum.RaycastFilterType.Exclude
-	rayParams.FilterDescendantsInstances = ignoreList
-	rayParams.IgnoreWater = true
-
+	self:_refreshRayFilter(character, now)
 	local offsetVec = desiredCamPos - pivot
-	local rayResult = Workspace:Raycast(pivot, offsetVec, rayParams)
+	local rayResult = Workspace:Raycast(pivot, offsetVec, self.RayParams)
 	local finalCamPos = desiredCamPos
 	if rayResult then
 		local safeDist = math.max(1.5, rayResult.Distance - 0.7)

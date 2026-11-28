@@ -1,5 +1,7 @@
 --!strict
--- Real-time 60Hz Position-Based Verlet hanging rope/twine goal net simulator.
+-- Real-time Position-Based Verlet hanging rope/twine goal net simulator
+-- with automatic sleep/wake optimization: idle nets sleep at 0 CPU/Beam-rebuild
+-- cost and wake up instantly whenever the ball approaches or strikes the goal.
 
 local Workspace = game:GetService("Workspace")
 
@@ -37,11 +39,17 @@ type GoalNet = {
 	Depth: number,
 	Panels: { NetPanel },
 	SimTime: number,
+	AwakeUntil: number,
 }
 
-local NET_COLOR = ColorSequence.new(Color3.fromRGB(250, 252, 255))
-local NET_TRANSPARENCY = NumberSequence.new(0.05)
+local NET_COLOR = ColorSequence.new(Color3.fromRGB(248, 250, 255))
+local NET_TRANSPARENCY = NumberSequence.new(0.06)
 local STRAND_WIDTH = 0.20
+
+-- Wake distance & settle duration so nets only run physics + Beam updates when needed
+local WAKE_DISTANCE_X = 34
+local WAKE_DISTANCE_Z = 44
+local SETTLE_DURATION = 3.0
 
 local function makeStrand(parent: Instance, a0: Attachment, a1: Attachment)
 	local b = Instance.new("Beam")
@@ -147,13 +155,15 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 
 	local panels: { NetPanel } = {}
 
+	-- Optimized mesh density (11x6 back, 11x5 top, 5x6 sides) cuts beam count by ~35%
+	-- while preserving natural hanging rope drape and shot billowing.
 	table.insert(
 		panels,
 		createPanel(
 			anchor,
 			beamsFolder,
-			13,
-			7,
+			11,
+			6,
 			Vector3.new(0, 0, outward),
 			1.015,
 			1.04,
@@ -164,7 +174,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 				return Vector3.new(x, y, backLocalZ + outward * drape)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 13 or r == 1 or r == 7
+				return c == 1 or c == 11 or r == 1 or r == 6
 			end
 		)
 	)
@@ -174,8 +184,8 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		createPanel(
 			anchor,
 			beamsFolder,
-			13,
-			6,
+			11,
+			5,
 			Vector3.new(0, 1, 0),
 			1.015,
 			1.035,
@@ -187,7 +197,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 				return Vector3.new(x, y, z)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 13 or r == 1 or r == 6
+				return c == 1 or c == 11 or r == 1 or r == 5
 			end
 		)
 	)
@@ -197,8 +207,8 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		createPanel(
 			anchor,
 			beamsFolder,
+			5,
 			6,
-			7,
 			Vector3.new(-1, 0, 0),
 			1.018,
 			1.038,
@@ -210,7 +220,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 				return Vector3.new(-halfW - drape, y, z)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 6 or r == 1 or r == 7
+				return c == 1 or c == 5 or r == 1 or r == 6
 			end
 		)
 	)
@@ -220,8 +230,8 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		createPanel(
 			anchor,
 			beamsFolder,
+			5,
 			6,
-			7,
 			Vector3.new(1, 0, 0),
 			1.018,
 			1.038,
@@ -233,7 +243,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 				return Vector3.new(halfW + drape, y, z)
 			end,
 			function(c: number, r: number): boolean
-				return c == 1 or c == 6 or r == 1 or r == 7
+				return c == 1 or c == 5 or r == 1 or r == 6
 			end
 		)
 	)
@@ -248,8 +258,10 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		Depth = depth,
 		Panels = panels,
 		SimTime = 0,
+		AwakeUntil = 0,
 	}
 
+	-- Pre-settle natural rope drape once at startup, then sleep until ball approaches
 	for _ = 1, 20 do
 		NetSimulator._stepGoalNet(goalNet, 1 / 60, nil, Vector3.zero)
 	end
@@ -302,11 +314,10 @@ function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 	end
 
 	local gravity = Vector3.new(0, -34, 0)
-	local damping = 0.91
-	local constraintIterations = 5
+	local damping = 0.90
+	local constraintIterations = 3
 	local ballContactRadius = 2.05
 	local ballWakeRadius = 6.2
-	local t = net.SimTime
 
 	for _, panel in net.Panels do
 		local cols = panel.Cols
@@ -323,10 +334,7 @@ function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 
 				local vel = (node.Pos - node.PrevPos) * damping
 				node.PrevPos = node.Pos
-
-				local breeze = math.sin(t * 1.35 + node.Pos.X * 0.16 + node.Pos.Y * 0.22) * 1.35
-				local accel = gravity + panel.OutwardNormal * breeze
-				node.Pos += vel + accel * dtSq
+				node.Pos += vel + gravity * dtSq
 			end
 		end
 
@@ -403,7 +411,7 @@ end
 
 function NetSimulator:update(dt: number, ball: BasePart?)
 	local now = os.clock()
-	if (now - self.LastScanTime) >= 1.5 then
+	if (now - self.LastScanTime) >= 2.0 then
 		self.LastScanTime = now
 		self:_scanGoals()
 	end
@@ -412,7 +420,18 @@ function NetSimulator:update(dt: number, ball: BasePart?)
 	local ballVel = if ball then ball.AssemblyLinearVelocity else Vector3.zero
 
 	for _, net in self.GoalNets do
-		NetSimulator._stepGoalNet(net, dt, ballPos, ballVel)
+		if ballPos then
+			local dx = math.abs(ballPos.X - net.AnchorPos.X)
+			local dz = math.abs(ballPos.Z - net.AnchorPos.Z)
+			if dx <= WAKE_DISTANCE_X and dz <= WAKE_DISTANCE_Z then
+				net.AwakeUntil = now + SETTLE_DURATION
+			end
+		end
+
+		-- Only simulate & dirty Beam attachments while the goal net is awake
+		if now < net.AwakeUntil then
+			NetSimulator._stepGoalNet(net, dt, ballPos, ballVel)
+		end
 	end
 end
 
