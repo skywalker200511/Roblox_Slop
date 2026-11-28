@@ -1,7 +1,7 @@
 --!strict
 -- Centralized action-based input bindings.
--- Designed so keyboard/mouse defaults avoid Roblox conflicts and gamepad/mobile
--- bindings can be added cleanly without rewriting gameplay logic.
+-- Q and E toggle Left / Right curve selection without shooting;
+-- LMB shoots (applying curve only when Left or Right is active).
 
 export type ActionBinding = {
 	Action: string,
@@ -38,18 +38,27 @@ InputConfig.Bindings = {
 		Action = "NormalShot",
 		Category = "Shooting & Skills",
 		DisplayKey = "LMB (Hold)",
-		Description = "Aimed Shot / Volley / Bike",
+		Description = "Shoot / Volley / Bicycle",
 		KeyCodes = {},
 		UserInputTypes = { Enum.UserInputType.MouseButton1 },
 		GamepadCodes = { Enum.KeyCode.ButtonB },
 	},
-	CurveShot = {
-		Action = "CurveShot",
+	CurveLeftToggle = {
+		Action = "CurveLeftToggle",
 		Category = "Shooting & Skills",
-		DisplayKey = "RMB / E (Hold)",
-		Description = "Curve Shot (A/D bends)",
+		DisplayKey = "Q",
+		Description = "Toggle Left Curve",
+		KeyCodes = { Enum.KeyCode.Q },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.ButtonL1 },
+	},
+	CurveRightToggle = {
+		Action = "CurveRightToggle",
+		Category = "Shooting & Skills",
+		DisplayKey = "E",
+		Description = "Toggle Right Curve",
 		KeyCodes = { Enum.KeyCode.E },
-		UserInputTypes = { Enum.UserInputType.MouseButton2 },
+		UserInputTypes = {},
 		GamepadCodes = { Enum.KeyCode.ButtonR1 },
 	},
 	RainbowFlick = {
@@ -157,7 +166,8 @@ InputConfig.DisplayOrder = {
 	"Move",
 	"Sprint",
 	"NormalShot",
-	"CurveShot",
+	"CurveLeftToggle",
+	"CurveRightToggle",
 	"RainbowFlick",
 	"StandingTackle",
 	"SlideTackle",
