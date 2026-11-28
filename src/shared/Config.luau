@@ -1,7 +1,7 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Tuned for floaty gliding shots, snappy zero-pole-orbit player turns,
--- centered camera framing, dynamic goal nets, and 3-second auto goal reset.
+-- Includes power-scaled ShotError settings, wider frosted-glass trajectory cone,
+-- floaty gliding ball physics, snappy turns, hanging rope nets, and high-visibility pitch.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -11,7 +11,7 @@ local Config = {
 		Length = 380, -- Z runs from -190 (Away/Target Goal) to +190 (Home Goal)
 		Width = 248, -- X runs from -124 to +124
 		ApronPadding = 42,
-		LineWidth = 1.1,
+		LineWidth = 1.25,
 		CenterCircleRadius = 34,
 		PenaltyBoxWidth = 126,
 		PenaltyBoxDepth = 56,
@@ -26,7 +26,7 @@ local Config = {
 		Width = 38,
 		Height = 14.5,
 		Depth = 12.5,
-		PostThickness = 0.96,
+		PostThickness = 1.15, -- Bold, crisp visibility from anywhere on the 380-stud pitch
 		AwayGoalZ = -190,
 		HomeGoalZ = 190,
 	},
@@ -44,7 +44,7 @@ local Config = {
 		MinPitchDeg = -28,
 		MaxPitchDeg = 46,
 		MouseSensitivity = 0.24,
-		FollowSmoothness = 26, -- Tight follow so quick 180° turns keep player dead-center
+		FollowSmoothness = 26,
 		FieldOfView = 72,
 
 		-- Shot zoom-in & curve camera shift/angle
@@ -63,9 +63,9 @@ local Config = {
 		WalkSpeed = 26,
 		SprintSpeed = 40,
 		DribbleSpeedMultiplier = 0.95,
-		Acceleration = 220, -- Snappy ground acceleration
-		Deceleration = 190, -- Crisp stop with no floaty slide
-		TurnResponsiveness = 34, -- Fast angular pivot (no slow pole-orbit turns)
+		Acceleration = 220,
+		Deceleration = 190,
+		TurnResponsiveness = 34,
 		MaxStamina = 100,
 		StaminaDrainPerSec = 24,
 		StaminaRegenPerSec = 25,
@@ -78,14 +78,13 @@ local Config = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
 		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
-		GravityScale = 0.15, -- Floaty low-gravity (~15%) so normal & curve shots glide smoothly
+		GravityScale = 0.15, -- Floaty low-gravity (~15%) so shots glide smoothly
 		AirDrag = 0.06,
 		GroundDrag = 0.80,
-		MagnusStrength = 0.46, -- Slightly stronger controlled lateral bend
+		MagnusStrength = 0.46,
 		SpinDecayAir = 0.24,
 		SpinDecayGround = 2.4,
 
-		-- Explicit player possession parameters (tight leading-foot tracking)
 		ClaimRange = 5.4,
 		ClaimMaxHeight = 3.4,
 		ClaimMaxSpeed = 68,
@@ -95,13 +94,29 @@ local Config = {
 		BodyDeflectRadius = 2.2,
 	},
 
-	-- Shooting and skill tuning (floaty normal/curve shots + scorching Power Shot)
+	-- Power-scaled shot accuracy error settings (degrees of max half-angle spread).
+	-- Low power = pinpoint accuracy; max power & Power Shots visibly widen the error cone!
+	ShotError = {
+		Enabled = true,
+		NormalMinDeg = 0.5,
+		NormalMaxDeg = 5.2,
+		CurveMinDeg = 0.75,
+		CurveMaxDeg = 6.0,
+		PowerMinDeg = 2.6,
+		PowerMaxDeg = 9.0,
+		AerialDeg = 3.4,
+		VerticalRatio = 0.48, -- Vertical spread is gentler than horizontal so shots stay playable
+		SprintPenaltyDeg = 1.35, -- Extra error when firing at full sprint speed
+		ChargeExponent = 1.30, -- Smooth curve: controlled up to ~60%, widens steeply near max power
+	},
+
+	-- Shooting and skill tuning
 	Actions = {
 		NormalShot = {
 			Range = 8.4,
 			MinPower = 76,
 			MaxPower = 118,
-			BaseLift = 0.23, -- Clean loft so even quick normal shots float smoothly toward goal
+			BaseLift = 0.23,
 			ChargeLiftBonus = 0.08,
 			Cooldown = 0.34,
 		},
@@ -117,7 +132,6 @@ local Config = {
 			Cooldown = 0.40,
 		},
 
-		-- LMB + RMB together: driven Power Shot
 		PowerShot = {
 			Range = 8.8,
 			MinPower = 112,
@@ -132,7 +146,7 @@ local Config = {
 		RainbowFlick = {
 			Range = 7.4,
 			MaxGroundBallY = 3.4,
-			UpwardVelocity = 18.5, -- Recalibrated for 0.15 floaty gravity (~6-stud smooth arc)
+			UpwardVelocity = 18.5,
 			ForwardVelocity = 22,
 			Backspin = 14,
 			Cooldown = 0.60,
@@ -187,7 +201,6 @@ local Config = {
 		},
 	},
 
-	-- Practice tackle opponent dummy
 	Opponent = {
 		HomePosition = Vector3.new(26, 3.65, -48),
 		StandingKnockDistance = 6.5,
@@ -201,7 +214,6 @@ local Config = {
 		ReturnSpeed = 18,
 	},
 
-	-- Goalkeeper tuning (guards Away Goal at Z = -190)
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		DiveDistance = 15.0,
@@ -212,20 +224,21 @@ local Config = {
 		SaveReachRadius = 5.4,
 		DiveSaveReachRadius = 6.8,
 		ClearPower = 84,
-		ClearUpward = 20, -- Recalibrated for 0.15 floaty gravity
+		ClearUpward = 20,
 	},
 
-	-- Auto-reset the scene to center pitch 3 seconds after a goal is scored
 	Match = {
 		GoalResetDelay = 3.0,
 	},
 
-	-- Bold, smooth, fully opaque white trajectory guide
+	-- Wider, frosted-glass-like widening trajectory cone matching ShotError
 	Tracer = {
 		PreviewDuration = 0.72,
 		SegmentCount = 20,
-		Thickness = 0.28,
-		Transparency = 0,
+		BaseWidth = 0.90, -- Wide glass base right from the foot
+		RibbonHeight = 0.16, -- Sleek glassy slab thickness
+		EdgeThickness = 0.11, -- Crisp opaque white boundary edge rails
+		GlassTransparency = 0.24, -- Thick, semi-opaque frosted glass look
 	},
 }
 

@@ -1,7 +1,7 @@
 --!strict
--- Shared deterministic shot launch & gliding flight integrator used identically
--- by BOTH server kicks (BallController) and the client trajectory guide (PlayerController).
--- Accounts for reduced GravityScale so the ball glides smoothly and matches the preview.
+-- Shared deterministic shot launch, power-scaled ShotError calculation,
+-- and gliding flight integrator used identically by server kicks (BallController)
+-- and the widening frosted-glass trajectory cone (PlayerController).
 
 local Workspace = game:GetService("Workspace")
 local Config = require(script.Parent.Config)
@@ -25,9 +25,73 @@ function ShotPhysics.computeLaunchOrigin(rootPos: Vector3, cameraAimDir: Vector3
 	)
 end
 
--- Computes launch velocity and spin vector directly from the 3D camera aim direction.
--- shotKind: "NormalShot" | "CurveShot" | "PowerShot" | "Volley" | "BicycleKick"
--- curveSign: -1 (Left curve), 0 (Off), +1 (Right curve).
+-- Computes the current shot error half-angle (in radians) based on charge power,
+-- shot type, and whether the player is sprinting while shooting.
+function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string, moveSpeed: number?): number
+	local errCfg = Config.ShotError
+	if not errCfg or not errCfg.Enabled then
+		return 0
+	end
+
+	local t = math.clamp(chargeAlpha, 0, 1)
+	local shaped = math.pow(t, errCfg.ChargeExponent)
+	local deg = 0
+
+	if shotKind == "PowerShot" then
+		deg = errCfg.PowerMinDeg + (errCfg.PowerMaxDeg - errCfg.PowerMinDeg) * shaped
+	elseif shotKind == "CurveShot" then
+		deg = errCfg.CurveMinDeg + (errCfg.CurveMaxDeg - errCfg.CurveMinDeg) * shaped
+	elseif shotKind == "Volley" or shotKind == "BicycleKick" then
+		deg = errCfg.AerialDeg
+	else
+		deg = errCfg.NormalMinDeg + (errCfg.NormalMaxDeg - errCfg.NormalMinDeg) * shaped
+	end
+
+	-- Slight extra spread when shooting at full sprint
+	local spd = moveSpeed or 0
+	if spd > 28 then
+		local sprintFactor = math.clamp((spd - 28) / 12, 0, 1)
+		deg += errCfg.SprintPenaltyDeg * sprintFactor
+	end
+
+	return math.rad(deg)
+end
+
+-- Applies a natural triangular-distributed angular error (biased slightly toward
+-- center, reaching the full cone edges at high power) while preserving shot speed.
+function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector3
+	if errorRad <= 0.0005 or velocity.Magnitude < 0.1 then
+		return velocity
+	end
+
+	local speed = velocity.Magnitude
+	local dir = velocity.Unit
+
+	-- Triangular distribution in [-1, 1] feels fair and athletic
+	local yawSample = math.random() - math.random()
+	local pitchSample = math.random() - math.random()
+
+	local yawOffset = yawSample * errorRad
+	local pitchOffset = pitchSample * errorRad * Config.ShotError.VerticalRatio
+
+	-- Rotate cleanly around world up (yaw) and shot's local right axis (pitch)
+	local rightAxis = dir:Cross(Vector3.yAxis)
+	if rightAxis.Magnitude < 0.01 then
+		rightAxis = Vector3.new(1, 0, 0)
+	else
+		rightAxis = rightAxis.Unit
+	end
+
+	local deviatedDir = (CFrame.fromAxisAngle(Vector3.yAxis, yawOffset) * CFrame.fromAxisAngle(rightAxis, pitchOffset)):VectorToWorldSpace(dir)
+	-- Never let random downward error slam a shot straight into the turf
+	if deviatedDir.Y < 0.03 then
+		deviatedDir = Vector3.new(deviatedDir.X, 0.03, deviatedDir.Z).Unit
+	end
+
+	return deviatedDir.Unit * speed
+end
+
+-- Computes nominal launch velocity and spin vector directly from 3D camera aim.
 function ShotPhysics.computeShot(
 	cameraAimDir: Vector3,
 	chargeAlpha: number,
@@ -38,7 +102,6 @@ function ShotPhysics.computeShot(
 	local aimUnit = if cameraAimDir.Magnitude > 0.001 then cameraAimDir.Unit else Vector3.new(0, 0, -1)
 	local flatAim = ShotPhysics.flatUnit(aimUnit)
 
-	-- Project vertical mouse pitch into playable gliding shot loft
 	local pitchAdjust = (aimUnit.Y + 0.14) * 0.86
 
 	if shotKind == "PowerShot" then
@@ -67,7 +130,6 @@ function ShotPhysics.computeShot(
 		local startFlat = ShotPhysics.flatUnit(flatAim - rightVec * (sign * cfg.CounterAimOffset))
 		local launchDir = (startFlat + Vector3.new(0, lift, 0)).Unit
 
-		-- Pure vertical spin axis (Spin.Y < 0 bends right, Spin.Y > 0 bends left)
 		local spinY = -sign * (cfg.SpinAmount * (0.82 + 0.28 * t))
 		return launchDir * power, Vector3.new(0, spinY, 0)
 	elseif shotKind == "BicycleKick" then
@@ -92,7 +154,6 @@ function ShotPhysics.computeShot(
 	end
 end
 
--- Exact shared aerodynamic step (Magnus curve + light gliding drag)
 function ShotPhysics.stepAero(vel: Vector3, spin: Vector3, isGrounded: boolean, dt: number): (Vector3, Vector3)
 	if math.abs(spin.Y) > 0.5 and vel.Magnitude > 4 then
 		local magnusAccel = Vector3.new(0, spin.Y, 0):Cross(vel) * (Config.Ball.MagnusStrength * 0.028)
@@ -110,8 +171,6 @@ function ShotPhysics.stepAero(vel: Vector3, spin: Vector3, isGrounded: boolean, 
 	return vel, spin
 end
 
--- Samples the exact gliding trajectory using reduced effective gravity (GravityScale)
--- so the client trajectory guide matches the real ball flight closely.
 function ShotPhysics.sampleTrajectory(
 	origin: Vector3,
 	initialVelocity: Vector3,

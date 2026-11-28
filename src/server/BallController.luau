@@ -1,7 +1,7 @@
 --!strict
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
--- floaty low-gravity flight via continuous VectorForce lift, soft net-catch
--- damping inside the goal, zero-lag possession handoff, and shared ShotPhysics.
+-- floaty low-gravity flight, power-scaled ShotError spread, soft rope-net catch
+-- damping inside the goal, and zero-lag possession handoff.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -357,6 +357,13 @@ function BallController:performShot(
 		else "NormalShot"
 
 	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, shotKind, curveSign)
+
+	-- Apply power-scaled accuracy error matching the widening frosted-glass cone!
+	local char = player.Character
+	local moveSpeed = if char then ((char:GetAttribute("MoveSpeed") :: number?) or 0) else 0
+	local errorRad = ShotPhysics.computeErrorAngleRad(chargeAlpha, shotKind, moveSpeed)
+	vel = ShotPhysics.applyShotError(vel, errorRad)
+
 	local trailCol = if isPowerShot
 		then Color3.fromRGB(245, 162, 52)
 		elseif isCurve then Color3.fromRGB(92, 192, 245)
@@ -431,6 +438,9 @@ end
 
 function BallController:performAerialKick(root: BasePart, cameraAimDir: Vector3, chargeAlpha: number, kickKind: string): boolean
 	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, kickKind, 0)
+	local errorRad = ShotPhysics.computeErrorAngleRad(chargeAlpha, kickKind, 0)
+	vel = ShotPhysics.applyShotError(vel, errorRad)
+
 	if kickKind == "BicycleKick" then
 		self:applyKick(vel, spin, Color3.fromRGB(240, 128, 56), "BicycleKick", false, 14)
 		if self.OnShotFeedback then
@@ -497,7 +507,7 @@ function BallController:launchFromGoalkeeper(originPos: Vector3, clearDir: Vecto
 	self:applyKick(vel, -rightAxis * 10, Color3.fromRGB(168, 224, 96), "GKClear", true)
 end
 
--- Soft twine energy absorption when the ball pushes into either goal's net
+-- Heavy rope-net energy absorption inside the goal so shots drop naturally instead of rebounding
 local function applyGoalNetCatch(pos: Vector3, vel: Vector3, dt: number): Vector3
 	local halfW = Config.Goal.Width / 2
 	local height = Config.Goal.Height
@@ -519,14 +529,13 @@ local function applyGoalNetCatch(pos: Vector3, vel: Vector3, dt: number): Vector
 	local goalZ = if inAway then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
 	local distPastLine = math.abs(pos.Z - goalZ)
 
-	-- Near the back net, side nets, or roof of the net: absorb shot momentum like real braided twine
-	local nearBack = distPastLine >= (depth - 2.0)
-	local nearSide = math.abs(pos.X) >= (halfW - 1.4)
-	local nearTop = pos.Y >= (height - 1.4)
+	local nearBack = distPastLine >= (depth - 2.2)
+	local nearSide = math.abs(pos.X) >= (halfW - 1.5)
+	local nearTop = pos.Y >= (height - 1.5)
 
 	if nearBack or nearSide or nearTop then
-		local absorb = math.exp(-7.5 * dt)
-		vel = Vector3.new(vel.X * absorb, math.min(vel.Y * absorb, 2.0), vel.Z * absorb)
+		local absorb = math.exp(-9.5 * dt)
+		vel = Vector3.new(vel.X * absorb, math.min(vel.Y * absorb, 1.0), vel.Z * absorb)
 	end
 
 	return vel
