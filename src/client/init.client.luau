@@ -1,8 +1,8 @@
 --!strict
 -- Client bootstrap:
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
--- - Initializes close mouse-look CameraController, HUDController, PlayerController
--- - Drives 60 FPS procedural Motor6D animations for Player, Goalkeeper, and OpponentDummy
+-- - Initializes centered mouse-look CameraController, HUDController, PlayerController, NetSimulator
+-- - Drives 60 FPS procedural Motor6D animations and dynamic goal-net cloth physics
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -12,6 +12,7 @@ local Workspace = game:GetService("Workspace")
 
 local CameraController = require(script.CameraController)
 local HUDController = require(script.HUDController)
+local NetSimulator = require(script.NetSimulator)
 local PlayerController = require(script.PlayerController)
 local ProceduralAnimator = require(ReplicatedStorage.Shared.ProceduralAnimator)
 
@@ -51,6 +52,7 @@ local remotes = {
 
 local cameraController = CameraController.new()
 local hudController = HUDController.new()
+local netSimulator = NetSimulator.new()
 local playerController = PlayerController.new({
 	Action = remotes.Action,
 	StateSync = remotes.StateSync,
@@ -92,6 +94,7 @@ remotes.LaunchPlayer.OnClientEvent:Connect(function(impulseDir: Vector3)
 end)
 
 remotes.ResetCamera.OnClientEvent:Connect(function()
+	playerController:resetLocalState()
 	cameraController:resetView()
 end)
 
@@ -115,6 +118,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 
 	playerController:update(clampedDt)
 	cameraController:update(clampedDt, localPlayer.Character)
+	netSimulator:update(clampedDt, ball)
 	hudController:updateFrame(ball, localPlayer.Character)
 
 	if playerAnimator then

@@ -1,10 +1,9 @@
 --!strict
--- Familiar, responsive Roblox close third-person + first-person action camera
--- with dynamic shot zoom-in and curve-direction camera shift/angle framing:
+-- Familiar, responsive Roblox close third-person + first-person action camera:
+-- - Centered directly on the player model during normal play (zero off-center pole feel)
 -- - Smooth mouse-look rotation around the player (yaw & pitch)
 -- - Zooms in smoothly when preparing/selecting a shot (extra zoom on Power Shot)
--- - Shifts camera to the left/right & angles subtly when curving Left/Right
--- - Keeps getAimDirection() strictly aligned to mouse-look in both 3rd & 1st person
+-- - Shifts camera to the left/right & angles subtly ONLY when curving Left/Right
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -26,7 +25,6 @@ function CameraController.new()
 	self.CurrentDistance = cfg.DefaultDistance
 	self.SavedThirdPersonDistance = cfg.DefaultDistance
 
-	-- Dynamic shot zoom & curve camera angle state
 	self.ShotCharging = false
 	self.ShotCurveSign = 0
 	self.ShotIsPower = false
@@ -95,14 +93,12 @@ function CameraController:_bindInputs()
 	end)
 end
 
--- Called every frame by PlayerController to drive smooth shot zoom & curve camera framing
 function CameraController:setShotPresentation(isCharging: boolean, curveSign: number, isPowerShot: boolean)
 	self.ShotCharging = isCharging
 	self.ShotCurveSign = curveSign
 	self.ShotIsPower = isPowerShot
 end
 
--- Brief smooth follow-through linger right after a shot is struck
 function CameraController:pulseShotLinger(curveSign: number, isPowerShot: boolean)
 	self.LingerUntil = os.clock() + (if isPowerShot then 0.30 else 0.22)
 	self.LingerCurveSign = curveSign
@@ -137,10 +133,11 @@ function CameraController:resetView()
 	self.Yaw = 0
 	self.Pitch = math.rad(Config.Camera.DefaultPitchDeg)
 	self.LingerUntil = 0
+	self.CurrentLateralShift = 0
+	self.CurrentRollRad = 0
 	self.Initialized = false
 end
 
--- Exact 3D camera forward aim direction (unaffected by decorative curve roll/shift)
 function CameraController:getAimDirection(): Vector3
 	local rotCF = CFrame.Angles(0, self.Yaw, 0) * CFrame.Angles(self.Pitch, 0, 0)
 	return rotCF.LookVector
@@ -199,7 +196,6 @@ function CameraController:update(dt: number, character: Model?)
 		elseif isLingering then self.LingerCurveSign
 		else 0
 
-	-- Compute dynamic shot zoom-in, FOV tightening, lateral curve shift, and subtle angle tilt
 	local targetZoom = 0
 	local targetFov = cfg.FieldOfView
 	if activeShoot then
@@ -210,12 +206,11 @@ function CameraController:update(dt: number, character: Model?)
 	local targetLateral = 0
 	local targetRollDeg = 0
 	if activeCurve ~= 0 then
-		-- Curving Left (-1) shifts camera to the left (-X) & tilts subtly; Right (+1) shifts right (+X)
 		targetLateral = activeCurve * (if activeShoot then cfg.CurveShootShift else cfg.CurveIdleShift)
 		targetRollDeg = -activeCurve * (if activeShoot then cfg.CurveShootRollDeg else cfg.CurveIdleRollDeg)
 	end
 
-	local fxAlpha = 1 - math.exp(-11 * dt)
+	local fxAlpha = 1 - math.exp(-12 * dt)
 	self.CurrentZoomOffset += (targetZoom - self.CurrentZoomOffset) * fxAlpha
 	self.CurrentFov += (targetFov - self.CurrentFov) * fxAlpha
 	self.CurrentLateralShift += (targetLateral - self.CurrentLateralShift) * fxAlpha
@@ -223,7 +218,6 @@ function CameraController:update(dt: number, character: Model?)
 
 	cam.FieldOfView = self.CurrentFov
 
-	-- Smooth base zoom distance
 	self.CurrentDistance += (self.TargetDistance - self.CurrentDistance) * (1 - math.exp(-16 * dt))
 	local inFirstPerson = self.CurrentDistance <= cfg.FirstPersonThreshold
 	self.IsFirstPerson = inFirstPerson
@@ -246,12 +240,11 @@ function CameraController:update(dt: number, character: Model?)
 		return
 	end
 
-	-- Apply shot zoom-in (clamped safely so third-person never accidentally enters head)
 	local effectiveDist = math.max(5.8, self.CurrentDistance - self.CurrentZoomOffset)
-	-- Apply base shoulder offset + curve lateral shift (left when curving left, right when curving right)
+	-- Centered directly on player (ShoulderOffset = 0), shifting laterally only when curving Left/Right
 	local totalRightOffset = cfg.ShoulderOffset + self.CurrentLateralShift
-	local shoulderPivot = self.SmoothedFocus + baseRot.RightVector * totalRightOffset
-	local desiredCamPos = shoulderPivot - baseRot.LookVector * effectiveDist
+	local pivot = self.SmoothedFocus + baseRot.RightVector * totalRightOffset
+	local desiredCamPos = pivot - baseRot.LookVector * effectiveDist
 
 	local ignoreList: { Instance } = { character }
 	local ball = Workspace:FindFirstChild("Football")
@@ -276,12 +269,12 @@ function CameraController:update(dt: number, character: Model?)
 	rayParams.FilterDescendantsInstances = ignoreList
 	rayParams.IgnoreWater = true
 
-	local offsetVec = desiredCamPos - shoulderPivot
-	local rayResult = Workspace:Raycast(shoulderPivot, offsetVec, rayParams)
+	local offsetVec = desiredCamPos - pivot
+	local rayResult = Workspace:Raycast(pivot, offsetVec, rayParams)
 	local finalCamPos = desiredCamPos
 	if rayResult then
 		local safeDist = math.max(1.5, rayResult.Distance - 0.7)
-		finalCamPos = shoulderPivot + offsetVec.Unit * safeDist
+		finalCamPos = pivot + offsetVec.Unit * safeDist
 	end
 
 	if finalCamPos.Y < 1.35 then

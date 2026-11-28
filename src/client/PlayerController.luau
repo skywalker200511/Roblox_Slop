@@ -1,7 +1,8 @@
 --!strict
--- Responsive football player movement, stamina/sprint, zero-lag leading-foot
--- ball possession, Q/E curve toggles, LMB+RMB Power Shot, bold opaque white
--- trajectory guide, dynamic camera shot framing, skills, tackles, and recovery.
+-- Agile arcade football player movement with snappy 180-degree pivots (shortest-arc
+-- angular turning + sharp cut braking), stamina/sprint, zero-lag leading-foot ball
+-- possession, Q/E curve toggles, LMB+RMB Power Shot, bold opaque white trajectory
+-- guide, dynamic camera shot framing, skills, tackles, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -14,6 +15,23 @@ local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 
 local PlayerController = {}
 PlayerController.__index = PlayerController
+
+-- Shortest-arc planar yaw rotation so 180-degree reversals pivot sharply in place
+-- instead of collapsing through zero or orbiting in a wide arc.
+local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: number, dt: number): Vector3
+	local curYaw = math.atan2(currentDir.X, currentDir.Z)
+	local tgtYaw = math.atan2(targetDir.X, targetDir.Z)
+	local diff = tgtYaw - curYaw
+	while diff > math.pi do
+		diff -= math.pi * 2
+	end
+	while diff < -math.pi do
+		diff += math.pi * 2
+	end
+	local alpha = 1 - math.exp(-rate * dt)
+	local nextYaw = curYaw + diff * alpha
+	return Vector3.new(math.sin(nextYaw), 0, math.cos(nextYaw))
+end
 
 local function createClientVisuals(): (Part, Part, { Part }, Part)
 	local existing = Workspace:FindFirstChild("ClientIndicators")
@@ -52,7 +70,6 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 	possRing.Transparency = 1
 	possRing.Parent = container
 
-	-- Bold, smooth, completely opaque white trajectory guide
 	local tracerFolder = Instance.new("Folder")
 	tracerFolder.Name = "ShotTracer"
 	tracerFolder.Parent = container
@@ -155,13 +172,18 @@ function PlayerController:setCharacter(character: Model?)
 
 	self.Humanoid = character:WaitForChild("Humanoid") :: Humanoid
 	self.Root = character:WaitForChild("HumanoidRootPart") :: BasePart
+	self:resetLocalState()
+end
+
+function PlayerController:resetLocalState()
 	self.CurrentVel = Vector3.zero
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.State = "Free"
 	self.IsChargingShot = false
 	self.IsPowerShot = false
-	self.CurveMode = "Off"
-	self.HUD:updateCurveMode(self.CurveMode)
+	self.Stamina = Config.Movement.MaxStamina
+	self.ExhaustedUntil = 0
+	self:_setCurveMode("Off")
 	self:_hideTracer()
 end
 
@@ -224,7 +246,6 @@ function PlayerController:_updateTracer(origin: Vector3, velocity: Vector3, spin
 		local seg = segs[i]
 		if len > 0.04 then
 			local mid = (p0 + p1) * 0.5
-			-- Slight overlap ensures a continuous, smooth opaque line with zero seams
 			seg.Size = Vector3.new(len + 0.14, thick, thick)
 			seg.CFrame = CFrame.lookAt(mid, p1) * CFrame.Angles(0, math.rad(90), 0)
 		else
@@ -460,13 +481,7 @@ function PlayerController:_bindInputs()
 			self.HUD:showBanner(if locked then "MOUSE LOCKED" else "CURSOR FREE (TAB)", "Info")
 			return
 		elseif InputConfig.matchesInput("ResetPlay", input) then
-			self.State = "Free"
-			self.IsChargingShot = false
-			self.IsPowerShot = false
-			self:_setCurveMode("Off")
-			self:_hideTracer()
-			self.CurrentVel = Vector3.zero
-			self.Stamina = Config.Movement.MaxStamina
+			self:resetLocalState()
 			self.Remotes.Action:FireServer("ResetPlay", {})
 			return
 		elseif InputConfig.matchesInput("GKDiveLeft", input) then
@@ -618,7 +633,7 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	local targetZ = math.clamp(root.Position.Z + leadDir.Z * forwardDist + rightDir.Z * sideWeave, -halfL, halfL)
 	local targetPos = Vector3.new(targetX, Config.Ball.Radius + 0.02, targetZ)
 
-	local followAlpha = 1 - math.exp(-34 * dt)
+	local followAlpha = 1 - math.exp(-36 * dt)
 	local prevPos = ball.Position
 	local nextPos = prevPos:Lerp(targetPos, followAlpha)
 	local stepDelta = nextPos - prevPos
@@ -746,7 +761,22 @@ function PlayerController:update(dt: number)
 		end
 
 		local targetVel = moveDir * targetSpeed
-		local rate = if moveDir.Magnitude > 0.1 then Config.Movement.Acceleration else Config.Movement.Deceleration
+		local rate = Config.Movement.Deceleration
+
+		if moveDir.Magnitude > 0.1 then
+			local curSpeed = self.CurrentVel.Magnitude
+			local turnDot = if curSpeed > 1.0 then self.CurrentVel.Unit:Dot(moveDir) else 1.0
+
+			-- Snappy cut & 180-degree reversal: shed old lateral/opposite momentum fast
+			-- so the player plants and turns sharply in place instead of looping around an imaginary pole!
+			if curSpeed > 1.0 and turnDot < 0.55 then
+				local cutSeverity = (0.55 - turnDot) / 1.55 -- 0 to 1 (peaks at 180° turn)
+				self.CurrentVel *= math.exp(-(16 + cutSeverity * 24) * dt)
+			end
+
+			rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 2.2 else 1.0)
+		end
+
 		local diff = targetVel - self.CurrentVel
 		local maxStep = rate * dt
 		if diff.Magnitude <= maxStep then
@@ -759,18 +789,19 @@ function PlayerController:update(dt: number)
 		if speed > 0.3 then
 			hum.WalkSpeed = speed
 			hum:Move(self.CurrentVel.Unit, false)
+			-- Turn directly toward intended input direction (or camera aim when charging)
+			-- using shortest-arc angular yaw rotation for crisp, instant-feeling pivots!
 			local desiredFace = if self.IsChargingShot
 				then self.CameraController:getPlanarForward()
+				elseif moveDir.Magnitude > 0.1 then moveDir
 				else self.CurrentVel.Unit
-			self.FacingDir = ShotPhysics.flatUnit(
-				self.FacingDir:Lerp(desiredFace, 1 - math.exp(-Config.Movement.TurnResponsiveness * dt))
-			)
+			self.FacingDir = rotateYawToward(self.FacingDir, desiredFace, Config.Movement.TurnResponsiveness, dt)
 		else
 			hum.WalkSpeed = Config.Movement.WalkSpeed
 			hum:Move(Vector3.zero, false)
 			if self.IsChargingShot or hasBall then
 				local camFwd = self.CameraController:getPlanarForward()
-				self.FacingDir = ShotPhysics.flatUnit(self.FacingDir:Lerp(camFwd, 1 - math.exp(-12 * dt)))
+				self.FacingDir = rotateYawToward(self.FacingDir, camFwd, 20, dt)
 			end
 		end
 	else
