@@ -283,7 +283,7 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	local rootPos = root.Position
 	local rootCF = root.CFrame
 
-	if rootPos.Y > 4.30 then
+	if rootPos.Y > 4.20 then
 		self.FeetNeedReset = true
 		local vy = root.AssemblyLinearVelocity.Y
 		local tuck = math.clamp(vy * 1.4, -18, 28)
@@ -335,7 +335,7 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	end
 	local localAccel = rootCF:VectorToObjectSpace(rawAccel)
 
-	local speedNorm = clamp01(speed / 40)
+	local speedNorm = clamp01(speed / 30)
 	local baseForwardLean = if isGK and speed < 1.2
 		then -10
 		elseif isSprinting then -15
@@ -561,47 +561,47 @@ local function buildActionPose(state: string, elapsed: number, animDir: number):
 				},
 			},
 		}, elapsed)
-	elseif state == "RainbowFlick" then
+	elseif state == "FlickUp" then
 		return evalSequence({
 			{
 				t = 0.0,
 				pose = {
-					RootJoint = CFrame.new(0, -0.32, 0) * CFrame.Angles(rad(-22), 0, 0),
-					Waist = CFrame.Angles(rad(-20), 0, 0),
-					Neck = CFrame.Angles(rad(26), 0, 0),
-					LeftHip = CFrame.Angles(rad(32), 0, rad(-5)),
-					LeftKnee = CFrame.Angles(rad(-40), 0, 0),
-					RightHip = CFrame.Angles(rad(-20), 0, rad(5)),
-					RightKnee = CFrame.Angles(rad(-34), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(26), 0, rad(-36)),
-					RightShoulder = CFrame.Angles(rad(26), 0, rad(36)),
-					LeftElbow = CFrame.Angles(rad(38), 0, 0),
-					RightElbow = CFrame.Angles(rad(38), 0, 0),
+					RootJoint = CFrame.new(0, -0.24, 0) * CFrame.Angles(rad(-14), rad(-8), 0),
+					Waist = CFrame.Angles(rad(-10), rad(-6), 0),
+					Neck = CFrame.Angles(rad(16), 0, 0),
+					LeftHip = CFrame.Angles(rad(22), 0, rad(-5)),
+					LeftKnee = CFrame.Angles(rad(-28), 0, 0),
+					RightHip = CFrame.Angles(rad(-36), 0, rad(6)),
+					RightKnee = CFrame.Angles(rad(-54), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(20), 0, rad(-30)),
+					RightShoulder = CFrame.Angles(rad(20), 0, rad(30)),
+					LeftElbow = CFrame.Angles(rad(36), 0, 0),
+					RightElbow = CFrame.Angles(rad(36), 0, 0),
 				},
 			},
 			{
 				t = 0.14,
 				pose = {
-					RootJoint = CFrame.new(0, 0.28, -0.14) * CFrame.Angles(rad(-28), rad(8), 0),
-					Waist = CFrame.Angles(rad(-24), 0, 0),
-					Neck = CFrame.Angles(rad(32), 0, 0),
-					LeftHip = CFrame.Angles(rad(16), 0, rad(-5)),
-					LeftKnee = CFrame.Angles(rad(-20), 0, 0),
-					RightHip = CFrame.Angles(rad(-52), 0, rad(6)),
-					RightKnee = CFrame.Angles(rad(-112), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(-16), 0, rad(-54)),
-					RightShoulder = CFrame.Angles(rad(-16), 0, rad(54)),
+					RootJoint = CFrame.new(0, 0.10, -0.10) * CFrame.Angles(rad(-8), rad(8), 0),
+					Waist = CFrame.Angles(rad(-8), 0, 0),
+					Neck = CFrame.Angles(rad(20), 0, 0),
+					LeftHip = CFrame.Angles(rad(10), 0, rad(-5)),
+					LeftKnee = CFrame.Angles(rad(-16), 0, 0),
+					RightHip = CFrame.Angles(rad(52), 0, rad(6)),
+					RightKnee = CFrame.Angles(rad(-42), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(-14), 0, rad(-46)),
+					RightShoulder = CFrame.Angles(rad(-14), 0, rad(46)),
 					LeftElbow = CFrame.Angles(rad(28), 0, 0),
 					RightElbow = CFrame.Angles(rad(28), 0, 0),
 				},
 			},
 			{
-				t = 0.40,
+				t = 0.34,
 				pose = {
-					RootJoint = CFrame.new(0, -0.14, 0) * CFrame.Angles(rad(-6), 0, 0),
-					Waist = CFrame.Angles(rad(-4), 0, 0),
-					Neck = CFrame.Angles(rad(22), 0, 0),
-					RightHip = CFrame.Angles(rad(10), 0, 0),
+					RootJoint = CFrame.new(0, -0.14, 0) * CFrame.Angles(rad(-4), 0, 0),
+					Waist = CFrame.Angles(rad(-2), 0, 0),
+					Neck = CFrame.Angles(rad(12), 0, 0),
+					RightHip = CFrame.Angles(rad(12), 0, 0),
 					RightKnee = CFrame.Angles(rad(-14), 0, 0),
 				},
 			},

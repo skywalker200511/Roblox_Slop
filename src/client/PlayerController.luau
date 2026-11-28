@@ -3,10 +3,10 @@
 -- stamina/sprint, zero-lag leading-foot ball possession (clamped cleanly inside
 -- pitch lines while allowing walk-ins through the goal mouth), Q/E curve toggles,
 -- LMB+RMB Power Shot, Flick-Up (V), lateral/forward Dribble Moves (Z / X),
--- vertical Jump (Space) + air Volley / Bicycle Kick shots, power-meter-driven
--- trajectory line color gradient, heavy player transparency while charging/shooting,
--- tackles disabled while in possession, true physical ragdoll on launch/impacts,
--- and smooth recovery.
+-- smooth frame-independent Jump (Space) + air Volley / Bicycle Kick shots,
+-- power-meter-driven trajectory line color gradient, heavy player transparency
+-- while charging/shooting, tackles disabled while in possession, true physical
+-- ragdoll on launch/impacts, and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -141,6 +141,7 @@ function PlayerController.new(remotes: {
 
 	self.CurrentVel = Vector3.zero
 	self.VerticalVel = 0
+	self.JumpHeightOffset = 0
 	self.LastJumpTime = 0
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.Stamina = Config.Movement.MaxStamina
@@ -207,6 +208,7 @@ function PlayerController:resetLocalState()
 	end
 	self.CurrentVel = Vector3.zero
 	self.VerticalVel = 0
+	self.JumpHeightOffset = 0
 	self.DribbleMoveVel = Vector3.zero
 	self.DribbleMoveUntil = 0
 	self.FacingDir = Vector3.new(0, 0, -1)
@@ -422,6 +424,7 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 
 	self.CurrentVel = Vector3.zero
 	self.VerticalVel = 0
+	self.JumpHeightOffset = 0
 	self.Humanoid:Move(Vector3.zero, false)
 
 	local launchVel = dir * Config.Actions.Launch.HorizontalSpeed
@@ -552,7 +555,7 @@ function PlayerController:_tryJump(now: number)
 	if not self.Root then
 		return
 	end
-	local onGround = (self.Root.Position.Y <= STANDING_GROUND_Y + 0.08) and (math.abs(self.VerticalVel) < 0.5)
+	local onGround = (self.JumpHeightOffset <= 0.05) and (math.abs(self.VerticalVel) < 0.5)
 	local jumpCd = Config.Movement.JumpCooldown or 0.35
 	if not onGround or (now - self.LastJumpTime) < jumpCd then
 		return
@@ -779,33 +782,35 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	end
 end
 
-local function clampRootToPitch(pos: Vector3, minY: number): Vector3
+local function clampRootXZToPitch(x: number, z: number): (number, number)
 	local halfW = (Config.Pitch.Width / 2) - 1.2
 	local halfL = (Config.Pitch.Length / 2) - 1.2
 	local goalHalfW = (Config.Goal.Width / 2) - 1.2
 	local goalDepth = Config.Goal.Depth
 
-	local clampedX = math.clamp(pos.X, -halfW, halfW)
+	local clampedX = math.clamp(x, -halfW, halfW)
 	local inGoalMouth = math.abs(clampedX) <= goalHalfW
 	local maxZ = if inGoalMouth then (halfL + goalDepth - 1.2) else halfL
-	local clampedZ = math.clamp(pos.Z, -maxZ, maxZ)
-	local safeY = math.max(pos.Y, minY)
-	return Vector3.new(clampedX, safeY, clampedZ)
+	local clampedZ = math.clamp(z, -maxZ, maxZ)
+	return clampedX, clampedZ
 end
 
-function PlayerController:_stepVerticalMotion(dt: number, currentY: number): number
-	local jumpGrav = Config.Movement.JumpGravity or 56
-	local nextY = currentY + self.VerticalVel * dt
-	self.VerticalVel -= jumpGrav * dt
+function PlayerController:_stepVerticalMotion(dt: number): number
+	if self.JumpHeightOffset > 0 or self.VerticalVel ~= 0 then
+		local wasAirborne = self.JumpHeightOffset > 0.08
+		local jumpGrav = Config.Movement.JumpGravity or 56
+		self.JumpHeightOffset += self.VerticalVel * dt
+		self.VerticalVel -= jumpGrav * dt
 
-	if nextY <= STANDING_GROUND_Y then
-		if currentY > STANDING_GROUND_Y + 0.06 then
-			self:_emitFootVFX("DustPuff", 4)
+		if self.JumpHeightOffset <= 0 then
+			if wasAirborne then
+				self:_emitFootVFX("DustPuff", 4)
+			end
+			self.JumpHeightOffset = 0
+			self.VerticalVel = 0
 		end
-		nextY = STANDING_GROUND_Y
-		self.VerticalVel = 0
 	end
-	return nextY
+	return STANDING_GROUND_Y + self.JumpHeightOffset
 end
 
 function PlayerController:update(dt: number)
@@ -820,7 +825,7 @@ function PlayerController:update(dt: number)
 		if hum.PlatformStand then
 			hum.PlatformStand = false
 		end
-		if not hum.AutoRotate then
+		if hum.AutoRotate then
 			hum.AutoRotate = false
 		end
 	end
@@ -840,9 +845,10 @@ function PlayerController:update(dt: number)
 		local ratio = math.clamp(remain / Config.Actions.SlideTackle.SlideDuration, 0.25, 1)
 		local slideVel = self.SlideDir * (Config.Actions.SlideTackle.SlideSpeed * ratio)
 		self.CurrentVel = slideVel
-		local nextY = self:_stepVerticalMotion(dt, root.Position.Y)
-		local nextPos = clampRootToPitch(root.Position + Vector3.new(slideVel.X * dt, 0, slideVel.Z * dt), STANDING_GROUND_Y)
-		root.CFrame = CFrame.lookAt(Vector3.new(nextPos.X, nextY, nextPos.Z), Vector3.new(nextPos.X, nextY, nextPos.Z) + self.FacingDir)
+		local nextY = self:_stepVerticalMotion(dt)
+		local nx, nz = clampRootXZToPitch(root.Position.X + slideVel.X * dt, root.Position.Z + slideVel.Z * dt)
+		local finalPos = Vector3.new(nx, nextY, nz)
+		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 		root.AssemblyLinearVelocity = Vector3.new(slideVel.X, self.VerticalVel, slideVel.Z)
 
 		if (now - self.LastSlideFleckTime) >= 0.08 then
@@ -858,9 +864,10 @@ function PlayerController:update(dt: number)
 		end
 	elseif self.State == "SlideFall" then
 		self.CurrentVel *= math.exp(-6 * dt)
-		local nextY = self:_stepVerticalMotion(dt, root.Position.Y)
-		local nextPos = clampRootToPitch(root.Position + Vector3.new(self.CurrentVel.X * dt, 0, self.CurrentVel.Z * dt), STANDING_GROUND_Y)
-		root.CFrame = CFrame.lookAt(Vector3.new(nextPos.X, nextY, nextPos.Z), Vector3.new(nextPos.X, nextY, nextPos.Z) + self.FacingDir)
+		local nextY = self:_stepVerticalMotion(dt)
+		local nx, nz = clampRootXZToPitch(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
+		local finalPos = Vector3.new(nx, nextY, nz)
+		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 		root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
 		if now >= self.StateEndTime then
 			self.State = "StandUp"
@@ -879,6 +886,7 @@ function PlayerController:update(dt: number)
 			local recoverPos = Vector3.new(recoverX, STANDING_GROUND_Y, recoverZ)
 			RagdollUtil.setRagdoll(char, false)
 			self.VerticalVel = 0
+			self.JumpHeightOffset = 0
 			root.CFrame = CFrame.lookAt(recoverPos, recoverPos + self.FacingDir)
 			self.State = "StandUp"
 			self.StateEndTime = now + Config.Actions.Launch.StandUpDuration
@@ -887,9 +895,10 @@ function PlayerController:update(dt: number)
 		end
 	elseif self.State == "StandUp" then
 		self.CurrentVel = Vector3.zero
-		local nextY = self:_stepVerticalMotion(dt, root.Position.Y)
-		local clamped = clampRootToPitch(root.Position, STANDING_GROUND_Y)
-		root.CFrame = CFrame.lookAt(Vector3.new(clamped.X, nextY, clamped.Z), Vector3.new(clamped.X, nextY, clamped.Z) + self.FacingDir)
+		local nextY = self:_stepVerticalMotion(dt)
+		local nx, nz = clampRootXZToPitch(root.Position.X, root.Position.Z)
+		local finalPos = Vector3.new(nx, nextY, nz)
+		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 		root.AssemblyLinearVelocity = Vector3.new(0, self.VerticalVel, 0)
 		if now >= self.StateEndTime then
 			self.State = "Free"
@@ -921,9 +930,9 @@ function PlayerController:update(dt: number)
 			self.CurrentVel = burstVel
 			local desiredFace = rotateYawToward(self.FacingDir, burstVel.Unit, 36, dt)
 			self.FacingDir = desiredFace
-			local nextY = self:_stepVerticalMotion(dt, root.Position.Y)
-			local nextPos = clampRootToPitch(root.Position + burstVel * dt, STANDING_GROUND_Y)
-			local finalPos = Vector3.new(nextPos.X, nextY, nextPos.Z)
+			local nextY = self:_stepVerticalMotion(dt)
+			local nx, nz = clampRootXZToPitch(root.Position.X + burstVel.X * dt, root.Position.Z + burstVel.Z * dt)
+			local finalPos = Vector3.new(nx, nextY, nz)
 			root.CFrame = CFrame.lookAt(finalPos, finalPos + desiredFace)
 			root.AssemblyLinearVelocity = Vector3.new(burstVel.X, self.VerticalVel, burstVel.Z)
 		else
@@ -971,9 +980,9 @@ function PlayerController:update(dt: number)
 				self.FacingDir = desiredFace
 			end
 
-			local nextY = self:_stepVerticalMotion(dt, root.Position.Y)
-			local steppedPos = clampRootToPitch(root.Position + self.CurrentVel * dt, STANDING_GROUND_Y)
-			local finalPos = Vector3.new(steppedPos.X, nextY, steppedPos.Z)
+			local nextY = self:_stepVerticalMotion(dt)
+			local nx, nz = clampRootXZToPitch(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
+			local finalPos = Vector3.new(nx, nextY, nz)
 			root.CFrame = CFrame.lookAt(finalPos, finalPos + desiredFace)
 			root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
 		end
@@ -981,15 +990,15 @@ function PlayerController:update(dt: number)
 		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
 		if self.State == "Action" then
 			self.CurrentVel *= math.exp(-6 * dt)
-			local nextY = self:_stepVerticalMotion(dt, root.Position.Y)
-			local stepPos = clampRootToPitch(root.Position + self.CurrentVel * dt, STANDING_GROUND_Y)
-			local finalPos = Vector3.new(stepPos.X, nextY, stepPos.Z)
+			local nextY = self:_stepVerticalMotion(dt)
+			local nx, nz = clampRootXZToPitch(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
+			local finalPos = Vector3.new(nx, nextY, nz)
 			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 			root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
 		elseif self.State ~= "Launched" then
-			local nextY = self:_stepVerticalMotion(dt, root.Position.Y)
-			local clamped = clampRootToPitch(root.Position, STANDING_GROUND_Y)
-			local finalPos = Vector3.new(clamped.X, nextY, clamped.Z)
+			local nextY = self:_stepVerticalMotion(dt)
+			local nx, nz = clampRootXZToPitch(root.Position.X, root.Position.Z)
+			local finalPos = Vector3.new(nx, nextY, nz)
 			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 			root.AssemblyLinearVelocity = Vector3.new(0, self.VerticalVel, 0)
 		end
