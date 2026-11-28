@@ -3,8 +3,8 @@
 -- stamina/sprint, zero-lag leading-foot ball possession (clamped cleanly inside
 -- pitch lines while allowing walk-ins through the goal mouth), Q/E curve toggles,
 -- LMB+RMB Power Shot, power-meter-driven trajectory line color gradient,
--- heavy player transparency while charging/shooting, true physical ragdoll
--- on launch/impacts, and smooth recovery.
+-- heavy player transparency while charging/shooting, tackles disabled while
+-- in possession, true physical ragdoll on launch/impacts, and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -201,7 +201,7 @@ function PlayerController:resetLocalState()
 end
 
 function PlayerController:_getChargeAlpha(now: number): number
-	local fillTime = math.max(Config.Actions.ChargeFillTime or 1.05, 0.1)
+	local fillTime = math.max(Config.Actions.ChargeFillTime or 1.15, 0.1)
 	return math.clamp((now - self.ChargeStartTime) / fillTime, 0, 1)
 end
 
@@ -568,12 +568,14 @@ function PlayerController:_bindInputs()
 			return
 		end
 
+		local ball = Workspace:FindFirstChild("Football") :: BasePart?
+		local hasBall = self:_hasPossession(ball)
+
 		if InputConfig.matchesInput("NormalShot", input) then
 			self.LmbDown = true
 			if now < self.ActionCooldownUntil then
 				return
 			end
-			local ball = Workspace:FindFirstChild("Football") :: BasePart?
 			local isPowerChord = self.RmbDown or ((now - self.LastRmbDownTime) <= 0.16)
 			if self:_getAerialOption(ball) ~= nil then
 				self.ChargeStartTime = now
@@ -602,8 +604,9 @@ function PlayerController:_bindInputs()
 			return
 		end
 
+		-- Disable standing & slide tackles whenever the player already has the ball
 		if InputConfig.matchesInput("StandingTackle", input) then
-			if now < self.ActionCooldownUntil then
+			if hasBall or now < self.ActionCooldownUntil then
 				return
 			end
 			local cfg = Config.Actions.StandingTackle
@@ -621,7 +624,7 @@ function PlayerController:_bindInputs()
 		end
 
 		if InputConfig.matchesInput("SlideTackle", input) then
-			if now < self.ActionCooldownUntil then
+			if hasBall or now < self.ActionCooldownUntil then
 				return
 			end
 			local cfg = Config.Actions.SlideTackle
@@ -663,7 +666,7 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	local rightDir = Vector3.new(-leadDir.Z, 0, leadDir.X)
 
 	if pSpeed > 1.5 then
-		self.DribblePhase += dt * (5.2 + pSpeed * 0.24)
+		self.DribblePhase += dt * (4.6 + pSpeed * 0.22)
 	end
 
 	local sideWeave = if pSpeed > 1.5
@@ -671,7 +674,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		else Config.Ball.FootSideOffset
 	local forwardDist = Config.Ball.FootLeadForward + math.min(pSpeed * 0.015, 0.45)
 
-	-- Clamp possessed ball cleanly inside actual pitch lines, while allowing walk-ins into the goal mouth
 	local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.05
 	local rawX = root.Position.X + leadDir.X * forwardDist + rightDir.X * sideWeave
 	local targetX = math.clamp(rawX, -limitX, limitX)

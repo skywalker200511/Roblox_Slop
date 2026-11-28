@@ -1,17 +1,16 @@
 --!strict
--- Server entry point:
--- 1. Clears legacy scene objects & builds the expanded, mellow football stadium
--- 2. Sets up shared RemoteEvents for authoritative gameplay
--- 3. Spawns the connected athletic footballer, gliding 32-panel ball, goalkeeper, and tackle opponent
--- 4. Drives physics, possession, Normal/Curve/Power Shots, tackles, keeper, opponent, and scoring
+-- Main server orchestrator for the Roblox_Slop Arcade Football sandbox.
+-- Manages pitch setup, custom athletic footballer rigs, ball physics, GK,
+-- tackle opponent dummy, goal scoring, and authoritative action handling.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
 
+local Config = require(ReplicatedStorage.Shared.Config)
 local BallController = require(script.BallController)
 local CharacterBuilder = require(script.CharacterBuilder)
-local Config = require(ReplicatedStorage.Shared.Config)
 local GoalManager = require(script.GoalManager)
 local GoalkeeperController = require(script.GoalkeeperController)
 local OpponentController = require(script.OpponentController)
@@ -19,13 +18,12 @@ local PitchBuilder = require(script.PitchBuilder)
 
 Players.CharacterAutoLoads = false
 
-local existingRemotes = ReplicatedStorage:FindFirstChild("Remotes")
-if existingRemotes then
-	existingRemotes:Destroy()
+local remotesFolder = ReplicatedStorage:FindFirstChild("FootballRemotes")
+if remotesFolder then
+	remotesFolder:Destroy()
 end
-
-local remotesFolder = Instance.new("Folder")
-remotesFolder.Name = "Remotes"
+remotesFolder = Instance.new("Folder")
+remotesFolder.Name = "FootballRemotes"
 remotesFolder.Parent = ReplicatedStorage
 
 local function makeRemote(name: string): RemoteEvent
@@ -35,77 +33,37 @@ local function makeRemote(name: string): RemoteEvent
 	return re
 end
 
-local ActionRemote = makeRemote("PlayerAction")
-local StateSyncRemote = makeRemote("PlayerStateSync")
-local FeedbackRemote = makeRemote("FeedbackEvent")
-local ScoreUpdateRemote = makeRemote("ScoreUpdate")
-local DribbleTouchRemote = makeRemote("DribbleTouch")
-local LaunchPlayerRemote = makeRemote("LaunchPlayer")
-local ResetCameraRemote = makeRemote("ResetCamera")
+local actionRemote = makeRemote("Action")
+local stateSyncRemote = makeRemote("StateSync")
+local feedbackRemote = makeRemote("Feedback")
+local matchStateRemote = makeRemote("MatchState")
+local playerLaunchRemote = makeRemote("PlayerLaunch")
 
 local pitchRefs = PitchBuilder.build()
 
-local function sendFeedback(text: string, style: string?)
-	FeedbackRemote:FireAllClients(text, style or "Info")
+local function broadcastFeedback(text: string, style: string?)
+	feedbackRemote:FireAllClients({
+		text = text,
+		style = style or "Info",
+	})
 end
 
-local function triggerPlayerLaunch(player: Player, impulseDir: Vector3)
-	LaunchPlayerRemote:FireClient(player, impulseDir)
-	sendFeedback("LAUNCHED!", "Miss")
+local function onPlayerImpactLaunch(player: Player, impulseDir: Vector3)
+	playerLaunchRemote:FireClient(player, { dir = impulseDir })
+	broadcastFeedback("LAUNCHED BY SHOT!", "Miss")
 end
 
-local ballController = BallController.new(sendFeedback, triggerPlayerLaunch)
-local gkController = GoalkeeperController.new(ballController, sendFeedback)
-local opponentController = OpponentController.new(sendFeedback)
+local ballController = BallController.new(broadcastFeedback, onPlayerImpactLaunch)
+local gkController = GoalkeeperController.new(broadcastFeedback)
+local opponentController = OpponentController.new(broadcastFeedback)
 
-local activeSlides: { [Player]: { endTime: number, dir: Vector3, hitBall: boolean, hitOpponent: boolean } } = {}
-
-local function resetPlay()
-	ballController:reset(Config.Ball.SpawnPos)
-	gkController:reset()
-	opponentController:reset()
-
-	for _, player in Players:GetPlayers() do
-		local char = player.Character
-		if char and char.PrimaryPart then
-			local spawnCF = CFrame.lookAt(Config.Ball.PlayerKickoffPos, Config.Ball.SpawnPos)
-			char:PivotTo(spawnCF)
-			char.PrimaryPart.AssemblyLinearVelocity = Vector3.zero
-			char:SetAttribute("AnimState", "Idle")
-			char:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
-		end
-		ResetCameraRemote:FireClient(player)
-	end
-end
-
-local goalManager = GoalManager.new(
-	pitchRefs,
-	ballController,
-	gkController,
-	function(scoringSide: string, homeScore: number, awayScore: number)
-		ScoreUpdateRemote:FireAllClients(homeScore, awayScore, goalManager:formatTimer())
-		sendFeedback(if scoringSide == "Home" then "GOAL!" else "OWN GOAL!", "Goal")
-
-		for _, player in Players:GetPlayers() do
-			local char = player.Character
-			if char then
-				char:SetAttribute("AnimState", "Celebrate")
-				char:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
-			end
-		end
-	end,
-	sendFeedback,
-	resetPlay
-)
-
-local function spawnFootballer(player: Player)
+local function spawnCustomCharacter(player: Player, spawnCF: CFrame)
 	if player.Character then
 		player.Character:Destroy()
 	end
 
-	local spawnCF = CFrame.lookAt(Config.Ball.PlayerKickoffPos, Config.Ball.SpawnPos)
-	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player")
-	rig.Parent = workspace
+	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF)
+	rig.Parent = Workspace
 	player.Character = rig
 
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -114,93 +72,138 @@ local function spawnFootballer(player: Player)
 			root:SetNetworkOwner(player)
 		end)
 	end
-
-	ScoreUpdateRemote:FireClient(player, goalManager.HomeScore, goalManager.AwayScore, goalManager:formatTimer())
-	ResetCameraRemote:FireClient(player)
 end
 
+local function getKickoffCFrame(index: number): CFrame
+	local base = Config.Ball.PlayerKickoffPos
+	local xOffset = (index - 1) * 5
+	local pos = Vector3.new(base.X + xOffset, base.Y, base.Z)
+	return CFrame.lookAt(pos, Vector3.new(pos.X, pos.Y, Config.Goal.AwayGoalZ))
+end
+
+local function resetAllPlayersForKickoff()
+	for idx, player in Players:GetPlayers() do
+		local cf = getKickoffCFrame(idx)
+		local char = player.Character
+		local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+		if char and root then
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			root.CFrame = cf
+			char:SetAttribute("AnimState", "Idle")
+			char:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
+			char:SetAttribute("MoveSpeed", 0)
+			char:SetAttribute("ChargeAlpha", 0)
+			char:SetAttribute("CurveBias", 0)
+		else
+			spawnCustomCharacter(player, cf)
+		end
+	end
+end
+
+local function resetPlay()
+	ballController:reset(Config.Ball.SpawnPos)
+	gkController:reset()
+	opponentController:reset()
+	resetAllPlayersForKickoff()
+	broadcastFeedback("PLAY RESET", "Info")
+end
+
+local goalManager = GoalManager.new(pitchRefs, matchStateRemote, feedbackRemote, function()
+	ballController:reset(Config.Ball.SpawnPos)
+	gkController:reset()
+	opponentController:reset()
+	resetAllPlayersForKickoff()
+end)
+
 Players.PlayerAdded:Connect(function(player: Player)
-	spawnFootballer(player)
+	local idx = #Players:GetPlayers()
+	spawnCustomCharacter(player, getKickoffCFrame(idx))
+	task.defer(function()
+		goalManager:sendState(player)
+	end)
 end)
 
 Players.PlayerRemoving:Connect(function(player: Player)
 	if ballController.Owner == player then
 		ballController:releasePossession(0.1)
 	end
-	activeSlides[player] = nil
+	if player.Character then
+		player.Character:Destroy()
+	end
 end)
 
-for _, player in Players:GetPlayers() do
-	task.spawn(spawnFootballer, player)
+for idx, player in Players:GetPlayers() do
+	spawnCustomCharacter(player, getKickoffCFrame(idx))
+	goalManager:sendState(player)
 end
 
-StateSyncRemote.OnServerEvent:Connect(function(player: Player, stateData: any)
-	if typeof(stateData) ~= "table" then
+stateSyncRemote.OnServerEvent:Connect(function(player: Player, data: any)
+	if typeof(data) ~= "table" then
 		return
 	end
 	local char = player.Character
 	if not char then
 		return
 	end
-	if char:GetAttribute("AnimState") == "Celebrate" and stateData.animState == "Idle" then
-		return
+	if typeof(data.animState) == "string" then
+		char:SetAttribute("AnimState", data.animState)
 	end
-
-	if typeof(stateData.animState) == "string" then
-		char:SetAttribute("AnimState", stateData.animState)
+	if typeof(data.animStartTime) == "number" then
+		char:SetAttribute("AnimStartTime", data.animStartTime)
 	end
-	if typeof(stateData.animStartTime) == "number" then
-		char:SetAttribute("AnimStartTime", stateData.animStartTime)
+	if typeof(data.animDir) == "number" then
+		char:SetAttribute("AnimDir", data.animDir)
 	end
-	if typeof(stateData.animDir) == "number" then
-		char:SetAttribute("AnimDir", stateData.animDir)
+	if typeof(data.isSprinting) == "boolean" then
+		char:SetAttribute("IsSprinting", data.isSprinting)
 	end
-	if typeof(stateData.isSprinting) == "boolean" then
-		char:SetAttribute("IsSprinting", stateData.isSprinting)
+	if typeof(data.moveSpeed) == "number" then
+		char:SetAttribute("MoveSpeed", math.clamp(data.moveSpeed, 0, 80))
 	end
-	if typeof(stateData.moveSpeed) == "number" then
-		char:SetAttribute("MoveSpeed", stateData.moveSpeed)
+	if typeof(data.chargeAlpha) == "number" then
+		char:SetAttribute("ChargeAlpha", math.clamp(data.chargeAlpha, 0, 1))
 	end
-	if typeof(stateData.chargeAlpha) == "number" then
-		char:SetAttribute("ChargeAlpha", stateData.chargeAlpha)
-	end
-	if typeof(stateData.curveBias) == "number" then
-		char:SetAttribute("CurveBias", stateData.curveBias)
+	if typeof(data.curveBias) == "number" then
+		char:SetAttribute("CurveBias", math.clamp(data.curveBias, -1, 1))
 	end
 end)
 
-ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, payload: any)
+local activeSlides: { [Player]: { dir: Vector3, untilTime: number, touchedBall: boolean, hitOpponent: boolean } } = {}
+
+actionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, payload: any)
 	if typeof(actionName) ~= "string" then
 		return
 	end
 	local data = if typeof(payload) == "table" then payload else {}
 
-	if actionName == "GKDiveLeft" then
-		gkController:triggerDive("Left")
+	if actionName == "ResetPlay" then
+		resetPlay()
+		return
+	elseif actionName == "GKDiveLeft" then
+		gkController:triggerManualDive(-1)
 		return
 	elseif actionName == "GKDiveRight" then
-		gkController:triggerDive("Right")
+		gkController:triggerManualDive(1)
 		return
 	elseif actionName == "GKLongBall" then
-		gkController:triggerLongBall()
-		return
-	elseif actionName == "ResetPlay" then
-		goalManager.GoalLock = false
-		resetPlay()
-		sendFeedback("KICKOFF RESET", "Info")
+		gkController:triggerLongBall(ballController, Players:GetPlayers())
 		return
 	end
 
 	local char = player.Character
 	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-	if not root then
+	if not char or not root then
 		return
 	end
 
-	local aimDir = if typeof(data.aimDir) == "Vector3" and data.aimDir.Magnitude > 0.001
+	local aimDir = if typeof(data.aimDir) == "Vector3" and data.aimDir.Magnitude > 0.01
 		then data.aimDir.Unit
 		else root.CFrame.LookVector
 	local charge = if typeof(data.charge) == "number" then math.clamp(data.charge, 0, 1) else 0.5
+	local curveSign = if typeof(data.curveSign) == "number" then data.curveSign else 0
+	local isPowerShot = data.isPowerShot == true
+	local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
 
 	if actionName == "Shoot" then
 		local aerialKind = ballController:evaluateAerialKick(player, root)
@@ -209,53 +212,62 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 			return
 		end
 
-		local curveSign = if typeof(data.curveSign) == "number" then math.clamp(math.round(data.curveSign), -1, 1) else 0
-		local isPowerShot = data.isPowerShot == true
-		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
-		local ok, shotKind = ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin)
+		local ok, kind = ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin)
 		if ok then
-			if shotKind == "PowerShot" then
-				sendFeedback("POWER SHOT!", "Accent")
-			elseif shotKind == "CurveShot" then
-				sendFeedback(if curveSign < 0 then "CURVE LEFT!" else "CURVE RIGHT!", "Info")
+			if kind == "PowerShot" then
+				broadcastFeedback(if curveSign ~= 0 then "POWER CURVE!" else "POWER SHOT!", "Accent")
+			elseif kind == "CurveShot" then
+				broadcastFeedback(if curveSign < 0 then "CURVE LEFT!" else "CURVE RIGHT!", "Info")
 			end
 		end
 	elseif actionName == "RainbowFlick" then
 		local ok, reason = ballController:performRainbowFlick(player, root, aimDir)
 		if ok then
-			sendFeedback("RAINBOW FLICK!", "Accent")
+			broadcastFeedback("RAINBOW FLICK!", "Accent")
 		elseif reason then
-			FeedbackRemote:FireClient(player, reason, "Miss")
+			feedbackRemote:FireClient(player, { text = reason, style = "Info" })
 		end
 	elseif actionName == "StandingTackle" then
+		-- Authoritatively block tackles when the player already owns the ball
+		if ballController.Owner == player then
+			return
+		end
 		local hitOpp = opponentController:tryHitByTackle(root, aimDir, false)
-		local hitBall = ballController:performStandingTackle(player, root, aimDir)
-		if hitBall and not hitOpp then
-			sendFeedback("POKE TACKLE!", "Info")
+		local touchedBall = ballController:performStandingTackle(player, root, aimDir)
+		if hitOpp and not touchedBall and ballController.OpponentHasBall then
+			ballController:dispossess(aimDir, Config.Actions.StandingTackle.PokePower, Config.Actions.StandingTackle.Lift, "BALL STOLEN!", "Info")
 		end
 	elseif actionName == "SlideTackle" then
+		-- Authoritatively block slide tackles when the player already owns the ball
+		if ballController.Owner == player then
+			return
+		end
+		local hitOpp = opponentController:tryHitByTackle(root, aimDir, true)
+		local touchedBall = ballController:performSlideTackleTouch(player, root, aimDir)
+		if hitOpp and not touchedBall and ballController.OpponentHasBall then
+			ballController:dispossess(aimDir, Config.Actions.SlideTackle.DeflectPower, Config.Actions.SlideTackle.Lift, "SLIDE STEAL!", "Accent")
+			touchedBall = true
+		end
 		activeSlides[player] = {
-			endTime = os.clock() + Config.Actions.SlideTackle.SlideDuration,
 			dir = aimDir,
-			hitBall = false,
-			hitOpponent = false,
+			untilTime = os.clock() + Config.Actions.SlideTackle.SlideDuration,
+			touchedBall = touchedBall,
+			hitOpponent = hitOpp,
 		}
 	elseif actionName == "TestLaunch" then
 		if ballController.Owner == player then
-			ballController:dispossess(aimDir, 24, 0.25)
+			ballController:dispossess(aimDir, 22, 0.25)
 		end
 	end
 end)
 
-local lastTimerBroadcast = 0
-
 RunService.Heartbeat:Connect(function(dt: number)
 	local clampedDt = math.min(dt, 0.05)
-	local playerList = Players:GetPlayers()
-
+	local players = Players:GetPlayers()
 	local now = os.clock()
+
 	for player, slide in activeSlides do
-		if now >= slide.endTime then
+		if now >= slide.untilTime or not player.Parent then
 			activeSlides[player] = nil
 		else
 			local char = player.Character
@@ -264,30 +276,26 @@ RunService.Heartbeat:Connect(function(dt: number)
 				if not slide.hitOpponent then
 					if opponentController:tryHitByTackle(root, slide.dir, true) then
 						slide.hitOpponent = true
+						if ballController.OpponentHasBall and not slide.touchedBall then
+							ballController:dispossess(slide.dir, Config.Actions.SlideTackle.DeflectPower, Config.Actions.SlideTackle.Lift, "SLIDE STEAL!", "Accent")
+							slide.touchedBall = true
+						end
 					end
 				end
-				if not slide.hitBall then
+				if not slide.touchedBall then
 					if ballController:performSlideTackleTouch(player, root, slide.dir) then
-						slide.hitBall = true
-						if not slide.hitOpponent then
-							sendFeedback("SLIDE TACKLE!", "Info")
-						end
+						slide.touchedBall = true
 					end
 				end
 			end
 		end
 	end
 
-	ballController:step(clampedDt, playerList, function(player: Player)
-		DribbleTouchRemote:FireClient(player)
+	ballController:step(clampedDt, players, function(owner: Player)
+		feedbackRemote:FireClient(owner, { dribbleTap = true })
 	end, opponentController)
 
-	gkController:step(clampedDt)
-	opponentController:step(clampedDt, playerList)
-	goalManager:step(clampedDt)
-
-	if (now - lastTimerBroadcast) >= 0.5 then
-		lastTimerBroadcast = now
-		ScoreUpdateRemote:FireAllClients(goalManager.HomeScore, goalManager.AwayScore, goalManager:formatTimer())
-	end
+	gkController:step(clampedDt, ballController)
+	opponentController:step(clampedDt, players)
+	goalManager:step(clampedDt, ballController, players)
 end)
