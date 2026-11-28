@@ -1,10 +1,10 @@
 --!strict
 -- Clean, mellow, non-obstructive Arcade Football HUD:
--- - Subtle center aiming reticle dot
+-- - Minimal center aiming reticle dot
 -- - Top Scoreboard (Home 0 - 0 Away + Match Timer)
--- - Center Event Banner (GOAL!, SAVE!, TACKLE HIT!, etc.)
+-- - Center Event Banner (GOAL!, POWER SHOT!, SAVE!, TACKLE HIT!, etc.)
 -- - Persistent Curve Direction badge (Curve: Off | Curve: Left | Curve: Right)
--- - Bottom Stamina + Shot Power + Possession / Aerial Strike indicator
+-- - Bottom Stamina + Shot / Power Shot meter + Possession / Aerial indicator
 -- - Off-screen Ball Locator & toggleable Control Guide from InputConfig
 
 local Players = game:GetService("Players")
@@ -53,7 +53,6 @@ function HUDController.new()
 	gui.IgnoreGuiInset = true
 	gui.Parent = playerGui
 
-	-- 0. Minimal center aiming reticle
 	local reticle = Instance.new("Frame")
 	reticle.Name = "AimReticle"
 	reticle.Size = UDim2.new(0, 7, 0, 7)
@@ -65,7 +64,6 @@ function HUDController.new()
 	addCorner(reticle, 4)
 	addStroke(reticle, Color3.fromRGB(20, 26, 36), 0.25, 1.2)
 
-	-- 1. Top Scoreboard
 	local scoreBar = Instance.new("Frame")
 	scoreBar.Name = "Scoreboard"
 	scoreBar.Size = UDim2.new(0, 356, 0, 50)
@@ -100,7 +98,6 @@ function HUDController.new()
 	timerBadge.Parent = scoreBar
 	addCorner(timerBadge, 8)
 
-	-- 2. Event Feedback Banner
 	local banner = Instance.new("TextLabel")
 	banner.Name = "FeedbackBanner"
 	banner.Size = UDim2.new(0, 360, 0, 52)
@@ -116,15 +113,13 @@ function HUDController.new()
 	addCorner(banner, 12)
 	addStroke(banner, Color3.fromRGB(255, 255, 255), 0.7)
 
-	-- 3. Bottom-Center Panel (Curve State + Status Pill + Shot Power + Stamina)
 	local bottomPanel = Instance.new("Frame")
 	bottomPanel.Name = "BottomMeters"
-	bottomPanel.Size = UDim2.new(0, 290, 0, 104)
-	bottomPanel.Position = UDim2.new(0.5, -145, 1, -118)
+	bottomPanel.Size = UDim2.new(0, 304, 0, 104)
+	bottomPanel.Position = UDim2.new(0.5, -152, 1, -118)
 	bottomPanel.BackgroundTransparency = 1
 	bottomPanel.Parent = gui
 
-	-- Always-visible Curve Direction Indicator (Curve: Off / Curve: Left / Curve: Right)
 	local curvePill = Instance.new("TextLabel")
 	curvePill.Name = "CurveIndicator"
 	curvePill.Size = UDim2.new(0, 166, 0, 24)
@@ -146,7 +141,7 @@ function HUDController.new()
 	statusPill.BackgroundColor3 = Color3.fromRGB(40, 108, 196)
 	statusPill.BackgroundTransparency = 0.18
 	statusPill.Font = Enum.Font.GothamBold
-	statusPill.TextSize = 12
+	statusPill.TextSize = 11
 	statusPill.TextColor3 = Color3.fromRGB(255, 255, 255)
 	statusPill.Text = "POSSESSION"
 	statusPill.Visible = false
@@ -155,7 +150,7 @@ function HUDController.new()
 
 	local powerTrack = Instance.new("Frame")
 	powerTrack.Name = "PowerTrack"
-	powerTrack.Size = UDim2.new(1, 0, 0, 15)
+	powerTrack.Size = UDim2.new(1, 0, 0, 16)
 	powerTrack.Position = UDim2.new(0, 0, 0, 56)
 	powerTrack.BackgroundColor3 = Color3.fromRGB(18, 24, 36)
 	powerTrack.BackgroundTransparency = 0.22
@@ -209,7 +204,6 @@ function HUDController.new()
 	staminaText.ZIndex = 3
 	staminaText.Parent = staminaTrack
 
-	-- 4. Off-Screen Ball Finder
 	local ballFinder = Instance.new("TextLabel")
 	ballFinder.Name = "BallFinder"
 	ballFinder.Size = UDim2.new(0, 148, 0, 28)
@@ -225,10 +219,9 @@ function HUDController.new()
 	addCorner(ballFinder, 14)
 	addStroke(ballFinder, Color3.fromRGB(242, 198, 56), 0.30)
 
-	-- 5. Compact Toggleable Control Guide (mirrors InputConfig)
 	local guidePanel = Instance.new("Frame")
 	guidePanel.Name = "ControlGuide"
-	guidePanel.Size = UDim2.new(0, 266, 0, 388)
+	guidePanel.Size = UDim2.new(0, 266, 0, 412)
 	guidePanel.Position = UDim2.new(1, -280, 0, 74)
 	guidePanel.BackgroundColor3 = Color3.fromRGB(16, 22, 34)
 	guidePanel.BackgroundTransparency = 0.20
@@ -351,6 +344,7 @@ function HUDController:updateMeters(
 	isExhausted: boolean,
 	chargeAlpha: number,
 	isCurveActive: boolean,
+	isPowerShot: boolean,
 	aerialMode: string?,
 	hasPossession: boolean
 )
@@ -370,9 +364,12 @@ function HUDController:updateMeters(
 	if chargeAlpha > 0.01 then
 		self.PowerTrack.Visible = true
 		self.PowerFill.Size = UDim2.fromScale(math.clamp(chargeAlpha, 0.05, 1), 1)
-		if isCurveActive then
+		if isPowerShot then
+			self.PowerFill.BackgroundColor3 = Color3.fromRGB(242, 126, 44)
+			self.PowerLabel.Text = "POWER SHOT"
+		elseif isCurveActive then
 			self.PowerFill.BackgroundColor3 = Color3.fromRGB(86, 186, 240)
-			self.PowerLabel.Text = "CURVE SHOT POWER"
+			self.PowerLabel.Text = "CURVE SHOT"
 		else
 			self.PowerFill.BackgroundColor3 = Color3.fromRGB(242, 198, 56)
 			self.PowerLabel.Text = "SHOT POWER"
@@ -392,7 +389,7 @@ function HUDController:updateMeters(
 	elseif hasPossession then
 		self.StatusPill.Visible = true
 		self.StatusPill.BackgroundColor3 = Color3.fromRGB(40, 108, 196)
-		self.StatusPill.Text = "POSSESSION — LMB TO SHOOT (Q/E CURVE)"
+		self.StatusPill.Text = "POSSESSION — LMB SHOOT | LMB+RMB POWER"
 	else
 		self.StatusPill.Visible = false
 	end

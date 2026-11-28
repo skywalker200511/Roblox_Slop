@@ -1,9 +1,9 @@
 --!strict
 -- Server entry point:
--- 1. Clears legacy scene objects & builds the mellow, complete football stadium
+-- 1. Clears legacy scene objects & builds the expanded, mellow football stadium
 -- 2. Sets up shared RemoteEvents for authoritative gameplay
--- 3. Spawns the connected athletic footballer, 32-panel ball, goalkeeper, and tackle opponent
--- 4. Drives physics, possession, Q/E curved & straight shots, tackles, keeper, opponent, and scoring
+-- 3. Spawns the connected athletic footballer, gliding 32-panel ball, goalkeeper, and tackle opponent
+-- 4. Drives physics, possession, Normal/Curve/Power Shots, tackles, keeper, opponent, and scoring
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -203,19 +203,22 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	local charge = if typeof(data.charge) == "number" then math.clamp(data.charge, 0, 1) else 0.5
 
 	if actionName == "Shoot" then
-		-- Check airborne volley/bicycle first
 		local aerialKind = ballController:evaluateAerialKick(player, root)
 		if aerialKind then
 			ballController:performAerialKick(root, aimDir, charge, aerialKind)
 			return
 		end
 
-		-- Launch immediately with zero delay drift so real ball path matches preview endpoint
 		local curveSign = if typeof(data.curveSign) == "number" then math.clamp(math.round(data.curveSign), -1, 1) else 0
+		local isPowerShot = data.isPowerShot == true
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
-		local ok, shotKind = ballController:performShot(player, root, aimDir, charge, curveSign, launchOrigin)
-		if ok and shotKind == "CurveShot" then
-			sendFeedback(if curveSign < 0 then "CURVE LEFT!" else "CURVE RIGHT!", "Info")
+		local ok, shotKind = ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin)
+		if ok then
+			if shotKind == "PowerShot" then
+				sendFeedback("POWER SHOT!", "Accent")
+			elseif shotKind == "CurveShot" then
+				sendFeedback(if curveSign < 0 then "CURVE LEFT!" else "CURVE RIGHT!", "Info")
+			end
 		end
 	elseif actionName == "RainbowFlick" then
 		local ok, reason = ballController:performRainbowFlick(player, root, aimDir)

@@ -1,7 +1,7 @@
 --!strict
 -- Responsive football player movement, stamina/sprint, zero-lag leading-foot
--- ball possession, Q/E curve toggles (without shooting), subtle accurate white
--- trajectory guide, skills, tackles, and recovery.
+-- ball possession, Q/E curve toggles, LMB+RMB Power Shot, subtle accurate white
+-- trajectory guide, dynamic camera shot framing, skills, tackles, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -24,7 +24,6 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 	container.Name = "ClientIndicators"
 	container.Parent = Workspace
 
-	-- Subtle ground shadow under free/airborne ball
 	local shadow = Instance.new("Part")
 	shadow.Name = "BallGroundRing"
 	shadow.Shape = Enum.PartType.Cylinder
@@ -39,7 +38,6 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 	shadow.Transparency = 0.62
 	shadow.Parent = container
 
-	-- Subtle non-neon possession ring under the player's controlled ball
 	local possRing = Instance.new("Part")
 	possRing.Name = "PossessionRing"
 	possRing.Shape = Enum.PartType.Cylinder
@@ -54,7 +52,6 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 	possRing.Transparency = 1
 	possRing.Parent = container
 
-	-- Subtle, thin, short semi-transparent white trajectory guide (non-neon!)
 	local tracerFolder = Instance.new("Folder")
 	tracerFolder.Name = "ShotTracer"
 	tracerFolder.Parent = container
@@ -76,7 +73,6 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 		seg.CastShadow = false
 		seg.Material = Enum.Material.SmoothPlastic
 		seg.Color = Color3.fromRGB(255, 255, 255)
-		-- Gentle fade toward the far tip so the guide stays subtle
 		seg.Transparency = math.clamp(alpha + ((i - 1) / segCount) * 0.24, 0.35, 0.78)
 		seg.CFrame = CFrame.new(0, -100, 0)
 		seg.Parent = tracerFolder
@@ -126,9 +122,13 @@ function PlayerController.new(remotes: {
 	self.LaunchStartTime = 0
 	self.LastSlideFleckTime = 0
 
-	-- Explicit Q/E curve toggle state: "Off" | "Left" | "Right"
+	-- Curve toggle ("Off" | "Left" | "Right") + Shot / Power Shot (LMB + RMB) tracking
 	self.CurveMode = "Off"
 	self.IsChargingShot = false
+	self.IsPowerShot = false
+	self.LmbDown = false
+	self.RmbDown = false
+	self.LastRmbDownTime = 0
 	self.ChargeStartTime = 0
 	self.LocalReleaseLockUntil = 0
 	self.DribblePhase = 0
@@ -160,6 +160,7 @@ function PlayerController:setCharacter(character: Model?)
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.State = "Free"
 	self.IsChargingShot = false
+	self.IsPowerShot = false
 	self.CurveMode = "Off"
 	self.HUD:updateCurveMode(self.CurveMode)
 	self:_hideTracer()
@@ -308,7 +309,7 @@ function PlayerController:_getAerialOption(ball: BasePart?): string?
 
 	local inBikeHeight = ballY >= bikeCfg.MinBallY and ballY <= bikeCfg.MaxBallY
 	local inBikeRange = flatDist <= bikeCfg.Range
-	local overhead = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 6.0 and flatDist <= 6.0)
+	local overhead = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 5.6 and flatDist <= 6.2)
 
 	if inBikeHeight and inBikeRange and overhead then
 		return "BicycleKick"
@@ -328,6 +329,7 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 	end
 
 	self.IsChargingShot = false
+	self.IsPowerShot = false
 	self:_hideTracer()
 	self.State = "Launched"
 	self.LaunchStartTime = os.clock()
@@ -342,8 +344,12 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 end
 
 function PlayerController:_releaseShot()
-	-- Immediately remove trajectory guide the instant the shot is taken
+	-- Immediately hide trajectory guide on release
 	self:_hideTracer()
+
+	local isPower = self.IsPowerShot
+	self.IsChargingShot = false
+	self.IsPowerShot = false
 
 	if not self.Root or self.State ~= "Free" then
 		return
@@ -369,10 +375,12 @@ function PlayerController:_releaseShot()
 		self.ActionCooldownUntil = self.StateEndTime
 		self.Root.AssemblyLinearVelocity = Vector3.new(0, 18, 0)
 		self:_setAnim("BicycleKick", 0)
+		self.CameraController:pulseShotLinger(0, true)
 		self.Remotes.Action:FireServer("Shoot", {
 			aimDir = camAimDir,
 			charge = math.max(chargeDuration, 0.72),
 			curveSign = 0,
+			isPowerShot = false,
 		})
 		self:_setCurveMode("Off")
 		return
@@ -382,20 +390,29 @@ function PlayerController:_releaseShot()
 		self.ActionCooldownUntil = self.StateEndTime
 		self.Root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X * 0.4, 13, self.CurrentVel.Z * 0.4)
 		self:_setAnim("Volley", 0)
+		self.CameraController:pulseShotLinger(0, false)
 		self.Remotes.Action:FireServer("Shoot", {
 			aimDir = camAimDir,
 			charge = chargeDuration,
 			curveSign = 0,
+			isPowerShot = false,
 		})
 		self:_setCurveMode("Off")
 		return
 	end
 
-	-- Grounded shot (straight when CurveMode == "Off", curved only when Left/Right is selected)
+	-- Grounded shot: Power Shot (LMB+RMB), Curve Shot (Q/E active), or Normal Shot
 	local launchOrigin = ShotPhysics.computeLaunchOrigin(self.Root.Position, camAimDir)
 	self.LocalReleaseLockUntil = now + 0.34
+	self.CameraController:pulseShotLinger(curveSign, isPower)
 
-	if curveSign ~= 0 then
+	if isPower then
+		self.State = "Action"
+		self.StateEndTime = now + 0.38
+		self.ActionCooldownUntil = now + Config.Actions.PowerShot.Cooldown
+		self:_setAnim("PowerShot", 0)
+		self:_emitFootVFX("GrassFlecks", 10)
+	elseif curveSign ~= 0 then
 		self.State = "Action"
 		self.StateEndTime = now + 0.34
 		self.ActionCooldownUntil = now + Config.Actions.CurveShot.Cooldown
@@ -411,10 +428,10 @@ function PlayerController:_releaseShot()
 		aimDir = camAimDir,
 		charge = chargeDuration,
 		curveSign = curveSign,
+		isPowerShot = isPower,
 		launchOrigin = launchOrigin,
 	})
 
-	-- Reset selected curve back to Off cleanly after each shot
 	if self.CurveMode ~= "Off" then
 		self:_setCurveMode("Off")
 	end
@@ -449,6 +466,7 @@ function PlayerController:_bindInputs()
 		elseif InputConfig.matchesInput("ResetPlay", input) then
 			self.State = "Free"
 			self.IsChargingShot = false
+			self.IsPowerShot = false
 			self:_setCurveMode("Off")
 			self:_hideTracer()
 			self.CurrentVel = Vector3.zero
@@ -480,22 +498,38 @@ function PlayerController:_bindInputs()
 			return
 		end
 
+		local now = os.clock()
+
+		-- Track RMB for LMB + RMB Power Shot chord
+		if InputConfig.matchesInput("PowerShotMod", input) then
+			self.RmbDown = true
+			self.LastRmbDownTime = now
+			if self.State == "Free" and self.IsChargingShot then
+				-- Pressing RMB while charging LMB upgrades seamlessly into Power Shot!
+				self.IsPowerShot = true
+			end
+			return
+		end
+
 		if self.State ~= "Free" then
 			return
 		end
-		local now = os.clock()
 
-		-- LMB shoots (uses CurveMode if Left or Right is selected)
+		-- LMB initiates shoot (and upgrades immediately to Power Shot if RMB is also clicked/held)
 		if InputConfig.matchesInput("NormalShot", input) then
+			self.LmbDown = true
 			if now < self.ActionCooldownUntil then
 				return
 			end
 			local ball = Workspace:FindFirstChild("Football") :: BasePart?
+			local isPowerChord = self.RmbDown or ((now - self.LastRmbDownTime) <= 0.16)
 			if self:_getAerialOption(ball) ~= nil then
 				self.ChargeStartTime = now
+				self.IsPowerShot = false
 				self:_releaseShot()
 			else
 				self.IsChargingShot = true
+				self.IsPowerShot = isPowerChord
 				self.ChargeStartTime = now
 			end
 			return
@@ -544,6 +578,7 @@ function PlayerController:_bindInputs()
 			self.FacingDir = slideDir
 			self.SlideDir = slideDir
 			self.IsChargingShot = false
+			self.IsPowerShot = false
 			self:_hideTracer()
 			self.State = "Slide"
 			self.StateEndTime = now + cfg.SlideDuration
@@ -556,14 +591,21 @@ function PlayerController:_bindInputs()
 	end)
 
 	UserInputService.InputEnded:Connect(function(input: InputObject)
-		if self.IsChargingShot and InputConfig.matchesInput("NormalShot", input) then
-			self.IsChargingShot = false
-			self:_releaseShot()
+		if InputConfig.matchesInput("NormalShot", input) then
+			self.LmbDown = false
+			if self.IsChargingShot then
+				self:_releaseShot()
+			end
+		elseif InputConfig.matchesInput("PowerShotMod", input) then
+			self.RmbDown = false
+			-- If user clicked LMB+RMB together and released RMB first, fire the Power Shot cleanly!
+			if self.IsChargingShot and self.IsPowerShot then
+				self:_releaseShot()
+			end
 		end
 	end)
 end
 
--- Smooth, zero-lag leading-foot ball positioning while local player holds possession
 function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root: BasePart)
 	local pSpeed = self.CurrentVel.Magnitude
 	local leadDir = ShotPhysics.flatUnit(self.FacingDir)
@@ -573,7 +615,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		self.DribblePhase += dt * (5.2 + pSpeed * 0.24)
 	end
 
-	-- Keep the ball directly beside the leading foot with subtle natural stride weave
 	local sideWeave = if pSpeed > 1.5
 		then math.sin(self.DribblePhase) * 0.34 + 0.18
 		else Config.Ball.FootSideOffset
@@ -585,14 +626,12 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	local targetZ = math.clamp(root.Position.Z + leadDir.Z * forwardDist + rightDir.Z * sideWeave, -halfL, halfL)
 	local targetPos = Vector3.new(targetX, Config.Ball.Radius + 0.02, targetZ)
 
-	-- Smooth, tight exponential follow directly on client RenderStepped (minimal lag, zero jitter/snapping)
 	local followAlpha = 1 - math.exp(-34 * dt)
 	local prevPos = ball.Position
 	local nextPos = prevPos:Lerp(targetPos, followAlpha)
 	local stepDelta = nextPos - prevPos
 	local stepFlat = Vector3.new(stepDelta.X, 0, stepDelta.Z)
 
-	-- Roll the 32-panel ball smoothly in the exact direction it moves across the grass
 	local nextRot = ball.CFrame.Rotation
 	if stepFlat.Magnitude > 0.002 then
 		local rollAxis = Vector3.yAxis:Cross(stepFlat.Unit)
@@ -623,7 +662,6 @@ function PlayerController:update(dt: number)
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = self:_getMoveInput()
 
-	-- 1. Action & recovery state machine
 	if self.State == "Action" then
 		if now >= self.StateEndTime then
 			self.State = "Free"
@@ -690,7 +728,6 @@ function PlayerController:update(dt: number)
 		end
 	end
 
-	-- 2. Smooth football movement & sprint stamina
 	local isSprinting = false
 	local wantsSprint = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
 		or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
@@ -761,20 +798,21 @@ function PlayerController:update(dt: number)
 	local lookCF = CFrame.lookAt(pos, pos + self.FacingDir)
 	root.CFrame = CFrame.new(pos) * lookCF.Rotation
 
-	-- 3. Tight foot-relative ball positioning during possession
 	if hasBall and ball then
 		self:_updatePossessedBall(dt, ball, root)
 	end
 
-	-- 4. Sync procedural animation parameters
 	local moveSpeed = if self.State == "Free" then self.CurrentVel.Magnitude else 0
 	local chargeAlpha = if self.IsChargingShot then math.clamp((now - self.ChargeStartTime) / 0.52, 0, 1) else 0
 	local curveSign = self:_getCurveSign()
 
+	-- Drive dynamic shot camera zoom-in & curve-side camera shift/angle!
+	self.CameraController:setShotPresentation(self.IsChargingShot, curveSign, self.IsPowerShot)
+
 	char:SetAttribute("MoveSpeed", moveSpeed)
 	char:SetAttribute("IsSprinting", isSprinting)
 	char:SetAttribute("ChargeAlpha", chargeAlpha)
-	char:SetAttribute("CurveBias", if self.IsChargingShot then curveSign else 0)
+	char:SetAttribute("CurveBias", 0) -- Player stays upright; camera handles curve angle
 
 	if (now - self.LastSyncTime) >= 0.08 then
 		self.LastSyncTime = now
@@ -782,17 +820,17 @@ function PlayerController:update(dt: number)
 			moveSpeed = moveSpeed,
 			isSprinting = isSprinting,
 			chargeAlpha = chargeAlpha,
-			curveBias = if self.IsChargingShot then curveSign else 0,
+			curveBias = 0,
 		})
 	end
 
-	-- 5. Update HUD meters, possession ring, ball shadow, and subtle accurate trajectory guide
 	local aerialOption = if self.State == "Free" then self:_getAerialOption(ball) else nil
 	self.HUD:updateMeters(
 		self.Stamina / Config.Movement.MaxStamina,
 		isExhausted,
 		chargeAlpha,
 		curveSign ~= 0,
+		self.IsPowerShot,
 		aerialOption,
 		hasBall
 	)
@@ -816,15 +854,17 @@ function PlayerController:update(dt: number)
 			self.PossessionRing.Transparency = 1
 		end
 
-		-- Subtle semi-transparent white trajectory guide (matches exact launch origin, speed, gravity & curve)
-		local canShootBall = hasBall or (ball.Position - root.Position).Magnitude <= Config.Actions.CurveShot.Range
+		local canShootBall = hasBall or (ball.Position - root.Position).Magnitude <= Config.Actions.PowerShot.Range
 		if self.IsChargingShot and self.State == "Free" and canShootBall then
 			local camAim = self.CameraController:getAimDirection()
 			local launchOrigin = if hasBall
 				then ShotPhysics.computeLaunchOrigin(root.Position, camAim)
 				else ball.Position
 
-			local shotKind = if curveSign ~= 0 then "CurveShot" else "NormalShot"
+			local shotKind = if self.IsPowerShot
+				then "PowerShot"
+				elseif curveSign ~= 0 then "CurveShot"
+				else "NormalShot"
 			local vel, spin = ShotPhysics.computeShot(camAim, chargeAlpha, shotKind, curveSign)
 			self:_updateTracer(launchOrigin, vel, spin)
 		else

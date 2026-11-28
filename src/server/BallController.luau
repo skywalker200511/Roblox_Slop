@@ -1,8 +1,7 @@
 --!strict
--- Server-authoritative football physics, standard 32-panel truncated-icosahedron
--- ball design (12 black pentagon panels + 20 white hexagonal faces framed by seams),
--- zero-lag possession via controlled network ownership handoff, and exact shared
--- ShotPhysics integration so real shots match the trajectory preview.
+-- Server-authoritative football physics, 32-panel ball design, low-gravity
+-- gliding flight via continuous VectorForce lift, zero-lag possession handoff,
+-- and exact shared ShotPhysics integration (Normal, Curve, and Power Shots).
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -14,14 +13,10 @@ local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 local BallController = {}
 BallController.__index = BallController
 
--- Builds a clean, lightweight 32-panel classic football surface around the sphere:
--- 12 black spherical-cap panels at the exact 12 icosahedron vertices + 30 thin
--- curved seam connectors framing the 20 white hexagonal panels cleanly.
 local function build32PanelSurface(ball: Part)
 	local r = Config.Ball.Radius
 	local phi = (1 + math.sqrt(5)) / 2
 
-	-- Exact 12 unit vertices of a regular icosahedron (centers of the 12 black pentagons)
 	local rawVerts = {
 		Vector3.new(0, 1, phi),
 		Vector3.new(0, -1, phi),
@@ -42,7 +37,6 @@ local function build32PanelSurface(ball: Part)
 		verts[i] = v.Unit
 	end
 
-	-- 1. 12 flush black spherical-cap pentagon panels (protrude by only 0.012 studs for crisp curved look)
 	local capOffset = r * 0.235
 	local capRadius = r * 0.78
 	for i, dir in verts do
@@ -67,12 +61,10 @@ local function build32PanelSurface(ball: Part)
 		weld.Parent = cap
 	end
 
-	-- 2. 30 crisp dark seam segments along the 30 icosahedron edges framing the 20 white hexagons
 	local seamIndex = 0
 	for i = 1, 12 do
 		for j = i + 1, 12 do
 			local chord = (verts[i] - verts[j]).Magnitude
-			-- Adjacent icosahedron vertices have chord length ~= 1.0515
 			if chord < 1.2 then
 				seamIndex += 1
 				local midDir = (verts[i] + verts[j]).Unit
@@ -125,8 +117,8 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	ball.Material = Enum.Material.SmoothPlastic
 	ball.TopSurface = Enum.SurfaceType.Smooth
 	ball.BottomSurface = Enum.SurfaceType.Smooth
-	-- Lighter, responsive football feel (lower density, crisp bounce)
-	ball.CustomPhysicalProperties = PhysicalProperties.new(0.22, 0.42, 0.60, 1.0, 0.80)
+	-- Lighter weight + buoyant bounce for smooth, responsive gliding
+	ball.CustomPhysicalProperties = PhysicalProperties.new(0.14, 0.36, 0.64, 1.0, 0.82)
 	ball.CollisionGroup = "Ball"
 	ball:SetAttribute("OwnerUserId", 0)
 	ball:SetAttribute("IsPossessed", false)
@@ -136,10 +128,23 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 		ball:SetNetworkOwner(nil)
 	end)
 
-	-- Attach classic 32-panel black-and-white football surface
 	build32PanelSurface(ball)
 
-	-- Lightweight kick burst particle emitter
+	-- Continuous 240Hz upward buoyancy VectorForce reducing effective gravity to Config.Ball.GravityScale
+	-- so shots glide gracefully through the air instead of dropping fast!
+	local centerAtt = Instance.new("Attachment")
+	centerAtt.Name = "GlideForceAttachment"
+	centerAtt.Parent = ball
+
+	local glideForce = Instance.new("VectorForce")
+	glideForce.Name = "GlideGravityLift"
+	glideForce.Attachment0 = centerAtt
+	glideForce.ApplyAtCenterOfMass = true
+	glideForce.RelativeTo = Enum.ActuatorRelativeTo.World
+	glideForce.Force = Vector3.new(0, ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale), 0)
+	glideForce.Enabled = true
+	glideForce.Parent = ball
+
 	local kickBurst = Instance.new("ParticleEmitter")
 	kickBurst.Name = "KickBurst"
 	kickBurst.Enabled = false
@@ -149,16 +154,15 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 		NumberSequenceKeypoint.new(1, 1),
 	})
 	kickBurst.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.35),
+		NumberSequenceKeypoint.new(0, 0.36),
 		NumberSequenceKeypoint.new(1, 0.05),
 	})
-	kickBurst.Lifetime = NumberRange.new(0.16, 0.30)
-	kickBurst.Speed = NumberRange.new(8, 18)
+	kickBurst.Lifetime = NumberRange.new(0.18, 0.34)
+	kickBurst.Speed = NumberRange.new(8, 20)
 	kickBurst.SpreadAngle = Vector2.new(180, 180)
 	kickBurst.Drag = 4.0
 	kickBurst.Parent = ball
 
-	-- Subtle flight trail (non-neon, clean readability)
 	local att0 = Instance.new("Attachment")
 	att0.Position = Vector3.new(0, r * 0.42, 0)
 	att0.Parent = ball
@@ -170,21 +174,22 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	trail.Name = "ShotTrail"
 	trail.Attachment0 = att0
 	trail.Attachment1 = att1
-	trail.Lifetime = 0.28
+	trail.Lifetime = 0.34
 	trail.MinLength = 0.2
 	trail.FaceCamera = true
 	trail.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.42),
+		NumberSequenceKeypoint.new(0, 0.38),
 		NumberSequenceKeypoint.new(1, 1),
 	})
 	trail.WidthScale = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.75),
+		NumberSequenceKeypoint.new(0, 0.78),
 		NumberSequenceKeypoint.new(1, 0.10),
 	})
 	trail.Enabled = false
 	trail.Parent = ball
 
 	self.Ball = ball
+	self.GlideForce = glideForce
 	self.Trail = trail
 	self.KickBurst = kickBurst
 	self.SpinVec = Vector3.zero
@@ -216,13 +221,22 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	return self
 end
 
+function BallController:_syncGlideForce(enabled: boolean)
+	self.GlideForce.Force = Vector3.new(
+		0,
+		self.Ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale),
+		0
+	)
+	self.GlideForce.Enabled = enabled
+end
+
 function BallController:setOwner(player: Player?)
 	self.Owner = player
 	self.Ball:SetAttribute("OwnerUserId", if player then player.UserId else 0)
 	self.Ball:SetAttribute("IsPossessed", player ~= nil)
 
-	-- Hand network ownership to the possessing player so local foot-tracking has ZERO network lag!
-	-- Return ownership to the server (nil) whenever the ball is free/kicked.
+	self:_syncGlideForce(player == nil)
+
 	pcall(function()
 		self.Ball:SetNetworkOwner(player)
 	end)
@@ -240,6 +254,7 @@ function BallController:releasePossession(pickupLockSec: number?)
 	if self.Owner ~= nil then
 		self:setOwner(nil)
 	else
+		self:_syncGlideForce(true)
 		pcall(function()
 			self.Ball:SetNetworkOwner(nil)
 		end)
@@ -273,14 +288,13 @@ end
 function BallController:_placeAtValidatedOrigin(root: BasePart, cameraAimDir: Vector3, clientOrigin: Vector3?)
 	local fallback = ShotPhysics.computeLaunchOrigin(root.Position, cameraAimDir)
 	local origin = fallback
-	-- Use client's exact preview launch origin if it is reasonably near the player (prevents lag mismatch)
 	if clientOrigin and (clientOrigin - root.Position).Magnitude <= 8.5 then
 		origin = Vector3.new(clientOrigin.X, math.max(clientOrigin.Y, Config.Ball.Radius + 0.04), clientOrigin.Z)
 	end
 	self.Ball.CFrame = CFrame.new(origin) * self.Ball.CFrame.Rotation
 end
 
-function BallController:applyKick(velocity: Vector3, spin: Vector3, trailColor: Color3, shotType: string, isGK: boolean?)
+function BallController:applyKick(velocity: Vector3, spin: Vector3, trailColor: Color3, shotType: string, isGK: boolean?, burstCount: number?)
 	self:releasePossession(0.32)
 	local ball = self.Ball
 	ball.AssemblyLinearVelocity = velocity
@@ -289,7 +303,7 @@ function BallController:applyKick(velocity: Vector3, spin: Vector3, trailColor: 
 		ball.AssemblyAngularVelocity = spin * 0.55
 	else
 		local flatDir = ShotPhysics.flatUnit(velocity)
-		ball.AssemblyAngularVelocity = flatDir:Cross(Vector3.yAxis) * 14
+		ball.AssemblyAngularVelocity = flatDir:Cross(Vector3.yAxis) * 12
 	end
 	self.ActiveShot = not isGK and shotType ~= "RainbowFlick" and shotType ~= "Poke"
 	self.ShotReported = false
@@ -297,7 +311,7 @@ function BallController:applyKick(velocity: Vector3, spin: Vector3, trailColor: 
 	self.LastKickWasGK = if isGK then true else false
 	self.LastShotType = shotType
 	self:setTrailColor(trailColor, true)
-	self.KickBurst:Emit(9)
+	self.KickBurst:Emit(burstCount or 9)
 end
 
 function BallController:dispossess(knockDir: Vector3, power: number, lift: number, feedbackText: string?, feedbackStyle: string?)
@@ -315,18 +329,22 @@ function BallController:dispossess(knockDir: Vector3, power: number, lift: numbe
 	end
 end
 
--- Unified shot handler: applies curve ONLY when curveSign ~= 0 (-1 Left, +1 Right)
+-- Unified shot handler supporting Normal, Curve (Q/E), and Power Shot (LMB+RMB)
 function BallController:performShot(
 	player: Player,
 	root: BasePart,
 	cameraAimDir: Vector3,
 	chargeAlpha: number,
 	curveSign: number,
+	isPowerShot: boolean,
 	clientOrigin: Vector3?
 ): (boolean, string)
 	local isOwner = (self.Owner == player)
 	local isCurve = (curveSign ~= 0)
-	local maxRange = if isCurve then Config.Actions.CurveShot.Range else Config.Actions.NormalShot.Range
+	local maxRange = if isPowerShot
+		then Config.Actions.PowerShot.Range
+		elseif isCurve then Config.Actions.CurveShot.Range
+		else Config.Actions.NormalShot.Range
 	local dist = (self.Ball.Position - root.Position).Magnitude
 
 	if not isOwner and dist > maxRange then
@@ -337,11 +355,18 @@ function BallController:performShot(
 		self:_placeAtValidatedOrigin(root, cameraAimDir, clientOrigin)
 	end
 
-	local shotKind = if isCurve then "CurveShot" else "NormalShot"
-	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, shotKind, curveSign)
-	local trailCol = if isCurve then Color3.fromRGB(92, 192, 245) else Color3.fromRGB(246, 248, 252)
+	local shotKind = if isPowerShot
+		then "PowerShot"
+		elseif isCurve then "CurveShot"
+		else "NormalShot"
 
-	self:applyKick(vel, spin, trailCol, shotKind)
+	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, shotKind, curveSign)
+	local trailCol = if isPowerShot
+		then Color3.fromRGB(245, 162, 52)
+		elseif isCurve then Color3.fromRGB(92, 192, 245)
+		else Color3.fromRGB(246, 248, 252)
+
+	self:applyKick(vel, spin, trailCol, shotKind, false, if isPowerShot then 16 else 9)
 	return true, shotKind
 end
 
@@ -395,7 +420,7 @@ function BallController:evaluateAerialKick(player: Player, root: BasePart): (str
 
 	local inBikeHeight = ballY >= bikeCfg.MinBallY and ballY <= bikeCfg.MaxBallY
 	local inBikeRange = flatDist <= bikeCfg.Range
-	local overheadPosition = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 6.0 and flatDist <= 6.0)
+	local overheadPosition = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 5.6 and flatDist <= 6.2)
 
 	if inBikeHeight and inBikeRange and overheadPosition then
 		return "BicycleKick", true
@@ -411,12 +436,12 @@ end
 function BallController:performAerialKick(root: BasePart, cameraAimDir: Vector3, chargeAlpha: number, kickKind: string): boolean
 	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, kickKind, 0)
 	if kickKind == "BicycleKick" then
-		self:applyKick(vel, spin, Color3.fromRGB(240, 128, 56), "BicycleKick")
+		self:applyKick(vel, spin, Color3.fromRGB(240, 128, 56), "BicycleKick", false, 14)
 		if self.OnShotFeedback then
 			self.OnShotFeedback("BICYCLE KICK!", "Accent")
 		end
 	else
-		self:applyKick(vel, spin, Color3.fromRGB(242, 196, 72), "Volley")
+		self:applyKick(vel, spin, Color3.fromRGB(242, 196, 72), "Volley", false, 12)
 		if self.OnShotFeedback then
 			self.OnShotFeedback("VOLLEY!", "Accent")
 		end
@@ -473,7 +498,7 @@ function BallController:launchFromGoalkeeper(originPos: Vector3, clearDir: Vecto
 	local dir = ShotPhysics.flatUnit(clearDir)
 	local vel = dir * Config.Goalkeeper.ClearPower + Vector3.new(0, Config.Goalkeeper.ClearUpward, 0)
 	local rightAxis = dir:Cross(Vector3.yAxis)
-	self:applyKick(vel, -rightAxis * 12, Color3.fromRGB(168, 224, 96), "GKClear", true)
+	self:applyKick(vel, -rightAxis * 10, Color3.fromRGB(168, 224, 96), "GKClear", true)
 end
 
 function BallController:step(dt: number, players: { Player }, onDribbleTouch: (Player) -> ())
@@ -484,8 +509,6 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 	local now = os.clock()
 
-	-- 1. Possessed state: client owns network authority for zero-lag foot tracking;
-	-- server validates owner health/state and triggers periodic dribble-tap animation sync.
 	if self.Owner ~= nil then
 		local owner = self.Owner
 		local char = owner.Character
@@ -512,10 +535,14 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 		end
 	end
 
-	-- 2. Free-ball physics (uses exact shared ShotPhysics.stepAero to match preview endpoint!)
+	-- Ensure gliding VectorForce stays enabled and calibrated for free ball
+	if not self.GlideForce.Enabled then
+		self:_syncGlideForce(true)
+	end
+
 	local vel = ball.AssemblyLinearVelocity
 	local pos = ball.Position
-	local isGrounded = pos.Y <= (Config.Ball.Radius + 0.16) and math.abs(vel.Y) < 2.5
+	local isGrounded = pos.Y <= (Config.Ball.Radius + 0.16) and math.abs(vel.Y) < 2.2
 
 	vel, self.SpinVec = ShotPhysics.stepAero(vel, self.SpinVec, isGrounded, dt)
 	if isGrounded and Vector3.new(vel.X, 0, vel.Z).Magnitude < 0.35 then
@@ -524,16 +551,18 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 	ball.AssemblyLinearVelocity = vel
 
-	if self.Trail.Enabled and vel.Magnitude < 24 then
+	if self.Trail.Enabled and vel.Magnitude < 18 then
 		self.Trail.Enabled = false
 	end
 
-	if pos.Y < -10 or math.abs(pos.X) > 155 or math.abs(pos.Z) > 200 then
+	-- Dynamic safety bounds scaled to expanded pitch
+	local maxBoundX = (Config.Pitch.Width / 2) + 68
+	local maxBoundZ = (Config.Pitch.Length / 2) + 68
+	if pos.Y < -12 or math.abs(pos.X) > maxBoundX or math.abs(pos.Z) > maxBoundZ then
 		self:reset()
 		return
 	end
 
-	-- 3. Pickup / claim check for loose ball
 	if now < self.PickupLockUntil then
 		return
 	end
@@ -558,6 +587,7 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 			or animState == "Volley"
 			or animState == "NormalShot"
 			or animState == "CurveShot"
+			or animState == "PowerShot"
 			or animState == "RainbowFlick"
 
 		local delta = pos - root.Position
@@ -566,7 +596,7 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 		if self.LastKickWasGK and vel.Magnitude >= Config.Actions.Launch.HighImpactBallSpeed and delta.Magnitude <= 3.4 and not isLocked then
 			self.LastKickWasGK = false
-			ball.AssemblyLinearVelocity = -vel * 0.35 + Vector3.new(0, 14, 0)
+			ball.AssemblyLinearVelocity = -vel * 0.35 + Vector3.new(0, 12, 0)
 			self.PickupLockUntil = now + 0.45
 			if self.OnPlayerImpactLaunch then
 				self.OnPlayerImpactLaunch(player, ShotPhysics.flatUnit(vel))
@@ -585,7 +615,7 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 		if flatDist <= Config.Ball.BodyDeflectRadius and math.abs(delta.Y) <= 3.2 and vel.Magnitude > Config.Ball.ClaimMaxSpeed then
 			local outDir = if flatDist > 0.1 then flatDelta.Unit else ShotPhysics.flatUnit(root.CFrame.LookVector)
-			ball.AssemblyLinearVelocity = outDir * math.clamp(vel.Magnitude * 0.42, 16, 36) + Vector3.new(0, 9, 0)
+			ball.AssemblyLinearVelocity = outDir * math.clamp(vel.Magnitude * 0.42, 16, 36) + Vector3.new(0, 8, 0)
 			self.SpinVec *= 0.2
 			self.ActiveShot = false
 			self.PickupLockUntil = now + 0.22

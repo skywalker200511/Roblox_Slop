@@ -1,9 +1,10 @@
 --!strict
--- Familiar, responsive Roblox close third-person + first-person action camera.
+-- Familiar, responsive Roblox close third-person + first-person action camera
+-- with dynamic shot zoom-in and curve-direction camera shift/angle framing:
 -- - Smooth mouse-look rotation around the player (yaw & pitch)
--- - Supports both Close Third-Person (default 12.5 studs) and First-Person (V or scroll wheel)
--- - Identical 3D mouse-look aim direction in both views
--- - Raycast anti-clipping against walls, posts, and ground; zero overhead lock
+-- - Zooms in smoothly when preparing/selecting a shot (extra zoom on Power Shot)
+-- - Shifts camera to the left/right & angles subtly when curving Left/Right
+-- - Keeps getAimDirection() strictly aligned to mouse-look in both 3rd & 1st person
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -19,13 +20,26 @@ function CameraController.new()
 	local self = setmetatable({}, CameraController)
 
 	local cfg = Config.Camera
-	self.Yaw = 0 -- 0 rad faces -Z (toward Away/Target Goal)
+	self.Yaw = 0
 	self.Pitch = math.rad(cfg.DefaultPitchDeg)
 	self.TargetDistance = cfg.DefaultDistance
 	self.CurrentDistance = cfg.DefaultDistance
 	self.SavedThirdPersonDistance = cfg.DefaultDistance
 
-	self.SmoothedFocus = Vector3.new(0, 6, 22)
+	-- Dynamic shot zoom & curve camera angle state
+	self.ShotCharging = false
+	self.ShotCurveSign = 0
+	self.ShotIsPower = false
+	self.LingerUntil = 0
+	self.LingerCurveSign = 0
+	self.LingerIsPower = false
+
+	self.CurrentZoomOffset = 0
+	self.CurrentFov = cfg.FieldOfView
+	self.CurrentLateralShift = 0
+	self.CurrentRollRad = 0
+
+	self.SmoothedFocus = Vector3.new(0, 6, 24)
 	self.Initialized = false
 	self.MouseLocked = true
 	self.MenuOpen = false
@@ -63,7 +77,6 @@ function CameraController:_bindInputs()
 			local delta = input.Position.Z
 			local cfg = Config.Camera
 			if delta > 0 then
-				-- Zoom in smoothly; cross threshold straight into First-Person
 				if self.TargetDistance <= cfg.MinThirdPersonDistance then
 					self.TargetDistance = 0
 				else
@@ -71,7 +84,6 @@ function CameraController:_bindInputs()
 					self.SavedThirdPersonDistance = self.TargetDistance
 				end
 			elseif delta < 0 then
-				-- Zoom out smoothly into close third-person
 				if self.TargetDistance < cfg.MinThirdPersonDistance then
 					self.TargetDistance = cfg.MinThirdPersonDistance
 				else
@@ -81,6 +93,20 @@ function CameraController:_bindInputs()
 			end
 		end
 	end)
+end
+
+-- Called every frame by PlayerController to drive smooth shot zoom & curve camera framing
+function CameraController:setShotPresentation(isCharging: boolean, curveSign: number, isPowerShot: boolean)
+	self.ShotCharging = isCharging
+	self.ShotCurveSign = curveSign
+	self.ShotIsPower = isPowerShot
+end
+
+-- Brief smooth follow-through linger right after a shot is struck
+function CameraController:pulseShotLinger(curveSign: number, isPowerShot: boolean)
+	self.LingerUntil = os.clock() + (if isPowerShot then 0.30 else 0.22)
+	self.LingerCurveSign = curveSign
+	self.LingerIsPower = isPowerShot
 end
 
 function CameraController:toggleViewMode(): string
@@ -110,10 +136,11 @@ end
 function CameraController:resetView()
 	self.Yaw = 0
 	self.Pitch = math.rad(Config.Camera.DefaultPitchDeg)
+	self.LingerUntil = 0
 	self.Initialized = false
 end
 
--- Exact 3D camera forward aim direction (identical in Third-Person and First-Person)
+-- Exact 3D camera forward aim direction (unaffected by decorative curve roll/shift)
 function CameraController:getAimDirection(): Vector3
 	local rotCF = CFrame.Angles(0, self.Yaw, 0) * CFrame.Angles(self.Pitch, 0, 0)
 	return rotCF.LookVector
@@ -147,9 +174,7 @@ function CameraController:update(dt: number, character: Model?)
 	end
 
 	cam.CameraType = Enum.CameraType.Scriptable
-	cam.FieldOfView = Config.Camera.FieldOfView
 
-	-- Keep mouse locked smoothly when active so mouse-look and RMB curve shot never conflict
 	if self.MouseLocked and not self.MenuOpen then
 		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
 			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
@@ -165,15 +190,48 @@ function CameraController:update(dt: number, character: Model?)
 	end
 
 	local cfg = Config.Camera
-	local rotCF = CFrame.Angles(0, self.Yaw, 0) * CFrame.Angles(self.Pitch, 0, 0)
+	local now = os.clock()
+	local isLingering = now < self.LingerUntil
+	local activeShoot = self.ShotCharging or isLingering
+	local activePower = if self.ShotCharging then self.ShotIsPower elseif isLingering then self.LingerIsPower else false
+	local activeCurve = if self.ShotCurveSign ~= 0
+		then self.ShotCurveSign
+		elseif isLingering then self.LingerCurveSign
+		else 0
 
-	-- Smooth zoom distance
+	-- Compute dynamic shot zoom-in, FOV tightening, lateral curve shift, and subtle angle tilt
+	local targetZoom = 0
+	local targetFov = cfg.FieldOfView
+	if activeShoot then
+		targetZoom = if activePower then cfg.PowerShotZoomIn else cfg.ShotZoomIn
+		targetFov = cfg.FieldOfView + (if activePower then cfg.PowerShotFovDelta else cfg.ShotFovDelta)
+	end
+
+	local targetLateral = 0
+	local targetRollDeg = 0
+	if activeCurve ~= 0 then
+		-- Curving Left (-1) shifts camera to the left (-X) & tilts subtly; Right (+1) shifts right (+X)
+		targetLateral = activeCurve * (if activeShoot then cfg.CurveShootShift else cfg.CurveIdleShift)
+		targetRollDeg = -activeCurve * (if activeShoot then cfg.CurveShootRollDeg else cfg.CurveIdleRollDeg)
+	end
+
+	local fxAlpha = 1 - math.exp(-11 * dt)
+	self.CurrentZoomOffset += (targetZoom - self.CurrentZoomOffset) * fxAlpha
+	self.CurrentFov += (targetFov - self.CurrentFov) * fxAlpha
+	self.CurrentLateralShift += (targetLateral - self.CurrentLateralShift) * fxAlpha
+	self.CurrentRollRad += (math.rad(targetRollDeg) - self.CurrentRollRad) * fxAlpha
+
+	cam.FieldOfView = self.CurrentFov
+
+	-- Smooth base zoom distance
 	self.CurrentDistance += (self.TargetDistance - self.CurrentDistance) * (1 - math.exp(-16 * dt))
 	local inFirstPerson = self.CurrentDistance <= cfg.FirstPersonThreshold
 	self.IsFirstPerson = inFirstPerson
 	self:_applyFirstPersonTransparency(character, inFirstPerson)
 
-	-- Smooth follow pivot aimed at player's upper body (zero lag, zero abrupt jumps)
+	local baseRot = CFrame.Angles(0, self.Yaw, 0) * CFrame.Angles(self.Pitch, 0, 0)
+	local angledRot = baseRot * CFrame.Angles(0, 0, self.CurrentRollRad)
+
 	local targetFocus = root.Position + Vector3.new(0, if inFirstPerson then cfg.FirstPersonEyeHeight else cfg.FocusHeight, 0)
 	if not self.Initialized then
 		self.SmoothedFocus = targetFocus
@@ -184,16 +242,17 @@ function CameraController:update(dt: number, character: Model?)
 	end
 
 	if inFirstPerson then
-		-- First-person view right at eye level using exact same mouse-look rotation
-		cam.CFrame = CFrame.new(self.SmoothedFocus) * rotCF
+		cam.CFrame = CFrame.new(self.SmoothedFocus) * angledRot
 		return
 	end
 
-	-- Third-person close action camera behind and slightly above player, slight shoulder offset
-	local shoulderPivot = self.SmoothedFocus + rotCF.RightVector * cfg.ShoulderOffset
-	local desiredCamPos = shoulderPivot - rotCF.LookVector * self.CurrentDistance
+	-- Apply shot zoom-in (clamped safely so third-person never accidentally enters head)
+	local effectiveDist = math.max(5.8, self.CurrentDistance - self.CurrentZoomOffset)
+	-- Apply base shoulder offset + curve lateral shift (left when curving left, right when curving right)
+	local totalRightOffset = cfg.ShoulderOffset + self.CurrentLateralShift
+	local shoulderPivot = self.SmoothedFocus + baseRot.RightVector * totalRightOffset
+	local desiredCamPos = shoulderPivot - baseRot.LookVector * effectiveDist
 
-	-- Raycast anti-clipping against stadium walls, stands, and goal posts
 	local ignoreList: { Instance } = { character }
 	local ball = Workspace:FindFirstChild("Football")
 	if ball then
@@ -202,6 +261,10 @@ function CameraController:update(dt: number, character: Model?)
 	local gk = Workspace:FindFirstChild("Goalkeeper")
 	if gk then
 		table.insert(ignoreList, gk)
+	end
+	local opp = Workspace:FindFirstChild("OpponentDummy")
+	if opp then
+		table.insert(ignoreList, opp)
 	end
 	local clientInd = Workspace:FindFirstChild("ClientIndicators")
 	if clientInd then
@@ -221,13 +284,11 @@ function CameraController:update(dt: number, character: Model?)
 		finalCamPos = shoulderPivot + offsetVec.Unit * safeDist
 	end
 
-	-- Never clip below grass surface
 	if finalCamPos.Y < 1.35 then
 		finalCamPos = Vector3.new(finalCamPos.X, 1.35, finalCamPos.Z)
 	end
 
-	-- Keep camera orientation aligned strictly with mouse-look aim so crosshair = exact aim
-	cam.CFrame = CFrame.new(finalCamPos) * rotCF
+	cam.CFrame = CFrame.new(finalCamPos) * angledRot
 end
 
 return CameraController
