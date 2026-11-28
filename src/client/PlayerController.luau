@@ -68,7 +68,6 @@ local function createClientVisuals(): (Part, Part, { Part })
 	possRing.Transparency = 1
 	possRing.Parent = container
 
-	-- Straight, solid-feeling opaque trajectory line with constant thickness and end fade
 	local tracerFolder = Instance.new("Folder")
 	tracerFolder.Name = "ShotTracer"
 	tracerFolder.Parent = container
@@ -93,7 +92,6 @@ local function createClientVisuals(): (Part, Part, { Part })
 		seg.CastShadow = false
 		seg.Material = Enum.Material.SmoothPlastic
 		seg.Color = Color3.fromRGB(255, 255, 255)
-		-- Stay opaque along most of the line, then fade out smoothly near the end
 		local fadeT = math.clamp((frac - 0.35) / 0.65, 0, 1)
 		seg.Transparency = startTrans + (endTrans - startTrans) * (fadeT * fadeT)
 		seg.CFrame = hiddenCF
@@ -219,7 +217,6 @@ function PlayerController:_hideTracer()
 	end
 end
 
--- Renders a straight, constant-thickness opaque white line that fades at the far end
 function PlayerController:_updateTracer(origin: Vector3, velocity: Vector3, spin: Vector3, shotKind: string)
 	self.TracerVisible = true
 	local segs = self.TracerSegments
@@ -328,7 +325,7 @@ function PlayerController:_getAerialOption(ball: BasePart?): string?
 
 	local inBikeHeight = ballY >= bikeCfg.MinBallY and ballY <= bikeCfg.MaxBallY
 	local inBikeRange = flatDist <= bikeCfg.Range
-	local overhead = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 5.6 and flatDist <= 6.2)
+	local overhead = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 4.2 and flatDist <= 6.2)
 
 	if inBikeHeight and inBikeRange and overhead then
 		return "BicycleKick"
@@ -476,7 +473,7 @@ function PlayerController:_bindInputs()
 			return
 		elseif InputConfig.matchesInput("ToggleMouseLock", input) then
 			local locked = self.CameraController:toggleMouseLock()
-			self.HUD:showBanner(if locked then "MOUSE LOCKED" else "CURSOR FREE (TAB)", "Info")
+			self.HUD:showBanner(if locked then "MOUSE LOCKED" else "CURSOR FREE (CTRL)", "Info")
 			return
 		elseif InputConfig.matchesInput("ResetPlay", input) then
 			self:resetLocalState()

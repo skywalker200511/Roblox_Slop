@@ -280,7 +280,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 	ballController:step(clampedDt, playerList, function(player: Player)
 		DribbleTouchRemote:FireClient(player)
-	end)
+	end, opponentController)
 
 	gkController:step(clampedDt)
 	opponentController:step(clampedDt, playerList)

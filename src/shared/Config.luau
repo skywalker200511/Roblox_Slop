@@ -1,8 +1,8 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Scaled for ~6.8-stud lean athletic footballers, balanced GK, upward-biased
--- power-scaled ShotError, un-flared straight opaque trajectory line that fades
--- smoothly at the end, slower power-charge timing, and crisp markings.
+-- Scaled for ~6.8-stud lean athletic footballers, balanced GK, subtle upward
+-- error on blasts, Ctrl camera lock toggle, airborne skill pops, dummy ball
+-- possession for tackle practice, and straight end-fading trajectory line.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -94,25 +94,25 @@ local Config = {
 	},
 
 	-- Power-scaled shot accuracy error settings (degrees of max half-angle spread).
-	-- Horizontal error spreads left/right; vertical error biases upward so blasted shots sky!
+	-- Horizontal error spreads left/right; vertical error adds a slight upward nudge on blasts.
 	ShotError = {
 		Enabled = true,
-		NormalMinDeg = 0.5,
-		NormalMaxDeg = 5.4,
-		CurveMinDeg = 0.75,
-		CurveMaxDeg = 6.2,
-		PowerMinDeg = 2.8,
-		PowerMaxDeg = 9.5,
-		AerialDeg = 3.6,
-		VerticalRatio = 0.85, -- Strong vertical error so high-power shots fly upward
-		UpwardBias = 0.72, -- Biases vertical error upward (skies high instead of diving into turf)
-		SprintPenaltyDeg = 1.45,
+		NormalMinDeg = 0.4,
+		NormalMaxDeg = 4.6,
+		CurveMinDeg = 0.65,
+		CurveMaxDeg = 5.4,
+		PowerMinDeg = 2.4,
+		PowerMaxDeg = 8.4,
+		AerialDeg = 3.0,
+		VerticalRatio = 0.42, -- Subtle vertical spread so shots only lift slightly upward
+		UpwardBias = 0.48, -- Gentle upward bias on vertical error (not a huge sky-rocket)
+		SprintPenaltyDeg = 1.25,
 		ChargeExponent = 1.25,
 	},
 
-	-- Shooting and skill tuning (slower charge fill so timing the power bar feels deliberate)
+	-- Shooting and skill tuning
 	Actions = {
-		ChargeFillTime = 1.05, -- Seconds from 0% to 100% power bar fill
+		ChargeFillTime = 1.05,
 
 		NormalShot = {
 			Range = 8.4,
@@ -148,15 +148,15 @@ local Config = {
 		RainbowFlick = {
 			Range = 7.4,
 			MaxGroundBallY = 3.4,
-			UpwardVelocity = 18.5,
-			ForwardVelocity = 22,
-			Backspin = 14,
+			UpwardVelocity = 14.5, -- Crisp lob over the head without floating into orbit at 0.15 gravity
+			ForwardVelocity = 20,
+			Backspin = 12,
 			Cooldown = 0.60,
 		},
 
 		Volley = {
 			Range = 11.2,
-			MinBallY = 2.5,
+			MinBallY = 1.7, -- Accessible height for skill-lifted & lofted balls
 			MaxBallY = 11.5,
 			MinPower = 86,
 			MaxPower = 124,
@@ -166,7 +166,7 @@ local Config = {
 
 		BicycleKick = {
 			Range = 12.2,
-			MinBallY = 3.8,
+			MinBallY = 2.8, -- Easier to trigger off Rainbow Flick / lofted balls
 			MaxBallY = 13.5,
 			Power = 132,
 			Lift = 0.18,
@@ -203,8 +203,12 @@ local Config = {
 		},
 	},
 
+	-- Practice tackle opponent dummy (can now receive passes & hold the ball for tackle testing)
 	Opponent = {
 		HomePosition = Vector3.new(26, 3.65, -48),
+		ClaimRange = 5.6,
+		FootLeadForward = 2.1,
+		HoldDuration = 4.0,
 		StandingKnockDistance = 6.5,
 		SlideLaunchDistance = 16.0,
 		SlideLaunchHeight = 6.2,
@@ -238,9 +242,9 @@ local Config = {
 	Tracer = {
 		PreviewDuration = 0.46,
 		SegmentCount = 18,
-		Thickness = 0.18, -- Solid, readable width (not too thin, does not widen)
-		StartTransparency = 0, -- Opaque near the ball/foot
-		EndTransparency = 0.88, -- Smoothly fades out at the far end
+		Thickness = 0.18,
+		StartTransparency = 0,
+		EndTransparency = 0.88,
 	},
 }
 

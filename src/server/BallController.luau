@@ -1,7 +1,7 @@
 --!strict
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
--- floaty low-gravity flight, power-scaled ShotError spread, soft rope-net catch
--- damping inside the goal, and zero-lag possession handoff.
+-- floaty low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
+-- catch damping, and possession handoff to either players or the practice opponent.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -121,6 +121,7 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	ball.CollisionGroup = "Ball"
 	ball:SetAttribute("OwnerUserId", 0)
 	ball:SetAttribute("IsPossessed", false)
+	ball:SetAttribute("PossessedByOpponent", false)
 	ball.Parent = Workspace
 
 	pcall(function()
@@ -192,6 +193,7 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	self.SpinVec = Vector3.zero
 
 	self.Owner = nil :: Player?
+	self.OpponentHasBall = false
 	self.PickupLockUntil = 0
 	self.LastDribbleTapTime = 0
 
@@ -229,10 +231,14 @@ end
 
 function BallController:setOwner(player: Player?)
 	self.Owner = player
+	if player ~= nil then
+		self.OpponentHasBall = false
+		self.Ball:SetAttribute("PossessedByOpponent", false)
+	end
 	self.Ball:SetAttribute("OwnerUserId", if player then player.UserId else 0)
-	self.Ball:SetAttribute("IsPossessed", player ~= nil)
+	self.Ball:SetAttribute("IsPossessed", (player ~= nil) or self.OpponentHasBall)
 
-	self:_syncGlideForce(player == nil)
+	self:_syncGlideForce(player == nil and not self.OpponentHasBall)
 
 	pcall(function()
 		self.Ball:SetNetworkOwner(player)
@@ -247,10 +253,32 @@ function BallController:setOwner(player: Player?)
 	end
 end
 
+function BallController:setOpponentPossession(active: boolean)
+	self.OpponentHasBall = active
+	if active then
+		self.Owner = nil
+		self.Ball:SetAttribute("OwnerUserId", 0)
+		self.SpinVec = Vector3.zero
+		self.ActiveShot = false
+		self.ShotReported = false
+		self.LastKickWasGK = false
+		self.Trail.Enabled = false
+	end
+	self.Ball:SetAttribute("PossessedByOpponent", active)
+	self.Ball:SetAttribute("IsPossessed", (self.Owner ~= nil) or active)
+	self:_syncGlideForce(not active and self.Owner == nil)
+	pcall(function()
+		self.Ball:SetNetworkOwner(nil)
+	end)
+end
+
 function BallController:releasePossession(pickupLockSec: number?)
+	self.OpponentHasBall = false
+	self.Ball:SetAttribute("PossessedByOpponent", false)
 	if self.Owner ~= nil then
 		self:setOwner(nil)
 	else
+		self.Ball:SetAttribute("IsPossessed", false)
 		self:_syncGlideForce(true)
 		pcall(function()
 			self.Ball:SetNetworkOwner(nil)
@@ -358,7 +386,6 @@ function BallController:performShot(
 
 	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, shotKind, curveSign)
 
-	-- Apply power-scaled accuracy error matching the widening frosted-glass cone!
 	local char = player.Character
 	local moveSpeed = if char then ((char:GetAttribute("MoveSpeed") :: number?) or 0) else 0
 	local errorRad = ShotPhysics.computeErrorAngleRad(chargeAlpha, shotKind, moveSpeed)
@@ -393,7 +420,7 @@ function BallController:performRainbowFlick(player: Player, root: BasePart, faci
 	if isOwner then
 		self:_placeAtValidatedOrigin(root, dir, nil)
 	else
-		self.Ball.Position = Vector3.new(ballPos.X, math.max(ballPos.Y, Config.Ball.Radius + 0.2), ballPos.Z)
+		self.Ball.Position = Vector3.new(ballPos.X, math.max(ballPos.Y, Config.Ball.Radius + 0.35), ballPos.Z)
 	end
 
 	self:applyKick(velocity, -rightAxis * cfg.Backspin, Color3.fromRGB(186, 148, 240), "RainbowFlick")
@@ -423,7 +450,7 @@ function BallController:evaluateAerialKick(player: Player, root: BasePart): (str
 
 	local inBikeHeight = ballY >= bikeCfg.MinBallY and ballY <= bikeCfg.MaxBallY
 	local inBikeRange = flatDist <= bikeCfg.Range
-	local overheadPosition = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 5.6 and flatDist <= 6.2)
+	local overheadPosition = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 4.2 and flatDist <= 6.2)
 
 	if inBikeHeight and inBikeRange and overheadPosition then
 		return "BicycleKick", true
@@ -467,7 +494,7 @@ function BallController:performStandingTackle(player: Player, root: BasePart, ai
 	end
 
 	local dir = ShotPhysics.flatUnit(aimDir)
-	if self.Owner ~= nil then
+	if self.Owner ~= nil or self.OpponentHasBall then
 		self:dispossess(dir, cfg.PokePower, cfg.Lift, "TACKLE WON!", "Info")
 	else
 		local launchDir = (dir + Vector3.new(0, cfg.Lift, 0)).Unit
@@ -488,7 +515,7 @@ function BallController:performSlideTackleTouch(player: Player, root: BasePart, 
 	end
 
 	local dir = ShotPhysics.flatUnit(slideDir)
-	if self.Owner ~= nil then
+	if self.Owner ~= nil or self.OpponentHasBall then
 		self:dispossess(dir, cfg.DeflectPower, cfg.Lift, "SLIDE TACKLE!", "Info")
 	else
 		local launchDir = (dir + Vector3.new(0, cfg.Lift, 0)).Unit
@@ -507,7 +534,6 @@ function BallController:launchFromGoalkeeper(originPos: Vector3, clearDir: Vecto
 	self:applyKick(vel, -rightAxis * 10, Color3.fromRGB(168, 224, 96), "GKClear", true)
 end
 
--- Heavy rope-net energy absorption inside the goal so shots drop naturally instead of rebounding
 local function applyGoalNetCatch(pos: Vector3, vel: Vector3, dt: number): Vector3
 	local halfW = Config.Goal.Width / 2
 	local height = Config.Goal.Height
@@ -541,13 +567,22 @@ local function applyGoalNetCatch(pos: Vector3, vel: Vector3, dt: number): Vector
 	return vel
 end
 
-function BallController:step(dt: number, players: { Player }, onDribbleTouch: (Player) -> ())
+function BallController:step(dt: number, players: { Player }, onDribbleTouch: (Player) -> (), opponentController: any?)
 	local ball = self.Ball
 	if not ball or not ball.Parent then
 		return
 	end
 
 	local now = os.clock()
+
+	if self.OpponentHasBall then
+		if not opponentController or not opponentController:canHoldBall() then
+			self:releasePossession(0.45)
+		else
+			opponentController:stepPossession(dt, ball)
+			return
+		end
+	end
 
 	if self.Owner ~= nil then
 		local owner = self.Owner
@@ -603,6 +638,12 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 	end
 
 	if now < self.PickupLockUntil then
+		return
+	end
+
+	-- Allow the practice opponent to trap & take possession of passed/loose balls for tackle practice
+	if opponentController and opponentController:canClaimBall(pos, vel) then
+		self:setOpponentPossession(true)
 		return
 	end
 

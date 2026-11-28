@@ -1,7 +1,7 @@
 --!strict
 -- Centralized action-based input bindings.
 -- Q and E toggle Left / Right curve selection without shooting;
--- LMB shoots; LMB + RMB together triggers a Power Shot.
+-- LMB shoots; LMB + RMB together triggers a Power Shot; Ctrl toggles camera lock.
 
 export type ActionBinding = {
 	Action: string,
@@ -154,9 +154,9 @@ InputConfig.Bindings = {
 	ToggleMouseLock = {
 		Action = "ToggleMouseLock",
 		Category = "Utility",
-		DisplayKey = "Tab",
+		DisplayKey = "Ctrl",
 		Description = "Lock / Free Mouse",
-		KeyCodes = { Enum.KeyCode.Tab },
+		KeyCodes = { Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl },
 		UserInputTypes = {},
 		GamepadCodes = {},
 	},

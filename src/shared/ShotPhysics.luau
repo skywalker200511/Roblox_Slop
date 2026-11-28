@@ -1,7 +1,7 @@
 --!strict
--- Shared deterministic shot launch, upward-biased power-scaled ShotError calculation,
--- and gliding flight integrator used identically by server kicks (BallController)
--- and the trajectory indicator (PlayerController).
+-- Shared deterministic shot launch, slightly upward-biased power-scaled ShotError
+-- calculation, and gliding flight integrator used identically by server kicks
+-- (BallController) and the trajectory indicator (PlayerController).
 
 local Workspace = game:GetService("Workspace")
 local Config = require(script.Parent.Config)
@@ -56,8 +56,8 @@ function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string,
 	return math.rad(deg)
 end
 
--- Applies horizontal left/right spread + upward-biased vertical loft error
--- so high-power shots can drift sideways and fly upwards when blasted.
+-- Applies horizontal left/right spread + a gentle upward nudge on vertical error
+-- so high-power blasts drift sideways and lift slightly rather than skying wildly.
 function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector3
 	if errorRad <= 0.0005 or velocity.Magnitude < 0.1 then
 		return velocity
@@ -67,15 +67,13 @@ function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector
 	local speed = velocity.Magnitude
 	local dir = velocity.Unit
 
-	-- Left/right spread: symmetric zero-mean sample in [-1, 1]
 	local yawSample = math.random() - math.random()
 	local yawOffset = yawSample * errorRad
 
-	-- Vertical spread: biased upward so high-power shots fly upward rather than diving into turf
 	local rawVert = math.random() - math.random() -- [-1, 1]
-	local bias = math.clamp(errCfg.UpwardBias or 0.7, 0, 0.95)
-	local biasedVert = math.clamp(rawVert + bias * (1 - math.abs(rawVert) * 0.35), -1, 1.35)
-	local pitchOffset = biasedVert * errorRad * (errCfg.VerticalRatio or 0.85)
+	local bias = math.clamp(errCfg.UpwardBias or 0.48, 0, 0.9)
+	local biasedVert = math.clamp(rawVert + bias * 0.65, -1, 1.1)
+	local pitchOffset = biasedVert * errorRad * (errCfg.VerticalRatio or 0.42)
 
 	local rightAxis = dir:Cross(Vector3.yAxis)
 	if rightAxis.Magnitude < 0.01 then

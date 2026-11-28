@@ -1,20 +1,19 @@
 --!strict
--- Stationary practice opponent dummy for testing standing tackles and slide tackles.
--- Positioned cleanly off the direct center shooting lane so it never interferes
--- with shots or scoring. Reacts reliably with Hit/Fall or Launch -> LandRoll -> StandUp,
--- then jogs back to its practice mark.
+-- Practice tackle opponent dummy controller:
+-- Can trap/take possession of balls passed or kicked near it so you can test
+-- standing tackles (F) and slide tackles (C), and reacts with knockback or
+-- airborne launch + recovery when tackled.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local CharacterBuilder = require(script.Parent.CharacterBuilder)
 local Config = require(ReplicatedStorage.Shared.Config)
-local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 
 local OpponentController = {}
 OpponentController.__index = OpponentController
 
-function OpponentController.new(onFeedback: (string, string?) -> ())
+function OpponentController.new(onHitFeedback: (string, string?) -> ())
 	local self = setmetatable({}, OpponentController)
 
 	local existing = Workspace:FindFirstChild("OpponentDummy")
@@ -23,39 +22,27 @@ function OpponentController.new(onFeedback: (string, string?) -> ())
 	end
 
 	local homePos = Config.Opponent.HomePosition
-	local homeCF = CFrame.lookAt(homePos, homePos + Vector3.new(0, 0, 10))
-	local rig = CharacterBuilder.createRig("OpponentDummy", false, homeCF, "Opponent")
+	local rig = CharacterBuilder.createRig("OpponentDummy", false, CFrame.lookAt(homePos, homePos + Vector3.new(0, 0, 10)), "Opponent")
 	rig.Parent = Workspace
 
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart
 	root.Anchored = true
 
-	-- Subtle practice marker ring under the opponent's home spot
-	local marker = Instance.new("Part")
-	marker.Name = "OpponentPracticeRing"
-	marker.Shape = Enum.PartType.Cylinder
-	marker.Size = Vector3.new(0.05, 5.0, 5.0)
-	marker.CFrame = CFrame.new(homePos.X, 0.04, homePos.Z) * CFrame.Angles(0, 0, math.rad(90))
-	marker.Anchored = true
-	marker.CanCollide = false
-	marker.CanQuery = false
-	marker.CanTouch = false
-	marker.CastShadow = false
-	marker.Material = Enum.Material.SmoothPlastic
-	marker.Color = Color3.fromRGB(206, 46, 54)
-	marker.Transparency = 0.65
-	marker.Parent = rig
-
 	self.Model = rig
 	self.Root = root
 	self.HomePos = homePos
-	self.OnFeedback = onFeedback
+	self.OnHitFeedback = onHitFeedback
 
-	self.State = "Idle" -- Idle | Fall | Launched | LandRoll | StandUp | Pause | Return
+	self.State = "Idle" -- Idle | HasBall | Fall | Launched | LandRoll | StandUp | Return
 	self.StateStart = os.clock()
+	self.ReturnAt = 0
+	self.AnimStart = self.StateStart
 	self.StartPos = homePos
 	self.TargetPos = homePos
-	self.FaceDir = Vector3.new(0, 0, 1)
+	self.LaunchHeight = 0
+	self.FacingDir = Vector3.new(0, 0, 1)
+	self.HasBallUntil = 0
+	self.LastDribbleStepTime = 0
 
 	self:_setAnim("Idle", 0)
 	return self
@@ -72,6 +59,7 @@ function OpponentController:_emitDust(count: number)
 end
 
 function OpponentController:_setAnim(animState: string, animDir: number)
+	self.AnimStart = os.clock()
 	self.Model:SetAttribute("AnimState", animState)
 	self.Model:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
 	self.Model:SetAttribute("AnimDir", animDir)
@@ -80,50 +68,131 @@ end
 function OpponentController:reset()
 	self.State = "Idle"
 	self.StateStart = os.clock()
-	self.FaceDir = Vector3.new(0, 0, 1)
-	self.Root.CFrame = CFrame.lookAt(self.HomePos, self.HomePos + self.FaceDir)
+	self.ReturnAt = 0
+	self.HasBallUntil = 0
+	self.FacingDir = Vector3.new(0, 0, 1)
+	self.Root.CFrame = CFrame.lookAt(self.HomePos, self.HomePos + self.FacingDir)
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self:_setAnim("Idle", 0)
 end
 
-function OpponentController:tryHitByTackle(attackerRoot: BasePart, tackleDir: Vector3, isSlide: boolean): boolean
-	if self.State == "Fall" or self.State == "Launched" or self.State == "LandRoll" or self.State == "StandUp" then
+function OpponentController:canHoldBall(): boolean
+	return self.State == "HasBall" and os.clock() < self.HasBallUntil
+end
+
+function OpponentController:canClaimBall(ballPos: Vector3, ballVel: Vector3): boolean
+	if self.State ~= "Idle" and self.State ~= "Return" then
 		return false
 	end
-
-	local range = if isSlide then Config.Actions.SlideTackle.OpponentHitRange else Config.Actions.StandingTackle.OpponentHitRange
-	local curPos = self.Root.Position
-	local flatDist = Vector3.new(curPos.X - attackerRoot.Position.X, 0, curPos.Z - attackerRoot.Position.Z).Magnitude
-	if flatDist > range then
+	if os.clock() < self.ReturnAt then
 		return false
 	end
+	local cfg = Config.Opponent
+	local delta = ballPos - self.Root.Position
+	local flatDist = Vector3.new(delta.X, 0, delta.Z).Magnitude
+	return flatDist <= (cfg.ClaimRange or 5.6)
+		and ballPos.Y <= (Config.Ball.ClaimMaxHeight or 3.4)
+		and ballVel.Magnitude <= (Config.Ball.ClaimMaxSpeed or 68)
+end
 
-	local pushDir = ShotPhysics.flatUnit(tackleDir)
-	local halfW = (Config.Pitch.Width / 2) + 8
-	local halfL = (Config.Pitch.Length / 2) + 8
+function OpponentController:stepPossession(dt: number, ball: BasePart)
+	local now = os.clock()
+	if now >= self.HasBallUntil then
+		self.State = "Idle"
+		self.Model:SetAttribute("MoveSpeed", 0)
+		self:_setAnim("Idle", 0)
+		return
+	end
 
-	self.StartPos = curPos
-	self.FaceDir = -pushDir
+	local root = self.Root
+	local cfg = Config.Opponent
+	local leadForward = cfg.FootLeadForward or 2.1
+	local forward = Vector3.new(self.FacingDir.X, 0, self.FacingDir.Z)
+	if forward.Magnitude < 0.01 then
+		forward = Vector3.new(0, 0, 1)
+	else
+		forward = forward.Unit
+	end
+
+	-- Face toward center pitch so the player can approach & tackle easily
+	local towardCenter = Vector3.new(-root.Position.X, 0, -root.Position.Z)
+	if towardCenter.Magnitude > 2 then
+		self.FacingDir = towardCenter.Unit
+		forward = self.FacingDir
+	end
+	root.CFrame = CFrame.lookAt(root.Position, root.Position + forward)
 	self.Model:SetAttribute("MoveSpeed", 0)
-	self.StateStart = os.clock()
+
+	local targetBallPos = Vector3.new(
+		root.Position.X + forward.X * leadForward,
+		Config.Ball.Radius + 0.02,
+		root.Position.Z + forward.Z * leadForward
+	)
+	local prevPos = ball.Position
+	local nextPos = prevPos:Lerp(targetBallPos, 1 - math.exp(-32 * dt))
+	local stepDelta = nextPos - prevPos
+	local stepFlat = Vector3.new(stepDelta.X, 0, stepDelta.Z)
+
+	local nextRot = ball.CFrame.Rotation
+	if stepFlat.Magnitude > 0.002 then
+		local rollAxis = Vector3.yAxis:Cross(stepFlat.Unit)
+		local rollAngle = stepFlat.Magnitude / Config.Ball.Radius
+		nextRot = CFrame.fromAxisAngle(rollAxis, rollAngle) * nextRot
+	end
+
+	ball.CFrame = CFrame.new(nextPos) * nextRot
+	ball.AssemblyLinearVelocity = Vector3.zero
+	ball.AssemblyAngularVelocity = Vector3.zero
+end
+
+function OpponentController:tryHitByTackle(attackerRoot: BasePart, tackleDir: Vector3, isSlide: boolean): boolean
+	local now = os.clock()
+	if (now - self.AnimStart) < 0.25 and (self.State == "Fall" or self.State == "Launched") then
+		return false
+	end
+
+	local cfg = Config.Opponent
+	local hitRadius = if isSlide then Config.Actions.SlideTackle.OpponentHitRange else Config.Actions.StandingTackle.OpponentHitRange
+	local myPos = self.Root.Position
+	local dist = (myPos - attackerRoot.Position).Magnitude
+	if dist > hitRadius then
+		return false
+	end
+
+	local flatDir = Vector3.new(tackleDir.X, 0, tackleDir.Z)
+	if flatDir.Magnitude < 0.01 then
+		flatDir = Vector3.new(myPos.X - attackerRoot.Position.X, 0, myPos.Z - attackerRoot.Position.Z)
+	end
+	if flatDir.Magnitude < 0.01 then
+		flatDir = Vector3.new(0, 0, 1)
+	else
+		flatDir = flatDir.Unit
+	end
+
+	self.StartPos = myPos
+	self.StateStart = now
+	self.ReturnAt = now + cfg.ReturnDelay
+	self.FacingDir = -flatDir
+	self.HasBallUntil = 0
+	self.Model:SetAttribute("MoveSpeed", 0)
 
 	if isSlide then
-		local rawTarget = curPos + pushDir * Config.Opponent.SlideLaunchDistance
-		self.TargetPos = Vector3.new(math.clamp(rawTarget.X, -halfW, halfW), self.HomePos.Y, math.clamp(rawTarget.Z, -halfL, halfL))
 		self.State = "Launched"
+		self.TargetPos = myPos + flatDir * cfg.SlideLaunchDistance
+		self.LaunchHeight = cfg.SlideLaunchHeight
 		self:_setAnim("Launched", 0)
 		self:_emitDust(10)
-		if self.OnFeedback then
-			self.OnFeedback("SLIDE TACKLE HIT!", "Accent")
+		if self.OnHitFeedback then
+			self.OnHitFeedback("OPPONENT LAUNCHED!", "Accent")
 		end
 	else
-		local rawTarget = curPos + pushDir * Config.Opponent.StandingKnockDistance
-		self.TargetPos = Vector3.new(math.clamp(rawTarget.X, -halfW, halfW), self.HomePos.Y, math.clamp(rawTarget.Z, -halfL, halfL))
 		self.State = "Fall"
+		self.TargetPos = myPos + flatDir * cfg.StandingKnockDistance
+		self.LaunchHeight = 0
 		self:_setAnim("Fall", 0)
-		self:_emitDust(7)
-		if self.OnFeedback then
-			self.OnFeedback("TACKLE HIT!", "Info")
+		self:_emitDust(6)
+		if self.OnHitFeedback then
+			self.OnHitFeedback("TACKLE HIT!", "Info")
 		end
 	end
 
@@ -131,16 +200,27 @@ function OpponentController:tryHitByTackle(attackerRoot: BasePart, tackleDir: Ve
 end
 
 function OpponentController:step(dt: number, players: { Player })
+	local _ = players
 	local now = os.clock()
 	local elapsed = now - self.StateStart
 	local root = self.Root
+	local cfg = Config.Opponent
+
+	if self.State == "HasBall" then
+		if now >= self.HasBallUntil then
+			self.State = "Idle"
+			self.Model:SetAttribute("MoveSpeed", 0)
+			self:_setAnim("Idle", 0)
+		end
+		return
+	end
 
 	if self.State == "Fall" then
-		local dur = Config.Opponent.FallDuration
+		local dur = cfg.FallDuration
 		local t = math.clamp(elapsed / dur, 0, 1)
 		local eased = 1 - (1 - t) * (1 - t)
 		local pos = self.StartPos:Lerp(self.TargetPos, eased)
-		root.CFrame = CFrame.lookAt(pos, pos + self.FaceDir)
+		root.CFrame = CFrame.lookAt(pos, pos + self.FacingDir)
 
 		if t >= 1 then
 			self.State = "StandUp"
@@ -148,68 +228,57 @@ function OpponentController:step(dt: number, players: { Player })
 			self:_setAnim("StandUp", 0)
 		end
 	elseif self.State == "Launched" then
-		local dur = Config.Opponent.LaunchDuration
+		local dur = cfg.LaunchDuration
 		local t = math.clamp(elapsed / dur, 0, 1)
 		local pos = self.StartPos:Lerp(self.TargetPos, t)
-		local arcY = math.sin(t * math.pi) * Config.Opponent.SlideLaunchHeight
-		local airbornePos = Vector3.new(pos.X, pos.Y + arcY, pos.Z)
-		root.CFrame = CFrame.lookAt(airbornePos, airbornePos + self.FaceDir)
+		local arcY = math.sin(t * math.pi) * self.LaunchHeight
+		root.CFrame = CFrame.lookAt(Vector3.new(pos.X, pos.Y + arcY, pos.Z), Vector3.new(pos.X, pos.Y + arcY, pos.Z) + self.FacingDir)
 
 		if t >= 1 then
 			self.State = "LandRoll"
 			self.StateStart = now
 			self:_setAnim("LandRoll", 0)
-			self:_emitDust(14)
+			self:_emitDust(12)
 		end
 	elseif self.State == "LandRoll" then
-		if elapsed >= Config.Opponent.LandRollDuration then
+		if elapsed >= cfg.LandRollDuration then
 			self.State = "StandUp"
 			self.StateStart = now
 			self:_setAnim("StandUp", 0)
 		end
 	elseif self.State == "StandUp" then
-		if elapsed >= Config.Opponent.StandUpDuration then
-			self.State = "Pause"
+		if elapsed >= cfg.StandUpDuration then
+			self.State = "Return"
 			self.StateStart = now
 			self:_setAnim("Idle", 0)
 		end
-	elseif self.State == "Pause" then
-		if elapsed >= Config.Opponent.ReturnDelay then
-			self.State = "Return"
-			self.StateStart = now
-		end
 	elseif self.State == "Return" then
+		if now < self.ReturnAt then
+			return
+		end
 		local curPos = root.Position
 		local toHome = self.HomePos - curPos
 		local dist = toHome.Magnitude
 		if dist <= 0.4 then
-			self.FaceDir = Vector3.new(0, 0, 1)
-			root.CFrame = CFrame.lookAt(self.HomePos, self.HomePos + self.FaceDir)
+			root.CFrame = CFrame.lookAt(self.HomePos, self.HomePos + Vector3.new(0, 0, 10))
 			self.Model:SetAttribute("MoveSpeed", 0)
 			self.State = "Idle"
 		else
-			local dir = ShotPhysics.flatUnit(toHome)
-			local stepDist = math.min(dist, Config.Opponent.ReturnSpeed * dt)
-			local nextPos = curPos + dir * stepDist
-			root.CFrame = CFrame.lookAt(nextPos, nextPos + dir)
-			self.Model:SetAttribute("MoveSpeed", Config.Opponent.ReturnSpeed)
+			local stepDist = math.min(dist, cfg.ReturnSpeed * dt)
+			local nextPos = curPos + toHome.Unit * stepDist
+			root.CFrame = CFrame.lookAt(nextPos, nextPos + Vector3.new(0, 0, 10))
+			self.Model:SetAttribute("MoveSpeed", cfg.ReturnSpeed)
 		end
-	else
-		-- Idle: stay planted at practice mark and smoothly face the player so tackles feel responsive
-		local lookDir = Vector3.new(0, 0, 1)
-		local firstPlayer = players[1]
-		if firstPlayer and firstPlayer.Character then
-			local pRoot = firstPlayer.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-			if pRoot then
-				local toPlayer = pRoot.Position - self.HomePos
-				if toPlayer.Magnitude > 1.0 then
-					lookDir = ShotPhysics.flatUnit(toPlayer)
-				end
-			end
+	end
+
+	-- When a ball is trapped by the dummy, keep possession active for tackle testing
+	if self.State == "Idle" and (now - self.AnimStart) > 0.25 and (root.Position - self.HomePos).Magnitude < 0.5 then
+		local ball = Workspace:FindFirstChild("Football") :: BasePart?
+		if ball and ball:GetAttribute("PossessedByOpponent") == true and self.HasBallUntil == 0 then
+			self.State = "HasBall"
+			self.HasBallUntil = now + (cfg.HoldDuration or 4.0)
+			self:_setAnim("Idle", 0)
 		end
-		self.FaceDir = ShotPhysics.flatUnit(self.FaceDir:Lerp(lookDir, 1 - math.exp(-6 * dt)))
-		root.CFrame = CFrame.lookAt(self.HomePos, self.HomePos + self.FaceDir)
-		self.Model:SetAttribute("MoveSpeed", 0)
 	end
 end
 
