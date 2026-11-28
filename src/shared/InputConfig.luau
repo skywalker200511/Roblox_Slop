@@ -38,7 +38,7 @@ InputConfig.Bindings = {
 		Action = "NormalShot",
 		Category = "Shooting & Skills",
 		DisplayKey = "LMB (Hold)",
-		Description = "Shot / Volley / Bicycle",
+		Description = "Aimed Shot / Volley / Bike",
 		KeyCodes = {},
 		UserInputTypes = { Enum.UserInputType.MouseButton1 },
 		GamepadCodes = { Enum.KeyCode.ButtonB },
@@ -127,11 +127,20 @@ InputConfig.Bindings = {
 	ToggleCamera = {
 		Action = "ToggleCamera",
 		Category = "Utility",
-		DisplayKey = "V",
-		Description = "Switch Camera View",
+		DisplayKey = "V / Scroll",
+		Description = "3rd / 1st Person View",
 		KeyCodes = { Enum.KeyCode.V },
 		UserInputTypes = {},
 		GamepadCodes = { Enum.KeyCode.ButtonR3 },
+	},
+	ToggleMouseLock = {
+		Action = "ToggleMouseLock",
+		Category = "Utility",
+		DisplayKey = "Tab",
+		Description = "Lock / Free Mouse",
+		KeyCodes = { Enum.KeyCode.Tab },
+		UserInputTypes = {},
+		GamepadCodes = {},
 	},
 	ToggleHelp = {
 		Action = "ToggleHelp",
@@ -144,7 +153,6 @@ InputConfig.Bindings = {
 	},
 }
 
--- Ordered display list so the HUD control guide stays clean and exact
 InputConfig.DisplayOrder = {
 	"Move",
 	"Sprint",
@@ -159,6 +167,7 @@ InputConfig.DisplayOrder = {
 	"GKLongBall",
 	"ResetPlay",
 	"ToggleCamera",
+	"ToggleMouseLock",
 	"ToggleHelp",
 }
 

@@ -1,176 +1,193 @@
 --!strict
--- Central tuning configuration for the Arcade Football test sandbox.
--- Adjust these values to fine-tune movement feel, shot power, curve strength,
--- tackle ranges, recovery durations, and goalkeeper responsiveness.
+-- Central tuning configuration for the Arcade Football sandbox.
+-- All proportions are scaled consistently in Roblox studs for a close
+-- third-person / first-person Roblox camera with bright cartoon-sports readability.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
 
 	-- Pitch and goal geometry (in studs; pitch top surface sits at Y = 0)
 	Pitch = {
-		Length = 240, -- Z runs from -120 (Away/Target Goal) to +120 (Home Goal)
-		Width = 156, -- X runs from -78 to +78
-		ApronPadding = 28,
-		LineWidth = 0.75,
-		CenterCircleRadius = 22,
-		PenaltyBoxWidth = 84,
-		PenaltyBoxDepth = 36,
-		GoalBoxWidth = 44,
-		GoalBoxDepth = 14,
-		PenaltySpotDistance = 24,
-		PenaltyArcRadius = 20,
-		CornerArcRadius = 4.5,
+		Length = 300, -- Z runs from -150 (Away/Target Goal) to +150 (Home Goal)
+		Width = 196, -- X runs from -98 to +98
+		ApronPadding = 34,
+		LineWidth = 0.95,
+		CenterCircleRadius = 28,
+		PenaltyBoxWidth = 104,
+		PenaltyBoxDepth = 46,
+		GoalBoxWidth = 54,
+		GoalBoxDepth = 18,
+		PenaltySpotDistance = 32,
+		PenaltyArcRadius = 24,
+		CornerArcRadius = 6.0,
 	},
 
 	Goal = {
-		Width = 26, -- Opening between posts
-		Height = 10.5, -- Opening under crossbar
-		Depth = 9.5, -- Net depth behind goal line
-		PostThickness = 0.7,
-		AwayGoalZ = -120, -- Primary attack target for single-player practice
-		HomeGoalZ = 120,
+		Width = 34, -- Substantial opening between posts
+		Height = 13.5, -- Clear crossbar height for top-corner shots
+		Depth = 11.5, -- Deep visible net behind goal line
+		PostThickness = 0.92,
+		AwayGoalZ = -150, -- Primary attack target for single-player practice
+		HomeGoalZ = 150,
 	},
 
-	-- Player movement and stamina tuning
+	-- Close Roblox third-person & first-person camera tuning
+	Camera = {
+		DefaultDistance = 12.5, -- Comfortable close third-person distance behind player
+		MinThirdPersonDistance = 7.5,
+		MaxThirdPersonDistance = 19.0,
+		FirstPersonThreshold = 2.0,
+		FocusHeight = 2.95, -- Aims at player's upper body & pitch ahead
+		ShoulderOffset = 0.85, -- Subtle right-shoulder offset so player never blocks center aim
+		FirstPersonEyeHeight = 3.15,
+		DefaultPitchDeg = -8, -- Keeps horizon, pitch, ball, and goal visible
+		MinPitchDeg = -28, -- Prevents looking straight down
+		MaxPitchDeg = 46, -- Allows aiming high for lobs & aerials
+		MouseSensitivity = 0.24,
+		FollowSmoothness = 18, -- Crisp, low-latency follow smoothing
+		FieldOfView = 72,
+	},
+
+	-- Player movement and stamina tuning (scaled to ~7.0-stud athletic footballer)
 	Movement = {
-		WalkSpeed = 20,
-		SprintSpeed = 31,
-		DribbleSpeedMultiplier = 0.92,
-		Acceleration = 95, -- Studs/sec^2 ground responsiveness
-		Deceleration = 85, -- Studs/sec^2 crisp stop
-		TurnResponsiveness = 14, -- Higher = snappier facing turn
+		WalkSpeed = 24,
+		SprintSpeed = 36,
+		DribbleSpeedMultiplier = 0.94,
+		Acceleration = 115, -- Crisp ground acceleration
+		Deceleration = 100, -- Responsive stopping
+		TurnResponsiveness = 16,
 		MaxStamina = 100,
-		StaminaDrainPerSec = 28,
-		StaminaRegenPerSec = 22,
-		StaminaExhaustCooldown = 1.15, -- Brief pause before sprinting again after hitting 0
-		JumpPower = 44,
+		StaminaDrainPerSec = 26,
+		StaminaRegenPerSec = 24,
+		StaminaExhaustCooldown = 1.05,
+		JumpPower = 48,
 	},
 
-	-- Football physics and natural dribbling
+	-- Football physics and explicit possession tuning
 	Ball = {
-		Radius = 1.15,
-		SpawnPos = Vector3.new(0, 1.2, 0),
-		PlayerKickoffPos = Vector3.new(0, 3.3, 18),
-		AirDrag = 0.24, -- Velocity damping in flight
-		GroundDrag = 1.15, -- Rolling resistance on grass
-		MagnusStrength = 0.72, -- Lateral bend acceleration from spin
-		SpinDecayAir = 0.35,
-		SpinDecayGround = 2.8,
-		DribbleRange = 4.5, -- Distance within which player naturally nudges ball
-		DribbleMaxBallHeight = 2.5,
-		DribbleLeadDistance = 3.0, -- Target distance ahead of player while dribbling
-		DribbleTouchInterval = 0.17, -- Cadence of gentle dribble touches
-		DribbleSpeedFactor = 1.12,
-		BodyDeflectRadius = 2.15,
+		Radius = 1.25, -- 2.5-stud diameter: classic readable football against a 7-stud player
+		SpawnPos = Vector3.new(0, 1.3, 0),
+		PlayerKickoffPos = Vector3.new(0, 3.8, 22),
+		AirDrag = 0.22,
+		GroundDrag = 1.08,
+		MagnusStrength = 0.78, -- Visible, controllable curve bend
+		SpinDecayAir = 0.30,
+		SpinDecayGround = 2.6,
+
+		-- Explicit player possession parameters
+		ClaimRange = 5.4, -- Distance to take control of an available ball
+		ClaimMaxHeight = 3.8,
+		ClaimMaxSpeed = 72,
+		PossessionLeadDistance = 3.2, -- Keeps ball right at the player's leading foot
+		PossessionFollowRate = 24, -- Smooth, responsive tracking with zero lag
+		PossessionDribbleTapInterval = 0.20,
+		BodyDeflectRadius = 2.45,
 	},
 
-	-- Shooting and skill tuning
+	-- Shooting and skill tuning (Normal & Curve share mouse-look aim via ShotPhysics)
 	Actions = {
-		-- Normal Shot (LMB)
 		NormalShot = {
-			Range = 6.8,
-			MinPower = 78,
-			MaxPower = 128,
-			BaseLift = 0.16,
-			ChargeLiftBonus = 0.14,
-			GoalAssistStrength = 0.32, -- Gentle assist when aiming near target goal
-			WindupTime = 0.09,
-			Cooldown = 0.38,
+			Range = 8.2,
+			MinPower = 94,
+			MaxPower = 152,
+			BaseLift = 0.14, -- Driven when aiming flat; scales up/down with mouse pitch
+			ChargeLiftBonus = 0.10,
+			WindupTime = 0.07,
+			Cooldown = 0.36,
 		},
 
-		-- Curve Shot (RMB or E)
 		CurveShot = {
-			Range = 7.0,
-			MinPower = 66,
-			MaxPower = 106, -- Slightly less raw speed than normal shot for readable bend
-			BaseLift = 0.22,
-			ChargeLiftBonus = 0.12,
-			SpinAmount = 42, -- Tunable Magnus bend strength
-			WindupTime = 0.15,
-			Cooldown = 0.48,
+			Range = 8.4,
+			MinPower = 82,
+			MaxPower = 130, -- Slightly slower than normal shot so curve is clear and controllable
+			BaseLift = 0.18,
+			ChargeLiftBonus = 0.10,
+			SpinAmount = 46, -- Tunable Magnus spin rate
+			CounterAimOffset = 0.16, -- Slight initial outward angle so curve bends cleanly onto target
+			WindupTime = 0.12,
+			Cooldown = 0.46,
 		},
 
-		-- Rainbow Flick (R)
 		RainbowFlick = {
-			Range = 6.2,
-			MaxGroundBallY = 3.2,
-			UpwardVelocity = 35,
-			ForwardVelocity = 23,
-			Backspin = 18,
-			Cooldown = 0.65,
-		},
-
-		-- Airborne Volley (LMB when airborne)
-		Volley = {
-			Range = 9.4,
-			MinBallY = 2.7,
-			MaxBallY = 9.8,
-			MinPower = 86,
-			MaxPower = 132,
-			Lift = 0.14,
-			RecoveryTime = 0.42,
-		},
-
-		-- Overhead Bicycle Kick (LMB when ball is high/overhead/back-to-goal)
-		BicycleKick = {
-			Range = 10.2,
-			MinBallY = 4.0,
-			MaxBallY = 12.2,
-			Power = 134,
-			Lift = 0.18,
-			RecoveryTime = 0.72,
-		},
-
-		-- Standing Tackle / Poke (F)
-		StandingTackle = {
 			Range = 7.4,
-			PokePower = 54,
-			Lift = 0.14,
-			LungeSpeed = 24,
-			ActiveTime = 0.18,
-			RecoveryTime = 0.30,
+			MaxGroundBallY = 3.8,
+			UpwardVelocity = 40,
+			ForwardVelocity = 27,
+			Backspin = 20,
+			Cooldown = 0.62,
 		},
 
-		-- Slide Tackle (C)
-		SlideTackle = {
-			Range = 7.8,
-			DeflectPower = 66,
+		Volley = {
+			Range = 11.0,
+			MinBallY = 3.0,
+			MaxBallY = 11.5,
+			MinPower = 102,
+			MaxPower = 154,
+			Lift = 0.12,
+			RecoveryTime = 0.40,
+		},
+
+		BicycleKick = {
+			Range = 12.0,
+			MinBallY = 4.4,
+			MaxBallY = 14.0,
+			Power = 158,
 			Lift = 0.16,
-			SlideSpeed = 42,
-			SlideDuration = 0.40,
+			RecoveryTime = 0.70,
+		},
+
+		StandingTackle = {
+			Range = 8.6,
+			PokePower = 62,
+			Lift = 0.14,
+			LungeSpeed = 28,
+			ActiveTime = 0.18,
+			RecoveryTime = 0.28,
+		},
+
+		SlideTackle = {
+			Range = 9.0,
+			DeflectPower = 76,
+			Lift = 0.16,
+			SlideSpeed = 48,
+			SlideDuration = 0.42,
 			FallDuration = 0.26,
 			StandUpDuration = 0.38,
 		},
 
-		-- Launch / Knockback reaction (X test action or heavy collision)
 		Launch = {
-			HorizontalSpeed = 36,
-			UpwardSpeed = 28,
+			HorizontalSpeed = 42,
+			UpwardSpeed = 32,
 			LandRollDuration = 0.32,
 			StandUpDuration = 0.42,
-			HighImpactBallSpeed = 88, -- Fast clearance hitting player triggers brief launch
+			HighImpactBallSpeed = 102,
 		},
 	},
 
-	-- Goalkeeper tuning (guards Away Goal at Z = -120 by default)
+	-- Goalkeeper tuning (guards Away Goal at Z = -150)
 	Goalkeeper = {
-		HomePosition = Vector3.new(0, 3.3, -114.5),
-		DiveDistance = 10.2,
+		HomePosition = Vector3.new(0, 3.8, -143.5),
+		DiveDistance = 13.0,
 		DiveDuration = 0.46,
 		LandDuration = 0.28,
 		StandUpDuration = 0.42,
-		ReturnSpeed = 18,
-		SaveReachRadius = 4.6,
-		DiveSaveReachRadius = 5.6,
-		ClearPower = 108,
-		ClearUpward = 44,
-		ClearPickupRadius = 46, -- Pulls ball in penalty area during solo testing if needed
+		ReturnSpeed = 22,
+		SaveReachRadius = 5.4,
+		DiveSaveReachRadius = 6.8,
+		ClearPower = 130,
+		ClearUpward = 48,
 	},
 
 	-- Scoring and reset timings
 	Match = {
 		GoalResetDelay = 2.6,
-		MissResetHintDelay = 2.0,
+	},
+
+	-- Pre-shot opaque white trajectory tracer tuning
+	Tracer = {
+		PreviewDuration = 0.56, -- Short, readable path that never clutters the pitch
+		SegmentCount = 14,
+		Thickness = 0.22,
 	},
 }
 
