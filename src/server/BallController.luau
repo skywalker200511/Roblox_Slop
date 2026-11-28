@@ -1,7 +1,7 @@
 --!strict
--- Server-authoritative football physics, 32-panel ball design, low-gravity
--- gliding flight via continuous VectorForce lift, zero-lag possession handoff,
--- and exact shared ShotPhysics integration (Normal, Curve, and Power Shots).
+-- Server-authoritative football physics, textured Leather 32-panel ball design,
+-- low-gravity gliding flight via continuous VectorForce lift, zero-lag possession
+-- handoff, and exact shared ShotPhysics integration (Normal, Curve, Power Shots).
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -45,7 +45,7 @@ local function build32PanelSurface(ball: Part)
 		cap.Shape = Enum.PartType.Ball
 		cap.Size = Vector3.new(capRadius * 2, capRadius * 2, capRadius * 2)
 		cap.Color = Color3.fromRGB(24, 28, 34)
-		cap.Material = Enum.Material.SmoothPlastic
+		cap.Material = Enum.Material.Leather
 		cap.CanCollide = false
 		cap.CanQuery = false
 		cap.CanTouch = false
@@ -72,10 +72,11 @@ local function build32PanelSurface(ball: Part)
 				local seamLen = r * 0.56
 				local seamPos = midDir * (r - 0.01)
 
+				-- Slightly thicker anti-aliased seams (0.055) stay smooth without pixel shimmer
 				local seam = Instance.new("Part")
 				seam.Name = "Seam_" .. tostring(seamIndex)
-				seam.Size = Vector3.new(0.035, 0.035, seamLen)
-				seam.Color = Color3.fromRGB(52, 58, 66)
+				seam.Size = Vector3.new(0.055, 0.055, seamLen)
+				seam.Color = Color3.fromRGB(48, 54, 62)
 				seam.Material = Enum.Material.SmoothPlastic
 				seam.CanCollide = false
 				seam.CanQuery = false
@@ -114,10 +115,9 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	ball.Size = Vector3.new(r * 2, r * 2, r * 2)
 	ball.Position = Config.Ball.SpawnPos
 	ball.Color = Color3.fromRGB(246, 248, 250)
-	ball.Material = Enum.Material.SmoothPlastic
+	ball.Material = Enum.Material.Leather
 	ball.TopSurface = Enum.SurfaceType.Smooth
 	ball.BottomSurface = Enum.SurfaceType.Smooth
-	-- Lighter weight + buoyant bounce for smooth, responsive gliding
 	ball.CustomPhysicalProperties = PhysicalProperties.new(0.14, 0.36, 0.64, 1.0, 0.82)
 	ball.CollisionGroup = "Ball"
 	ball:SetAttribute("OwnerUserId", 0)
@@ -130,8 +130,6 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 
 	build32PanelSurface(ball)
 
-	-- Continuous 240Hz upward buoyancy VectorForce reducing effective gravity to Config.Ball.GravityScale
-	-- so shots glide gracefully through the air instead of dropping fast!
 	local centerAtt = Instance.new("Attachment")
 	centerAtt.Name = "GlideForceAttachment"
 	centerAtt.Parent = ball
@@ -300,7 +298,7 @@ function BallController:applyKick(velocity: Vector3, spin: Vector3, trailColor: 
 	ball.AssemblyLinearVelocity = velocity
 	self.SpinVec = spin
 	if spin.Magnitude > 0.5 then
-		ball.AssemblyAngularVelocity = spin * 0.55
+		ball.AssemblyAngularVelocity = spin * 0.75
 	else
 		local flatDir = ShotPhysics.flatUnit(velocity)
 		ball.AssemblyAngularVelocity = flatDir:Cross(Vector3.yAxis) * 12
@@ -329,7 +327,6 @@ function BallController:dispossess(knockDir: Vector3, power: number, lift: numbe
 	end
 end
 
--- Unified shot handler supporting Normal, Curve (Q/E), and Power Shot (LMB+RMB)
 function BallController:performShot(
 	player: Player,
 	root: BasePart,
@@ -535,7 +532,6 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 		end
 	end
 
-	-- Ensure gliding VectorForce stays enabled and calibrated for free ball
 	if not self.GlideForce.Enabled then
 		self:_syncGlideForce(true)
 	end
@@ -555,7 +551,6 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 		self.Trail.Enabled = false
 	end
 
-	-- Dynamic safety bounds scaled to expanded pitch
 	local maxBoundX = (Config.Pitch.Width / 2) + 68
 	local maxBoundZ = (Config.Pitch.Length / 2) + 68
 	if pos.Y < -12 or math.abs(pos.X) > maxBoundX or math.abs(pos.Z) > maxBoundZ then

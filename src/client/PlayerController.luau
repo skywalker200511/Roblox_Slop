@@ -1,6 +1,6 @@
 --!strict
 -- Responsive football player movement, stamina/sprint, zero-lag leading-foot
--- ball possession, Q/E curve toggles, LMB+RMB Power Shot, subtle accurate white
+-- ball possession, Q/E curve toggles, LMB+RMB Power Shot, bold opaque white
 -- trajectory guide, dynamic camera shot framing, skills, tackles, and recovery.
 
 local Players = game:GetService("Players")
@@ -52,13 +52,13 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 	possRing.Transparency = 1
 	possRing.Parent = container
 
+	-- Bold, smooth, completely opaque white trajectory guide
 	local tracerFolder = Instance.new("Folder")
 	tracerFolder.Name = "ShotTracer"
 	tracerFolder.Parent = container
 
 	local segCount = Config.Tracer.SegmentCount
 	local thick = Config.Tracer.Thickness
-	local alpha = Config.Tracer.Transparency
 	local segments: { Part } = table.create(segCount)
 
 	for i = 1, segCount do
@@ -73,7 +73,7 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 		seg.CastShadow = false
 		seg.Material = Enum.Material.SmoothPlastic
 		seg.Color = Color3.fromRGB(255, 255, 255)
-		seg.Transparency = math.clamp(alpha + ((i - 1) / segCount) * 0.24, 0.35, 0.78)
+		seg.Transparency = Config.Tracer.Transparency
 		seg.CFrame = CFrame.new(0, -100, 0)
 		seg.Parent = tracerFolder
 		segments[i] = seg
@@ -82,7 +82,7 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 	local tipDot = Instance.new("Part")
 	tipDot.Name = "TracerTip"
 	tipDot.Shape = Enum.PartType.Ball
-	tipDot.Size = Vector3.new(thick * 2.2, thick * 2.2, thick * 2.2)
+	tipDot.Size = Vector3.new(thick * 1.9, thick * 1.9, thick * 1.9)
 	tipDot.Anchored = true
 	tipDot.CanCollide = false
 	tipDot.CanQuery = false
@@ -90,7 +90,7 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 	tipDot.CastShadow = false
 	tipDot.Material = Enum.Material.SmoothPlastic
 	tipDot.Color = Color3.fromRGB(255, 255, 255)
-	tipDot.Transparency = 0.35
+	tipDot.Transparency = 0
 	tipDot.CFrame = CFrame.new(0, -100, 0)
 	tipDot.Parent = tracerFolder
 
@@ -122,7 +122,6 @@ function PlayerController.new(remotes: {
 	self.LaunchStartTime = 0
 	self.LastSlideFleckTime = 0
 
-	-- Curve toggle ("Off" | "Left" | "Right") + Shot / Power Shot (LMB + RMB) tracking
 	self.CurveMode = "Off"
 	self.IsChargingShot = false
 	self.IsPowerShot = false
@@ -225,7 +224,8 @@ function PlayerController:_updateTracer(origin: Vector3, velocity: Vector3, spin
 		local seg = segs[i]
 		if len > 0.04 then
 			local mid = (p0 + p1) * 0.5
-			seg.Size = Vector3.new(len + 0.04, thick, thick)
+			-- Slight overlap ensures a continuous, smooth opaque line with zero seams
+			seg.Size = Vector3.new(len + 0.14, thick, thick)
 			seg.CFrame = CFrame.lookAt(mid, p1) * CFrame.Angles(0, math.rad(90), 0)
 		else
 			seg.CFrame = CFrame.new(0, -100, 0)
@@ -344,7 +344,6 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 end
 
 function PlayerController:_releaseShot()
-	-- Immediately hide trajectory guide on release
 	self:_hideTracer()
 
 	local isPower = self.IsPowerShot
@@ -367,7 +366,6 @@ function PlayerController:_releaseShot()
 
 	self.FacingDir = flatAim
 
-	-- Check airborne volley / bicycle kick first
 	local aerial = self:_getAerialOption(ball)
 	if aerial == "BicycleKick" then
 		self.State = "Action"
@@ -401,7 +399,6 @@ function PlayerController:_releaseShot()
 		return
 	end
 
-	-- Grounded shot: Power Shot (LMB+RMB), Curve Shot (Q/E active), or Normal Shot
 	local launchOrigin = ShotPhysics.computeLaunchOrigin(self.Root.Position, camAimDir)
 	self.LocalReleaseLockUntil = now + 0.34
 	self.CameraController:pulseShotLinger(curveSign, isPower)
@@ -443,7 +440,6 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- Q and E toggle Left / Right curve selection (never shoot by themselves)
 		if InputConfig.matchesInput("CurveLeftToggle", input) then
 			self:_setCurveMode(if self.CurveMode == "Left" then "Off" else "Left")
 			return
@@ -500,12 +496,10 @@ function PlayerController:_bindInputs()
 
 		local now = os.clock()
 
-		-- Track RMB for LMB + RMB Power Shot chord
 		if InputConfig.matchesInput("PowerShotMod", input) then
 			self.RmbDown = true
 			self.LastRmbDownTime = now
 			if self.State == "Free" and self.IsChargingShot then
-				-- Pressing RMB while charging LMB upgrades seamlessly into Power Shot!
 				self.IsPowerShot = true
 			end
 			return
@@ -515,7 +509,6 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- LMB initiates shoot (and upgrades immediately to Power Shot if RMB is also clicked/held)
 		if InputConfig.matchesInput("NormalShot", input) then
 			self.LmbDown = true
 			if now < self.ActionCooldownUntil then
@@ -598,7 +591,6 @@ function PlayerController:_bindInputs()
 			end
 		elseif InputConfig.matchesInput("PowerShotMod", input) then
 			self.RmbDown = false
-			-- If user clicked LMB+RMB together and released RMB first, fire the Power Shot cleanly!
 			if self.IsChargingShot and self.IsPowerShot then
 				self:_releaseShot()
 			end
@@ -806,13 +798,12 @@ function PlayerController:update(dt: number)
 	local chargeAlpha = if self.IsChargingShot then math.clamp((now - self.ChargeStartTime) / 0.52, 0, 1) else 0
 	local curveSign = self:_getCurveSign()
 
-	-- Drive dynamic shot camera zoom-in & curve-side camera shift/angle!
 	self.CameraController:setShotPresentation(self.IsChargingShot, curveSign, self.IsPowerShot)
 
 	char:SetAttribute("MoveSpeed", moveSpeed)
 	char:SetAttribute("IsSprinting", isSprinting)
 	char:SetAttribute("ChargeAlpha", chargeAlpha)
-	char:SetAttribute("CurveBias", 0) -- Player stays upright; camera handles curve angle
+	char:SetAttribute("CurveBias", 0)
 
 	if (now - self.LastSyncTime) >= 0.08 then
 		self.LastSyncTime = now

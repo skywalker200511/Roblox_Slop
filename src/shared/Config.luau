@@ -1,7 +1,8 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Scaled for a larger stadium/pitch, smooth gliding low-gravity ball flight,
--- readable shot speeds, Power Shots (LMB+RMB), and dynamic shot camera framing.
+-- controlled readable curve shots, bold opaque trajectory guide, Power Shots (LMB+RMB),
+-- and dynamic shot camera framing.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -11,7 +12,7 @@ local Config = {
 		Length = 380, -- Z runs from -190 (Away/Target Goal) to +190 (Home Goal)
 		Width = 248, -- X runs from -124 to +124
 		ApronPadding = 42,
-		LineWidth = 1.0,
+		LineWidth = 1.1,
 		CenterCircleRadius = 34,
 		PenaltyBoxWidth = 126,
 		PenaltyBoxDepth = 56,
@@ -26,8 +27,8 @@ local Config = {
 		Width = 38,
 		Height = 14.5,
 		Depth = 12.5,
-		PostThickness = 0.92,
-		AwayGoalZ = -190, -- Primary attack target for single-player practice
+		PostThickness = 0.96,
+		AwayGoalZ = -190,
 		HomeGoalZ = 190,
 	},
 
@@ -48,14 +49,14 @@ local Config = {
 		FieldOfView = 72,
 
 		-- Shot zoom-in & curve camera shift/angle
-		ShotZoomIn = 2.6, -- Smoothly zooms closer while preparing a shot
-		PowerShotZoomIn = 3.8, -- Extra cinematic zoom on LMB + RMB Power Shot
+		ShotZoomIn = 2.6,
+		PowerShotZoomIn = 3.8,
 		ShotFovDelta = -5.5,
 		PowerShotFovDelta = -9.5,
-		CurveIdleShift = 1.45, -- Subtle lateral camera shift when Q/E curve is toggled
-		CurveShootShift = 2.9, -- Stronger lateral shift in curve direction while shooting
-		CurveIdleRollDeg = 2.2, -- Subtle stylish angle when curve is selected
-		CurveShootRollDeg = 5.0, -- Pronounced shot angle while charging a curve shot
+		CurveIdleShift = 1.45,
+		CurveShootShift = 2.9,
+		CurveIdleRollDeg = 2.2,
+		CurveShootRollDeg = 5.0,
 	},
 
 	-- Player movement and stamina tuning (~6.8-stud lean athletic footballer)
@@ -75,21 +76,21 @@ local Config = {
 
 	-- Gliding, lighter football physics & tight foot-attached possession
 	Ball = {
-		Radius = 0.85, -- 1.7-stud believable football size next to cleats
-		SpawnPos = Vector3.new(0, 0.88, 0),
+		Radius = 0.88, -- Clean readable football size next to cleats
+		SpawnPos = Vector3.new(0, 0.90, 0),
 		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
-		GravityScale = 0.26, -- Reduces effective gravity to ~26% so shots glide smoothly instead of dropping fast
-		AirDrag = 0.08, -- Low air drag for smooth gliding flight
+		GravityScale = 0.26, -- Smooth gliding flight instead of rapid drop
+		AirDrag = 0.08,
 		GroundDrag = 0.82,
-		MagnusStrength = 0.88, -- Smooth, visible lateral bend
-		SpinDecayAir = 0.16,
+		MagnusStrength = 0.36, -- Controlled, realistic lateral bend (no extreme boomerang)
+		SpinDecayAir = 0.28,
 		SpinDecayGround = 2.4,
 
 		-- Explicit player possession parameters (tight leading-foot tracking)
 		ClaimRange = 5.4,
 		ClaimMaxHeight = 3.4,
 		ClaimMaxSpeed = 68,
-		FootLeadForward = 2.05,
+		FootLeadForward = 2.08,
 		FootSideOffset = 0.45,
 		PossessionDribbleTapInterval = 0.20,
 		BodyDeflectRadius = 2.2,
@@ -108,12 +109,12 @@ local Config = {
 
 		CurveShot = {
 			Range = 8.6,
-			MinPower = 54,
-			MaxPower = 84, -- Slower gliding speed so the curve arc is dramatic and readable
+			MinPower = 56,
+			MaxPower = 86,
 			BaseLift = 0.22,
 			ChargeLiftBonus = 0.08,
-			SpinAmount = 34,
-			CounterAimOffset = 0.16,
+			SpinAmount = 16, -- Tuned for graceful ~10-stud bend across box-to-goal flight
+			CounterAimOffset = 0.075, -- Gentle outward launch so ball curls back onto crosshair
 			Cooldown = 0.40,
 		},
 
@@ -124,15 +125,15 @@ local Config = {
 			MaxPower = 128,
 			BaseLift = 0.14,
 			ChargeLiftBonus = 0.06,
-			SpinAmount = 22, -- Optional subtle bend if Q/E is also toggled
-			CounterAimOffset = 0.08,
+			SpinAmount = 10,
+			CounterAimOffset = 0.04,
 			Cooldown = 0.48,
 		},
 
 		RainbowFlick = {
 			Range = 7.4,
 			MaxGroundBallY = 3.4,
-			UpwardVelocity = 23, -- Tuned for gliding GravityScale = 0.26 (~6-stud smooth arc)
+			UpwardVelocity = 23,
 			ForwardVelocity = 22,
 			Backspin = 14,
 			Cooldown = 0.60,
@@ -187,7 +188,7 @@ local Config = {
 		},
 	},
 
-	-- Practice tackle opponent dummy (placed off-center in the expanded pitch)
+	-- Practice tackle opponent dummy
 	Opponent = {
 		HomePosition = Vector3.new(26, 3.65, -48),
 		StandingKnockDistance = 6.5,
@@ -212,20 +213,19 @@ local Config = {
 		SaveReachRadius = 5.4,
 		DiveSaveReachRadius = 6.8,
 		ClearPower = 84,
-		ClearUpward = 25, -- Tuned for gliding GravityScale = 0.26
+		ClearUpward = 25,
 	},
 
-	-- Scoring and reset timings
 	Match = {
 		GoalResetDelay = 2.6,
 	},
 
-	-- Subtle, accurate semi-transparent white trajectory guide
+	-- Bold, smooth, fully opaque white trajectory guide
 	Tracer = {
-		PreviewDuration = 0.62, -- Matches slower gliding ball so the arc & bend read clearly
-		SegmentCount = 18,
-		Thickness = 0.085,
-		Transparency = 0.48,
+		PreviewDuration = 0.68,
+		SegmentCount = 20,
+		Thickness = 0.28, -- Thick, smooth & anti-aliased against grass and sky
+		Transparency = 0, -- Completely opaque
 	},
 }
 

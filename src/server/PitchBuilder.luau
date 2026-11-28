@@ -1,10 +1,11 @@
 --!strict
--- Clears legacy/clutter scene objects and builds a mellow, natural daylight
--- football stadium: fresh natural turf stripes, regulation markings, goals,
--- enclosed stands with corner sections and lightweight 2D fan silhouettes,
--- outside trees & distant skyline, and a 3D stadium scoreboard.
+-- Clears legacy/clutter scene objects and builds a crisp, mellow daylight
+-- football stadium using Roblox 2022 PBR materials (Grass, Concrete, Metal,
+-- Fabric, Wood), high-resolution SurfaceGuis, soft depth smoothing,
+-- enclosed stands with crisp 2D fan silhouettes, and outside scenery.
 
 local Lighting = game:GetService("Lighting")
+local MaterialService = game:GetService("MaterialService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
@@ -73,9 +74,9 @@ local function makeLine(parent: Instance, name: string, a: Vector3, b: Vector3, 
 	local cf = CFrame.lookAt(mid, b)
 	makePart({
 		Name = name,
-		Size = Vector3.new(width, 0.06, length + width * 0.45),
+		Size = Vector3.new(width, 0.07, length + width * 0.45),
 		CFrame = cf,
-		Color = Color3.fromRGB(244, 246, 248),
+		Color = Color3.fromRGB(246, 248, 250),
 		Material = Enum.Material.SmoothPlastic,
 		CanCollide = false,
 		CanQuery = false,
@@ -105,26 +106,31 @@ local function makeArc(
 	end
 end
 
--- Mellow, natural afternoon daylight with gentle shadows (no neon, bloom, or glare)
+-- Natural mellow daylight with Roblox 2022 PBR textures and subtle far-distance smoothing
 local function configureLighting()
+	pcall(function()
+		MaterialService.Use2022Materials = true
+	end)
+
 	Lighting.ClockTime = 14.4
 	Lighting.GeographicLatitude = 34
-	Lighting.Brightness = 1.95
-	Lighting.Ambient = Color3.fromRGB(114, 124, 134)
-	Lighting.OutdoorAmbient = Color3.fromRGB(134, 148, 160)
-	Lighting.ColorShift_Top = Color3.fromRGB(244, 240, 228)
-	Lighting.ColorShift_Bottom = Color3.fromRGB(110, 126, 110)
-	Lighting.EnvironmentDiffuseScale = 0.65
-	Lighting.EnvironmentSpecularScale = 0.22
+	Lighting.Brightness = 2.15
+	Lighting.Ambient = Color3.fromRGB(118, 128, 138)
+	Lighting.OutdoorAmbient = Color3.fromRGB(140, 154, 166)
+	Lighting.ColorShift_Top = Color3.fromRGB(246, 242, 232)
+	Lighting.ColorShift_Bottom = Color3.fromRGB(114, 132, 114)
+	Lighting.EnvironmentDiffuseScale = 0.78
+	Lighting.EnvironmentSpecularScale = 0.34
 	Lighting.GlobalShadows = true
-	Lighting.ShadowSoftness = 0.45
-	Lighting.ExposureCompensation = -0.05
+	Lighting.ShadowSoftness = 0.55
+	Lighting.ExposureCompensation = 0.0
 
 	for _, child in Lighting:GetChildren() do
 		if
 			child:IsA("Atmosphere")
 			or child:IsA("BloomEffect")
 			or child:IsA("ColorCorrectionEffect")
+			or child:IsA("DepthOfFieldEffect")
 			or child:IsA("SunRaysEffect")
 			or child:IsA("Sky")
 		then
@@ -140,19 +146,28 @@ local function configureLighting()
 	sky.Parent = Lighting
 
 	local atmosphere = Instance.new("Atmosphere")
-	atmosphere.Density = 0.20
+	atmosphere.Density = 0.18
 	atmosphere.Offset = 0.25
-	atmosphere.Color = Color3.fromRGB(196, 214, 232)
-	atmosphere.Decay = Color3.fromRGB(148, 170, 194)
+	atmosphere.Color = Color3.fromRGB(196, 216, 236)
+	atmosphere.Decay = Color3.fromRGB(148, 172, 198)
 	atmosphere.Glare = 0
-	atmosphere.Haze = 0.35
+	atmosphere.Haze = 0.30
 	atmosphere.Parent = Lighting
 
 	local colorCorrection = Instance.new("ColorCorrectionEffect")
-	colorCorrection.Brightness = 0
-	colorCorrection.Contrast = 0.03
-	colorCorrection.Saturation = 0.04
+	colorCorrection.Brightness = 0.01
+	colorCorrection.Contrast = 0.04
+	colorCorrection.Saturation = 0.06
 	colorCorrection.Parent = Lighting
+
+	-- Gentle distant-horizon smoothing only (keeps player, ball, and goal 100% sharp)
+	local dof = Instance.new("DepthOfFieldEffect")
+	dof.Name = "HorizonSoftener"
+	dof.FocusDistance = 260
+	dof.InFocusRadius = 210
+	dof.NearIntensity = 0
+	dof.FarIntensity = 0.08
+	dof.Parent = Lighting
 end
 
 local function buildGoal(parent: Instance, name: string, goalZ: number, outwardDir: number): ({ PointLight }, ParticleEmitter?)
@@ -174,7 +189,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		Size = Vector3.new(height, thick, thick),
 		CFrame = CFrame.new(-halfW, height / 2, goalZ) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = postColor,
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Metal,
 		Parent = model,
 	})
 	leftPost.CustomPhysicalProperties = postProps
@@ -185,7 +200,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		Size = Vector3.new(height, thick, thick),
 		CFrame = CFrame.new(halfW, height / 2, goalZ) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = postColor,
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Metal,
 		Parent = model,
 	})
 	rightPost.CustomPhysicalProperties = postProps
@@ -196,7 +211,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		Size = Vector3.new(Config.Goal.Width, thick, thick),
 		CFrame = CFrame.new(0, height, goalZ),
 		Color = postColor,
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Metal,
 		Parent = model,
 	})
 	crossbar.CustomPhysicalProperties = postProps
@@ -208,7 +223,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 			Size = Vector3.new(thick * 1.05, thick * 1.05, thick * 1.05),
 			Position = Vector3.new(sideX, height, goalZ),
 			Color = postColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			CanCollide = false,
 			CanQuery = false,
 			Parent = model,
@@ -216,14 +231,14 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 	end
 
 	local frameColor = Color3.fromRGB(204, 212, 220)
-	local barThick = 0.40
+	local barThick = 0.44
 	makePart({
 		Name = "BackBarTop",
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(Config.Goal.Width, barThick, barThick),
 		CFrame = CFrame.new(0, height - 0.8, backZ),
 		Color = frameColor,
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Metal,
 		Parent = model,
 	})
 	makePart({
@@ -232,7 +247,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		Size = Vector3.new(Config.Goal.Width, barThick, barThick),
 		CFrame = CFrame.new(0, 0.25, backZ),
 		Color = frameColor,
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Metal,
 		Parent = model,
 	})
 	for _, sideX in { -halfW, halfW } do
@@ -242,7 +257,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 			Size = Vector3.new(height - 0.8, barThick, barThick),
 			CFrame = CFrame.new(sideX, (height - 0.8) / 2, backZ) * CFrame.Angles(0, 0, math.rad(90)),
 			Color = frameColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			Parent = model,
 		})
 		makePart({
@@ -251,7 +266,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 			Size = Vector3.new(depth, barThick, barThick),
 			CFrame = CFrame.new(sideX, height - 0.4, goalZ + outwardDir * (depth / 2)) * CFrame.Angles(0, math.rad(90), 0),
 			Color = frameColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			Parent = model,
 		})
 		makePart({
@@ -260,7 +275,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 			Size = Vector3.new(depth, barThick, barThick),
 			CFrame = CFrame.new(sideX, 0.25, goalZ + outwardDir * (depth / 2)) * CFrame.Angles(0, math.rad(90), 0),
 			Color = frameColor,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Metal,
 			Parent = model,
 		})
 	end
@@ -275,7 +290,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		Position = Vector3.new(0, height / 2, backZ),
 		Color = netColor,
 		Material = Enum.Material.Fabric,
-		Transparency = 0.78,
+		Transparency = 0.74,
 		CastShadow = false,
 		Parent = model,
 	})
@@ -287,7 +302,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		Position = Vector3.new(0, height, midZ),
 		Color = netColor,
 		Material = Enum.Material.Fabric,
-		Transparency = 0.78,
+		Transparency = 0.74,
 		CastShadow = false,
 		Parent = model,
 	})
@@ -300,25 +315,28 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 			Position = Vector3.new(sideX, height / 2, midZ),
 			Color = netColor,
 			Material = Enum.Material.Fabric,
-			Transparency = 0.78,
+			Transparency = 0.74,
 			CastShadow = false,
 			Parent = model,
 		})
 		sideNet.CustomPhysicalProperties = netProps
 	end
 
+	-- Anti-aliased thicker net mesh strands (0.14 studs prevents pixel shimmering at distance)
 	local meshFolder = Instance.new("Folder")
 	meshFolder.Name = "NetMesh"
 	meshFolder.Parent = model
 
-	local strandColor = Color3.fromRGB(240, 244, 248)
-	for x = -halfW + 1.7, halfW - 1.7, 2.2 do
+	local strandColor = Color3.fromRGB(242, 246, 250)
+	local strandThick = 0.14
+	for x = -halfW + 2.0, halfW - 2.0, 2.6 do
 		makePart({
 			Name = "BackV",
-			Size = Vector3.new(0.08, height, 0.08),
+			Size = Vector3.new(strandThick, height, strandThick),
 			Position = Vector3.new(x, height / 2, backZ),
 			Color = strandColor,
-			Transparency = 0.28,
+			Material = Enum.Material.Fabric,
+			Transparency = 0.30,
 			CanCollide = false,
 			CanQuery = false,
 			CanTouch = false,
@@ -327,10 +345,11 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		})
 		makePart({
 			Name = "TopV",
-			Size = Vector3.new(0.08, 0.08, depth),
+			Size = Vector3.new(strandThick, strandThick, depth),
 			Position = Vector3.new(x, height, midZ),
 			Color = strandColor,
-			Transparency = 0.28,
+			Material = Enum.Material.Fabric,
+			Transparency = 0.30,
 			CanCollide = false,
 			CanQuery = false,
 			CanTouch = false,
@@ -339,13 +358,14 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		})
 	end
 
-	for y = 1.6, height - 1.0, 2.2 do
+	for y = 2.0, height - 1.2, 2.5 do
 		makePart({
 			Name = "BackH",
-			Size = Vector3.new(Config.Goal.Width, 0.08, 0.08),
+			Size = Vector3.new(Config.Goal.Width, strandThick, strandThick),
 			Position = Vector3.new(0, y, backZ),
 			Color = strandColor,
-			Transparency = 0.28,
+			Material = Enum.Material.Fabric,
+			Transparency = 0.30,
 			CanCollide = false,
 			CanQuery = false,
 			CanTouch = false,
@@ -355,10 +375,11 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 		for _, sideX in { -halfW, halfW } do
 			makePart({
 				Name = "SideH",
-				Size = Vector3.new(0.08, 0.08, depth),
+				Size = Vector3.new(strandThick, strandThick, depth),
 				Position = Vector3.new(sideX, y, midZ),
 				Color = strandColor,
-				Transparency = 0.28,
+				Material = Enum.Material.Fabric,
+				Transparency = 0.30,
 				CanCollide = false,
 				CanQuery = false,
 				CanTouch = false,
@@ -425,7 +446,7 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 	return lights, emitter
 end
 
--- Lightweight 2D fan silhouettes along a stadium tier using a single SurfaceGui strip
+-- Crisp high-DPI 2D fan silhouettes (PixelsPerStud = 30 prevents low-res pixelation)
 local function add2DFanRow(
 	parent: Instance,
 	name: string,
@@ -436,7 +457,7 @@ local function add2DFanRow(
 )
 	local strip = makePart({
 		Name = name,
-		Size = Vector3.new(width, 2.7, 0.2),
+		Size = Vector3.new(width, 2.8, 0.2),
 		CFrame = cf,
 		Color = Color3.fromRGB(255, 255, 255),
 		Transparency = 1,
@@ -451,9 +472,10 @@ local function add2DFanRow(
 	gui.Name = "FanSprites"
 	gui.Face = faceNormal
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	gui.PixelsPerStud = 12
+	gui.PixelsPerStud = 30
 	gui.LightInfluence = 0.85
 	gui.AlwaysOnTop = false
+	gui.ClipsDescendants = true
 	gui.Parent = strip
 
 	local container = Instance.new("Frame")
@@ -476,21 +498,19 @@ local function add2DFanRow(
 	}
 
 	local rng = Random.new(seed)
-	local count = math.clamp(math.floor(width / 4.8), 10, 42)
+	local count = math.clamp(math.floor(width / 5.2), 10, 44)
 	local slotW = 1 / count
 
 	for i = 0, count - 1 do
-		-- Leave natural empty seat gaps so the crowd reads organically
 		if rng:NextNumber() < 0.22 then
 			continue
 		end
 
 		local shirtCol = fanColors[rng:NextInteger(1, #fanColors)]
 		local skinCol = skinColors[rng:NextInteger(1, #skinColors)]
-		local jitterX = (rng:NextNumber() - 0.5) * slotW * 0.28
-		local heightScale = rng:NextNumber(0.85, 1.05)
+		local jitterX = (rng:NextNumber() - 0.5) * slotW * 0.26
+		local heightScale = rng:NextNumber(0.86, 1.04)
 
-		-- Torso silhouette
 		local body = Instance.new("Frame")
 		body.Size = UDim2.new(slotW * 0.56, 0, 0.50 * heightScale, 0)
 		body.Position = UDim2.new(i * slotW + slotW * 0.22 + jitterX, 0, 1 - 0.50 * heightScale, 0)
@@ -501,7 +521,6 @@ local function add2DFanRow(
 		bodyCorner.CornerRadius = UDim.new(0.35, 0)
 		bodyCorner.Parent = body
 
-		-- Head silhouette
 		local head = Instance.new("Frame")
 		head.Size = UDim2.new(slotW * 0.30, 0, 0.28 * heightScale, 0)
 		head.Position = UDim2.new(i * slotW + slotW * 0.35 + jitterX, 0, 1 - 0.80 * heightScale, 0)
@@ -514,19 +533,17 @@ local function add2DFanRow(
 	end
 end
 
--- Simple background scenery outside the stadium: outer grass skirt, trees, and distant low skyline
 local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, boardOffsetZ: number)
 	local envFolder = Instance.new("Folder")
 	envFolder.Name = "OutsideEnvironment"
 	envFolder.Parent = parent
 
-	-- Broad natural meadow skirt extending cleanly to the horizon
 	makePart({
 		Name = "HorizonGround",
-		Size = Vector3.new(1500, 4, 1500),
+		Size = Vector3.new(1700, 4, 1700),
 		Position = Vector3.new(0, -2.5, 0),
-		Color = Color3.fromRGB(98, 146, 86),
-		Material = Enum.Material.SmoothPlastic,
+		Color = Color3.fromRGB(92, 138, 80),
+		Material = Enum.Material.Grass,
 		CanCollide = true,
 		CanQuery = false,
 		CastShadow = false,
@@ -534,8 +551,6 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 	})
 
 	local rng = Random.new(2026)
-
-	-- Perimeter stylized trees outside the stadium walls
 	local foliageColors = {
 		Color3.fromRGB(68, 128, 66),
 		Color3.fromRGB(80, 140, 74),
@@ -544,14 +559,15 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 	local trunkColor = Color3.fromRGB(108, 82, 62)
 
 	local function spawnTree(x: number, z: number)
-		local trunkH = rng:NextNumber(8, 14)
-		local canopyD = rng:NextNumber(11, 17)
+		local trunkH = rng:NextNumber(9, 15)
+		local canopyD = rng:NextNumber(12, 18)
 		makePart({
 			Name = "BgTreeTrunk",
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(trunkH, 1.8, 1.8),
+			Size = Vector3.new(trunkH, 2.0, 2.0),
 			CFrame = CFrame.new(x, trunkH / 2 - 0.5, z) * CFrame.Angles(0, 0, math.rad(90)),
 			Color = trunkColor,
+			Material = Enum.Material.Wood,
 			CanCollide = false,
 			CanQuery = false,
 			CastShadow = false,
@@ -563,6 +579,7 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 			Size = Vector3.new(canopyD, canopyD * 0.9, canopyD),
 			Position = Vector3.new(x, trunkH + canopyD * 0.3, z),
 			Color = foliageColors[rng:NextInteger(1, #foliageColors)],
+			Material = Enum.Material.LeafyGrass,
 			CanCollide = false,
 			CanQuery = false,
 			CastShadow = false,
@@ -570,15 +587,13 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 		})
 	end
 
-	-- Ring of trees outside the stadium perimeter
 	for angleIdx = 1, 34 do
 		local angle = (angleIdx / 34) * math.pi * 2
-		local rx = (boardOffsetX + 78) + rng:NextNumber(0, 55)
-		local rz = (boardOffsetZ + 78) + rng:NextNumber(0, 55)
+		local rx = (boardOffsetX + 82) + rng:NextNumber(0, 58)
+		local rz = (boardOffsetZ + 82) + rng:NextNumber(0, 58)
 		spawnTree(math.cos(angle) * rx, math.sin(angle) * rz)
 	end
 
-	-- Distant low-rise skyline blocks on the horizon (muted soft tones so pitch stays the focal point)
 	local buildingColors = {
 		Color3.fromRGB(168, 178, 192),
 		Color3.fromRGB(154, 166, 182),
@@ -588,17 +603,17 @@ local function buildOutsideEnvironment(parent: Instance, boardOffsetX: number, b
 
 	for b = 1, 36 do
 		local angle = (b / 36) * math.pi * 2 + rng:NextNumber(-0.04, 0.04)
-		local distX = (boardOffsetX + 185) + rng:NextNumber(0, 95)
-		local distZ = (boardOffsetZ + 185) + rng:NextNumber(0, 95)
-		local w = rng:NextNumber(22, 46)
-		local d = rng:NextNumber(22, 42)
-		local h = rng:NextNumber(26, 78)
+		local distX = (boardOffsetX + 195) + rng:NextNumber(0, 100)
+		local distZ = (boardOffsetZ + 195) + rng:NextNumber(0, 100)
+		local w = rng:NextNumber(24, 48)
+		local d = rng:NextNumber(24, 44)
+		local h = rng:NextNumber(28, 84)
 		makePart({
 			Name = "SkylineBuilding_" .. tostring(b),
 			Size = Vector3.new(w, h, d),
 			Position = Vector3.new(math.cos(angle) * distX, h / 2 - 1, math.sin(angle) * distZ),
 			Color = buildingColors[rng:NextInteger(1, #buildingColors)],
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Concrete,
 			CanCollide = false,
 			CanQuery = false,
 			CastShadow = false,
@@ -614,14 +629,12 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 
 	local halfL = Config.Pitch.Length / 2
 	local halfW = Config.Pitch.Width / 2
-	local pad = Config.Pitch.ApronPadding
 
-	local boardHeight = 3.5
+	local boardHeight = 3.6
 	local boardY = boardHeight / 2
-	local boardOffsetX = halfW + 17
-	local boardOffsetZ = halfL + 19
+	local boardOffsetX = halfW + 19
+	local boardOffsetZ = halfL + 21
 
-	-- Clean, balanced non-neon perimeter boards with rounded top rails
 	local boardBlue = Color3.fromRGB(36, 88, 166)
 	local boardTeal = Color3.fromRGB(32, 118, 146)
 	local railWhite = Color3.fromRGB(236, 240, 244)
@@ -629,7 +642,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 	for _, sideX in { -boardOffsetX, boardOffsetX } do
 		makePart({
 			Name = "SideBoard",
-			Size = Vector3.new(1.3, boardHeight, boardOffsetZ * 2),
+			Size = Vector3.new(1.4, boardHeight, boardOffsetZ * 2),
 			Position = Vector3.new(sideX, boardY, 0),
 			Color = boardBlue,
 			Parent = stadiumFolder,
@@ -637,9 +650,10 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		makePart({
 			Name = "SideBoardRail",
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(boardOffsetZ * 2, 0.65, 0.65),
+			Size = Vector3.new(boardOffsetZ * 2, 0.70, 0.70),
 			CFrame = CFrame.new(sideX, boardHeight, 0) * CFrame.Angles(0, math.rad(90), 0),
 			Color = railWhite,
+			Material = Enum.Material.Metal,
 			CanQuery = false,
 			Parent = stadiumFolder,
 		})
@@ -648,7 +662,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 	for _, sideZ in { -boardOffsetZ, boardOffsetZ } do
 		makePart({
 			Name = "EndBoard",
-			Size = Vector3.new(boardOffsetX * 2, boardHeight, 1.3),
+			Size = Vector3.new(boardOffsetX * 2, boardHeight, 1.4),
 			Position = Vector3.new(0, boardY, sideZ),
 			Color = boardTeal,
 			Parent = stadiumFolder,
@@ -656,9 +670,10 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		makePart({
 			Name = "EndBoardRail",
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(boardOffsetX * 2, 0.65, 0.65),
+			Size = Vector3.new(boardOffsetX * 2, 0.70, 0.70),
 			CFrame = CFrame.new(0, boardHeight, sideZ),
 			Color = railWhite,
+			Material = Enum.Material.Metal,
 			CanQuery = false,
 			Parent = stadiumFolder,
 		})
@@ -672,14 +687,14 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Size = Vector3.new(boardHeight + 0.4, 1.8, 1.8),
 				CFrame = CFrame.new(sx * boardOffsetX, boardY, sz * boardOffsetZ) * CFrame.Angles(0, 0, math.rad(90)),
 				Color = railWhite,
+				Material = Enum.Material.Metal,
 				CanQuery = false,
 				Parent = stadiumFolder,
 			})
 		end
 	end
 
-	-- Invisible safety containment walls behind boards
-	local wallHeight = 68
+	local wallHeight = 76
 	for _, sideX in { -(boardOffsetX + 2), boardOffsetX + 2 } do
 		makePart({
 			Name = "SafetyWallX",
@@ -705,9 +720,8 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		})
 	end
 
-	-- Complete, intentional tiered spectator stands surrounding all four sides + closed corners
 	local tierCount = 5
-	local concreteColor = Color3.fromRGB(198, 204, 212)
+	local concreteColor = Color3.fromRGB(196, 202, 210)
 	local exteriorWallColor = Color3.fromRGB(168, 176, 188)
 	local seatColors = {
 		Color3.fromRGB(48, 96, 172),
@@ -719,17 +733,18 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 	local endStandLen = boardOffsetX * 2 + 12
 
 	for tier = 1, tierCount do
-		local tierY = 2.8 + tier * 3.0
-		local tierOffset = 6 + tier * 4.8
+		local tierY = 2.8 + tier * 3.1
+		local tierOffset = 6 + tier * 5.0
 		local seatCol = seatColors[((tier - 1) % #seatColors) + 1]
 
 		for _, sign in { -1, 1 } do
 			local sx = sign * (boardOffsetX + tierOffset)
 			makePart({
 				Name = "SideStandTier",
-				Size = Vector3.new(4.6, 2.8, sideStandLen + tier * 6),
+				Size = Vector3.new(4.8, 2.9, sideStandLen + tier * 6),
 				Position = Vector3.new(sx, tierY, 0),
 				Color = seatCol,
+				Material = Enum.Material.Concrete,
 				CanQuery = false,
 				Parent = stadiumFolder,
 			})
@@ -737,84 +752,85 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			local sz = sign * (boardOffsetZ + tierOffset)
 			makePart({
 				Name = "EndStandTier",
-				Size = Vector3.new(endStandLen + tier * 6, 2.8, 4.6),
+				Size = Vector3.new(endStandLen + tier * 6, 2.9, 4.8),
 				Position = Vector3.new(0, tierY, sz),
 				Color = seatCol,
+				Material = Enum.Material.Concrete,
 				CanQuery = false,
 				Parent = stadiumFolder,
 			})
 
-			-- Add lightweight 2D fan silhouettes on tiers 1, 3, and 5 (secondary, non-distracting)
 			if tier == 1 or tier == 3 or tier == 5 then
-				local sideFanX = sx - sign * 2.15
-				local sideCF = CFrame.new(sideFanX, tierY + 2.6, 0) * CFrame.Angles(0, math.rad(90), 0)
+				local sideFanX = sx - sign * 2.25
+				local sideCF = CFrame.new(sideFanX, tierY + 2.65, 0) * CFrame.Angles(0, math.rad(90), 0)
 				local sideFace = if sign > 0 then Enum.NormalId.Back else Enum.NormalId.Front
 				add2DFanRow(stadiumFolder, "SideFans_" .. tostring(tier), sideCF, sideStandLen * 0.9, sideFace, tier * 100 + (if sign > 0 then 1 else 2))
 
-				local endFanZ = sz - sign * 2.15
-				local endCF = CFrame.new(0, tierY + 2.6, endFanZ)
+				local endFanZ = sz - sign * 2.25
+				local endCF = CFrame.new(0, tierY + 2.65, endFanZ)
 				local endFace = if sign > 0 then Enum.NormalId.Front else Enum.NormalId.Back
 				add2DFanRow(stadiumFolder, "EndFans_" .. tostring(tier), endCF, endStandLen * 0.88, endFace, tier * 200 + (if sign > 0 then 3 else 4))
 			end
 		end
 	end
 
-	-- Outer stadium concourse backing walls closing the entire bowl cleanly
-	local outerX = boardOffsetX + 32.5
-	local outerZ = boardOffsetZ + 32.5
+	local outerX = boardOffsetX + 33.5
+	local outerZ = boardOffsetZ + 33.5
 	for _, sign in { -1, 1 } do
 		makePart({
 			Name = "OuterWallSide",
-			Size = Vector3.new(2.4, 24, outerZ * 2 + 2),
-			Position = Vector3.new(sign * outerX, 12, 0),
+			Size = Vector3.new(2.4, 25, outerZ * 2 + 2),
+			Position = Vector3.new(sign * outerX, 12.5, 0),
 			Color = exteriorWallColor,
+			Material = Enum.Material.Concrete,
 			CanQuery = false,
 			Parent = stadiumFolder,
 		})
 		makePart({
 			Name = "OuterWallEnd",
-			Size = Vector3.new(outerX * 2 + 2, 24, 2.4),
-			Position = Vector3.new(0, 12, sign * outerZ),
+			Size = Vector3.new(outerX * 2 + 2, 25, 2.4),
+			Position = Vector3.new(0, 12.5, sign * outerZ),
 			Color = exteriorWallColor,
+			Material = Enum.Material.Concrete,
 			CanQuery = false,
 			Parent = stadiumFolder,
 		})
 	end
 
-	-- Clean stadium roof canopies on both sides + end fascia trim
 	for _, sign in { -1, 1 } do
-		local roofX = sign * (boardOffsetX + 19)
+		local roofX = sign * (boardOffsetX + 19.5)
 		makePart({
 			Name = "StandRoof",
-			Size = Vector3.new(28, 1.5, outerZ * 2),
-			Position = Vector3.new(roofX, 26, 0),
+			Size = Vector3.new(29, 1.5, outerZ * 2),
+			Position = Vector3.new(roofX, 27, 0),
 			Color = concreteColor,
+			Material = Enum.Material.Concrete,
 			CanQuery = false,
 			Parent = stadiumFolder,
 		})
 		makePart({
 			Name = "StandRoofTrim",
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(outerZ * 2, 1.5, 1.5),
-			CFrame = CFrame.new(roofX - sign * 14, 26, 0) * CFrame.Angles(0, math.rad(90), 0),
+			Size = Vector3.new(outerZ * 2, 1.6, 1.6),
+			CFrame = CFrame.new(roofX - sign * 14.5, 27, 0) * CFrame.Angles(0, math.rad(90), 0),
 			Color = Color3.fromRGB(48, 102, 178),
+			Material = Enum.Material.Metal,
 			CanQuery = false,
 			Parent = stadiumFolder,
 		})
 
-		-- End-stand overhang canopy
-		local roofZ = sign * (boardOffsetZ + 22)
+		local roofZ = sign * (boardOffsetZ + 22.5)
 		makePart({
 			Name = "EndStandRoof",
-			Size = Vector3.new(outerX * 2, 1.5, 22),
-			Position = Vector3.new(0, 26, roofZ),
+			Size = Vector3.new(outerX * 2, 1.5, 23),
+			Position = Vector3.new(0, 27, roofZ),
 			Color = concreteColor,
+			Material = Enum.Material.Concrete,
 			CanQuery = false,
 			Parent = stadiumFolder,
 		})
 	end
 
-	-- Non-neon corner floodlight towers
 	local towerDistX = outerX + 4
 	local towerDistZ = outerZ + 4
 	for _, sx in { -1, 1 } do
@@ -824,18 +840,19 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			makePart({
 				Name = "FloodlightPole",
 				Shape = Enum.PartType.Cylinder,
-				Size = Vector3.new(62, 2.4, 2.4),
-				CFrame = CFrame.new(tx, 31, tz) * CFrame.Angles(0, 0, math.rad(90)),
+				Size = Vector3.new(66, 2.6, 2.6),
+				CFrame = CFrame.new(tx, 33, tz) * CFrame.Angles(0, 0, math.rad(90)),
 				Color = Color3.fromRGB(186, 194, 204),
+				Material = Enum.Material.Metal,
 				CanQuery = false,
 				Parent = stadiumFolder,
 			})
 			makePart({
 				Name = "FloodlightHead",
-				Size = Vector3.new(12, 5.0, 2.2),
-				CFrame = CFrame.lookAt(Vector3.new(tx, 62, tz), Vector3.new(0, 0, 0)),
+				Size = Vector3.new(13, 5.2, 2.2),
+				CFrame = CFrame.lookAt(Vector3.new(tx, 66, tz), Vector3.new(0, 0, 0)),
 				Color = Color3.fromRGB(238, 240, 236),
-				Material = Enum.Material.SmoothPlastic,
+				Material = Enum.Material.Metal,
 				CanQuery = false,
 				CastShadow = false,
 				Parent = stadiumFolder,
@@ -843,23 +860,25 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		end
 	end
 
-	-- 3D Stadium Scoreboard mounted cleanly above Away-End roof
-	local boardPos = Vector3.new(0, 35, -(boardOffsetZ + 20))
+	-- High-resolution 3D Stadium Scoreboard mounted above Away-End roof
+	local boardPos = Vector3.new(0, 36.5, -(boardOffsetZ + 20))
 	local boardFrame = makePart({
 		Name = "StadiumScoreboard",
-		Size = Vector3.new(52, 15, 2.2),
+		Size = Vector3.new(56, 16, 2.4),
 		Position = boardPos,
 		Color = Color3.fromRGB(28, 36, 48),
+		Material = Enum.Material.Metal,
 		CanQuery = false,
 		Parent = stadiumFolder,
 	})
-	for _, px in { -18, 18 } do
+	for _, px in { -19, 19 } do
 		makePart({
 			Name = "ScoreboardPillar",
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(11, 2.0, 2.0),
-			CFrame = CFrame.new(px, 29.5, boardPos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+			Size = Vector3.new(12, 2.2, 2.2),
+			CFrame = CFrame.new(px, 30.5, boardPos.Z) * CFrame.Angles(0, 0, math.rad(90)),
 			Color = concreteColor,
+			Material = Enum.Material.Metal,
 			CanQuery = false,
 			Parent = stadiumFolder,
 		})
@@ -868,7 +887,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 	local surfaceGui = Instance.new("SurfaceGui")
 	surfaceGui.Name = "ScoreboardDisplay"
 	surfaceGui.Face = Enum.NormalId.Back
-	surfaceGui.CanvasSize = Vector2.new(960, 280)
+	surfaceGui.CanvasSize = Vector2.new(1920, 560) -- Crisp Full-HD canvas
 	surfaceGui.LightInfluence = 0.25
 	surfaceGui.AlwaysOnTop = false
 	surfaceGui.Parent = boardFrame
@@ -902,7 +921,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 	timerLabel.Parent = bg
 
 	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 16)
+	corner.CornerRadius = UDim.new(0, 28)
 	corner.Parent = timerLabel
 
 	local bannerLabel = Instance.new("TextLabel")
@@ -919,7 +938,6 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 	bannerLabel.ZIndex = 5
 	bannerLabel.Parent = bg
 
-	-- Build outside trees and distant skyline
 	buildOutsideEnvironment(parent, boardOffsetX, boardOffsetZ)
 
 	return scoreLabel, timerLabel, bannerLabel
@@ -971,26 +989,26 @@ function PitchBuilder.build(): PitchRefs
 	local pad = Config.Pitch.ApronPadding
 	local lineW = Config.Pitch.LineWidth
 
-	-- Natural stadium apron turf
+	-- Natural PBR Grass stadium apron
 	local baseGround = makePart({
 		Name = "StadiumApron",
 		Size = Vector3.new(pitchWidth + pad * 2 + 56, 4, pitchLength + pad * 2 + 56),
 		Position = Vector3.new(0, -2.02, 0),
 		Color = Color3.fromRGB(64, 128, 60),
-		Material = Enum.Material.SmoothPlastic,
+		Material = Enum.Material.Grass,
 		CastShadow = false,
 		Parent = root,
 	})
 	baseGround.CustomPhysicalProperties = PhysicalProperties.new(0.8, 0.50, 0.24, 1, 1)
 
-	-- Fresh natural green mowed turf stripes (non-neon, comfortable contrast for ball & lines)
+	-- Fresh natural green PBR Grass mowed turf stripes
 	local stripesFolder = Instance.new("Folder")
 	stripesFolder.Name = "PitchTurf"
 	stripesFolder.Parent = root
 
 	local stripeCount = 18
 	local stripeLength = pitchLength / stripeCount
-	local lightGrass = Color3.fromRGB(82, 152, 74)
+	local lightGrass = Color3.fromRGB(84, 154, 76)
 	local darkGrass = Color3.fromRGB(72, 140, 66)
 
 	for i = 0, stripeCount - 1 do
@@ -1000,7 +1018,7 @@ function PitchBuilder.build(): PitchRefs
 			Size = Vector3.new(pitchWidth + 14, 1.0, stripeLength),
 			Position = Vector3.new(0, -0.5, zCenter),
 			Color = if i % 2 == 0 then lightGrass else darkGrass,
-			Material = Enum.Material.SmoothPlastic,
+			Material = Enum.Material.Grass,
 			CastShadow = false,
 			Parent = stripesFolder,
 		})
@@ -1011,7 +1029,7 @@ function PitchBuilder.build(): PitchRefs
 	local linesFolder = Instance.new("Folder")
 	linesFolder.Name = "PitchMarkings"
 	linesFolder.Parent = root
-	local yLine = 0.03
+	local yLine = 0.035
 
 	makeLine(linesFolder, "TouchlineLeft", Vector3.new(-halfW, yLine, -halfL), Vector3.new(-halfW, yLine, halfL), lineW)
 	makeLine(linesFolder, "TouchlineRight", Vector3.new(halfW, yLine, -halfL), Vector3.new(halfW, yLine, halfL), lineW)
@@ -1019,13 +1037,13 @@ function PitchBuilder.build(): PitchRefs
 	makeLine(linesFolder, "GoalLineHome", Vector3.new(-halfW, yLine, halfL), Vector3.new(halfW, yLine, halfL), lineW)
 
 	makeLine(linesFolder, "HalfwayLine", Vector3.new(-halfW, yLine, 0), Vector3.new(halfW, yLine, 0), lineW)
-	makeArc(linesFolder, "CenterCircle", Vector3.new(0, yLine, 0), Config.Pitch.CenterCircleRadius, 0, math.pi * 2, 48, lineW)
+	makeArc(linesFolder, "CenterCircle", Vector3.new(0, yLine, 0), Config.Pitch.CenterCircleRadius, 0, math.pi * 2, 56, lineW)
 	makePart({
 		Name = "CenterSpot",
 		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.08, 2.2, 2.2),
+		Size = Vector3.new(0.08, 2.4, 2.4),
 		CFrame = CFrame.new(0, yLine, 0) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(244, 246, 248),
+		Color = Color3.fromRGB(246, 248, 250),
 		CanCollide = false,
 		CanQuery = false,
 		CanTouch = false,
@@ -1059,9 +1077,9 @@ function PitchBuilder.build(): PitchRefs
 		makePart({
 			Name = tag .. "PenaltySpot",
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(0.08, 1.8, 1.8),
+			Size = Vector3.new(0.08, 2.0, 2.0),
 			CFrame = CFrame.new(0, yLine, penSpotZ) * CFrame.Angles(0, 0, math.rad(90)),
-			Color = Color3.fromRGB(244, 246, 248),
+			Color = Color3.fromRGB(246, 248, 250),
 			CanCollide = false,
 			CanQuery = false,
 			CanTouch = false,
@@ -1080,7 +1098,7 @@ function PitchBuilder.build(): PitchRefs
 				penArcR,
 				centerAngle - halfSpan,
 				centerAngle + halfSpan,
-				20,
+				24,
 				lineW
 			)
 		end
@@ -1094,22 +1112,24 @@ function PitchBuilder.build(): PitchRefs
 		{ x = -halfW, z = halfL, a0 = math.pi * 1.5, a1 = math.pi * 2 },
 	}
 	for idx, c in corners do
-		makeArc(linesFolder, "CornerArc" .. tostring(idx), Vector3.new(c.x, yLine, c.z), cornerR, c.a0, c.a1, 12, lineW)
+		makeArc(linesFolder, "CornerArc" .. tostring(idx), Vector3.new(c.x, yLine, c.z), cornerR, c.a0, c.a1, 14, lineW)
 		makePart({
 			Name = "CornerFlagPole_" .. tostring(idx),
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(5.0, 0.20, 0.20),
-			CFrame = CFrame.new(c.x, 2.5, c.z) * CFrame.Angles(0, 0, math.rad(90)),
+			Size = Vector3.new(5.2, 0.22, 0.22),
+			CFrame = CFrame.new(c.x, 2.6, c.z) * CFrame.Angles(0, 0, math.rad(90)),
 			Color = Color3.fromRGB(242, 244, 248),
+			Material = Enum.Material.Metal,
 			CanCollide = false,
 			CanQuery = false,
 			Parent = root,
 		})
 		makePart({
 			Name = "CornerFlag_" .. tostring(idx),
-			Size = Vector3.new(1.4, 0.90, 0.08),
-			Position = Vector3.new(c.x + (if c.x < 0 then 0.7 else -0.7), 4.45, c.z),
+			Size = Vector3.new(1.5, 0.95, 0.08),
+			Position = Vector3.new(c.x + (if c.x < 0 then 0.75 else -0.75), 4.6, c.z),
 			Color = Color3.fromRGB(228, 124, 34),
+			Material = Enum.Material.Fabric,
 			CanCollide = false,
 			CanQuery = false,
 			Parent = root,
