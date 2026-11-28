@@ -1,9 +1,10 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Scaled for ~6.8-stud lean athletic footballers, balanced GK, mouse-pitch-
--- controlled elevation (decoupled from power meter), upward-biased ShotError,
--- Ctrl camera lock toggle, airborne skill pops, dummy ball possession, and
--- straight end-fading trajectory line.
+-- Scaled for ~6.8-stud lean athletic footballers with deliberate, readable
+-- game pace (time-scaled ball speed + gravity + drag so shots travel slower
+-- without losing any range or height), generous high-speed ball trapping up
+-- to a power-shot cap, flick-up (V), dribble moves (Z / X), jump (Space),
+-- volley & overhead kicks, ground through-ball curve, and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -58,45 +59,51 @@ local Config = {
 		CurveShootRollDeg = 5.0,
 	},
 
-	-- Crisp, agile arcade player movement scaled for ~6.8-stud footballers
+	-- Deliberate, weighty arcade player movement (~0.75x previous speed) + vertical jump
 	Movement = {
-		WalkSpeed = 26,
-		SprintSpeed = 40,
-		DribbleSpeedMultiplier = 0.95,
-		Acceleration = 220,
-		Deceleration = 190,
-		TurnResponsiveness = 34,
+		WalkSpeed = 20,
+		SprintSpeed = 30,
+		DribbleSpeedMultiplier = 0.94,
+		Acceleration = 165,
+		Deceleration = 145,
+		TurnResponsiveness = 28,
 		MaxStamina = 100,
-		StaminaDrainPerSec = 24,
-		StaminaRegenPerSec = 25,
+		StaminaDrainPerSec = 20,
+		StaminaRegenPerSec = 22,
 		StaminaExhaustCooldown = 1.0,
-		JumpPower = 48,
+		JumpVelocity = 24,
+		JumpGravity = 56,
+		JumpCooldown = 0.35,
 	},
 
-	-- Floaty, gliding football physics + noticeable ground curve for whipped through balls
+	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay):
+	-- Ball travels visibly slower & smoother across the pitch while keeping the
+	-- exact same range, arc height, and ground through-ball curve!
 	Ball = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
 		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
-		GravityScale = 0.15,
-		AirDrag = 0.06,
-		GroundDrag = 0.66, -- Lets curved ground through balls glide smoothly across the pitch
+		GravityScale = 0.08,
+		AirDrag = 0.044,
+		GroundDrag = 0.48,
 		MagnusStrength = 0.50,
-		GroundMagnusMultiplier = 1.75, -- Extra lateral bend on turf for Q/E curved ground passes
-		SpinDecayAir = 0.22,
-		SpinDecayGround = 0.35, -- Preserves spin on the ground so through balls bend cleanly
+		GroundMagnusMultiplier = 1.75,
+		SpinDecayAir = 0.16,
+		SpinDecayGround = 0.25,
 
-		ClaimRange = 5.4,
-		ClaimMaxHeight = 3.4,
-		ClaimMaxSpeed = 68,
+		-- Responsive high-speed ball gathering up to a realistic cap (80 studs/s):
+		-- Cleanly traps fast passes & mid-power strikes, while full power shots (82-112)
+		-- and rocket through balls still deflect instead of magnet-sticking.
+		ClaimRange = 6.0,
+		ClaimMaxHeight = 4.2,
+		ClaimMaxSpeed = 80,
 		FootLeadForward = 2.08,
 		FootSideOffset = 0.45,
-		PossessionDribbleTapInterval = 0.20,
-		BodyDeflectRadius = 2.2,
+		PossessionDribbleTapInterval = 0.22,
+		BodyDeflectRadius = 2.3,
 	},
 
 	-- Power-scaled shot accuracy error settings (degrees of max half-angle spread).
-	-- Horizontal error spreads left/right; vertical error adds a slight upward nudge on blasts.
 	ShotError = {
 		Enabled = true,
 		NormalMinDeg = 0.4,
@@ -112,10 +119,10 @@ local Config = {
 		ChargeExponent = 1.25,
 	},
 
-	-- Shooting and skill tuning.
-	-- Elevation (Y component) is driven by mouse look (aimUnit.Y) rather than charge power!
+	-- Shooting, flick-up, dribble move, jump, and volley tuning.
+	-- Elevation (Y component) is driven by mouse look (aimUnit.Y) rather than charge power.
 	Actions = {
-		ChargeFillTime = 1.05,
+		ChargeFillTime = 1.15,
 		GroundAimPitchDeg = -6,
 		MaxAimPitchDeg = 28,
 		MinElevation = 0.0,
@@ -123,56 +130,65 @@ local Config = {
 
 		NormalShot = {
 			Range = 8.4,
-			MinPower = 76,
-			MaxPower = 118,
+			MinPower = 55,
+			MaxPower = 86,
 			BaseLift = 0.14,
-			Cooldown = 0.34,
+			Cooldown = 0.36,
 		},
 
 		CurveShot = {
 			Range = 8.6,
-			MinPower = 68,
-			MaxPower = 108,
+			MinPower = 50,
+			MaxPower = 78,
 			BaseLift = 0.15,
-			SpinAmount = 26, -- Strong whip for both curling shots and ground through balls
+			SpinAmount = 19,
 			CounterAimOffset = 0.12,
-			Cooldown = 0.40,
+			Cooldown = 0.42,
 		},
 
 		PowerShot = {
 			Range = 8.8,
-			MinPower = 112,
-			MaxPower = 154,
+			MinPower = 82,
+			MaxPower = 112,
 			BaseLift = 0.10,
-			SpinAmount = 16,
+			SpinAmount = 12,
 			CounterAimOffset = 0.06,
-			Cooldown = 0.48,
+			Cooldown = 0.50,
 		},
 
-		RainbowFlick = {
+		FlickUp = {
 			Range = 7.4,
 			MaxGroundBallY = 3.4,
-			UpwardVelocity = 14.5,
-			ForwardVelocity = 20,
-			Backspin = 12,
-			Cooldown = 0.60,
+			UpwardVelocity = 11.2,
+			ForwardVelocity = 9.0,
+			Backspin = 6,
+			Cooldown = 0.55,
+		},
+
+		DribbleMove = {
+			SideBurstSpeed = 24,
+			ForwardBurstSpeed = 16,
+			Duration = 0.24,
+			Cooldown = 0.38,
+			BallSideSnap = 1.15,
+			BallForwardSnap = 2.35,
 		},
 
 		Volley = {
-			Range = 11.2,
-			MinBallY = 1.7,
-			MaxBallY = 11.5,
-			MinPower = 86,
-			MaxPower = 124,
+			Range = 12.5,
+			MinBallY = 1.6,
+			MaxBallY = 13.5,
+			MinPower = 62,
+			MaxPower = 92,
 			Lift = 0.14,
 			RecoveryTime = 0.38,
 		},
 
 		BicycleKick = {
-			Range = 12.2,
-			MinBallY = 2.8,
-			MaxBallY = 13.5,
-			Power = 132,
+			Range = 13.5,
+			MinBallY = 2.5,
+			MaxBallY = 14.5,
+			Power = 98,
 			Lift = 0.16,
 			RecoveryTime = 0.68,
 		},
@@ -180,30 +196,30 @@ local Config = {
 		StandingTackle = {
 			Range = 8.8,
 			OpponentHitRange = 9.5,
-			PokePower = 52,
+			PokePower = 38,
 			Lift = 0.12,
-			LungeSpeed = 28,
-			ActiveTime = 0.18,
-			RecoveryTime = 0.28,
+			LungeSpeed = 21,
+			ActiveTime = 0.20,
+			RecoveryTime = 0.30,
 		},
 
 		SlideTackle = {
 			Range = 9.2,
 			OpponentHitRange = 10.2,
-			DeflectPower = 64,
+			DeflectPower = 48,
 			Lift = 0.14,
-			SlideSpeed = 50,
-			SlideDuration = 0.42,
-			FallDuration = 0.26,
-			StandUpDuration = 0.38,
+			SlideSpeed = 36,
+			SlideDuration = 0.44,
+			FallDuration = 0.28,
+			StandUpDuration = 0.40,
 		},
 
 		Launch = {
-			HorizontalSpeed = 42,
-			UpwardSpeed = 30,
-			LandRollDuration = 0.32,
-			StandUpDuration = 0.42,
-			HighImpactBallSpeed = 84,
+			HorizontalSpeed = 32,
+			UpwardSpeed = 26,
+			LandRollDuration = 0.34,
+			StandUpDuration = 0.44,
+			HighImpactBallSpeed = 66,
 		},
 	},
 
@@ -220,20 +236,20 @@ local Config = {
 		LandRollDuration = 0.36,
 		StandUpDuration = 0.45,
 		ReturnDelay = 0.45,
-		ReturnSpeed = 18,
+		ReturnSpeed = 14,
 	},
 
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		DiveDistance = 15.0,
-		DiveDuration = 0.46,
-		LandDuration = 0.28,
-		StandUpDuration = 0.42,
-		ReturnSpeed = 24,
+		DiveDuration = 0.50,
+		LandDuration = 0.30,
+		StandUpDuration = 0.44,
+		ReturnSpeed = 18,
 		SaveReachRadius = 5.4,
 		DiveSaveReachRadius = 6.8,
-		ClearPower = 84,
-		ClearUpward = 20,
+		ClearPower = 60,
+		ClearUpward = 14.5,
 	},
 
 	Match = {
@@ -241,7 +257,7 @@ local Config = {
 	},
 
 	Tracer = {
-		PreviewDuration = 0.56,
+		PreviewDuration = 0.76,
 		SegmentCount = 20,
 		Thickness = 0.22,
 		StartTransparency = 0,
