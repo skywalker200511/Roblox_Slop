@@ -2,8 +2,8 @@
 -- Agile arcade football player movement with snappy 180-degree pivots,
 -- stamina/sprint, zero-lag leading-foot ball possession, Q/E curve toggles,
 -- LMB+RMB Power Shot, power-meter-driven trajectory line color gradient,
--- heavy player transparency while charging/shooting so the trajectory line
--- stays clearly visible, slower power-bar timing, and recovery.
+-- heavy player transparency while charging/shooting (routed through
+-- CameraController so it isn't overwritten), slower power-bar timing, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -33,7 +33,7 @@ local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: nu
 end
 
 -- Smoothly shifts trajectory color along charge power (0 -> 1):
--- Cool cyan/teal (low) -> bright gold/amber (mid) -> fiery red-orange (full/power)
+-- Cool cyan (low) -> bright gold/amber (mid) -> fiery red-orange (full/power)
 local function computeChargeTrajectoryColor(chargeAlpha: number, isPowerShot: boolean): Color3
 	local t = math.clamp(chargeAlpha, 0, 1)
 	if isPowerShot then
@@ -190,6 +190,7 @@ function PlayerController:resetLocalState()
 	self.IsChargingShot = false
 	self.IsPowerShot = false
 	self.CurrentShootGhostAlpha = 0
+	self.CameraController:setExternalTransparency(0)
 	self.Stamina = Config.Movement.MaxStamina
 	self.ExhaustedUntil = 0
 	self:_setCurveMode("Off")
@@ -228,30 +229,15 @@ function PlayerController:_emitFootVFX(emitterName: string, count: number)
 	end
 end
 
--- Makes the local player model heavily transparent while charging/shooting so
--- the trajectory line isn't blocked by the character body.
+-- Routes shooting ghost transparency through CameraController so it is never
+-- overwritten on the same RenderStepped frame.
 function PlayerController:_updateShootingModelTransparency(dt: number, isShootingPose: boolean)
-	local char = self.Character
-	if not char then
-		return
-	end
-
 	local goalAlpha = if isShootingPose then 1 else 0
 	local rate = if goalAlpha > self.CurrentShootGhostAlpha then 24 else 14
 	self.CurrentShootGhostAlpha += (goalAlpha - self.CurrentShootGhostAlpha) * (1 - math.exp(-rate * dt))
 
-	-- Skip when first-person view is already driving LocalTransparencyModifier to 1
-	if self.CameraController.IsFirstPerson then
-		return
-	end
-
-	-- Very transparent (0.86 modifier) while charging or kicking so the trajectory stands out clearly
-	local modValue = 0.86 * self.CurrentShootGhostAlpha
-	for _, desc in char:GetDescendants() do
-		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
-			desc.LocalTransparencyModifier = modValue
-		end
-	end
+	local modValue = 0.88 * self.CurrentShootGhostAlpha
+	self.CameraController:setExternalTransparency(modValue)
 end
 
 function PlayerController:_hideTracer()

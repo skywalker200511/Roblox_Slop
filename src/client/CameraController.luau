@@ -4,6 +4,7 @@
 -- - Smooth mouse-look rotation around the player (yaw & pitch)
 -- - Zooms in smoothly when preparing/selecting a shot (extra zoom on Power Shot)
 -- - Shifts camera to the left/right & angles subtly ONLY when curving Left/Right
+-- - Respects external character transparency (e.g. heavy ghosting while aiming/shooting)
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -36,6 +37,7 @@ function CameraController.new()
 	self.CurrentFov = cfg.FieldOfView
 	self.CurrentLateralShift = 0
 	self.CurrentRollRad = 0
+	self.ExternalTransparency = 0
 
 	self.SmoothedFocus = Vector3.new(0, 6, 24)
 	self.Initialized = false
@@ -99,6 +101,10 @@ function CameraController:setShotPresentation(isCharging: boolean, curveSign: nu
 	self.ShotIsPower = isPowerShot
 end
 
+function CameraController:setExternalTransparency(alpha: number)
+	self.ExternalTransparency = math.clamp(alpha, 0, 1)
+end
+
 function CameraController:pulseShotLinger(curveSign: number, isPowerShot: boolean)
 	self.LingerUntil = os.clock() + (if isPowerShot then 0.30 else 0.22)
 	self.LingerCurveSign = curveSign
@@ -135,6 +141,7 @@ function CameraController:resetView()
 	self.LingerUntil = 0
 	self.CurrentLateralShift = 0
 	self.CurrentRollRad = 0
+	self.ExternalTransparency = 0
 	self.Initialized = false
 end
 
@@ -153,8 +160,8 @@ function CameraController:getPlanarRight(): Vector3
 	return rotCF.RightVector
 end
 
-function CameraController:_applyFirstPersonTransparency(character: Model, hide: boolean)
-	local targetMod = if hide then 1 else 0
+function CameraController:_applyCharacterTransparency(character: Model, inFirstPerson: boolean)
+	local targetMod = if inFirstPerson then 1 else self.ExternalTransparency
 	for _, desc in character:GetDescendants() do
 		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
 			if desc.LocalTransparencyModifier ~= targetMod then
@@ -221,7 +228,7 @@ function CameraController:update(dt: number, character: Model?)
 	self.CurrentDistance += (self.TargetDistance - self.CurrentDistance) * (1 - math.exp(-16 * dt))
 	local inFirstPerson = self.CurrentDistance <= cfg.FirstPersonThreshold
 	self.IsFirstPerson = inFirstPerson
-	self:_applyFirstPersonTransparency(character, inFirstPerson)
+	self:_applyCharacterTransparency(character, inFirstPerson)
 
 	local baseRot = CFrame.Angles(0, self.Yaw, 0) * CFrame.Angles(self.Pitch, 0, 0)
 	local angledRot = baseRot * CFrame.Angles(0, 0, self.CurrentRollRad)
@@ -241,7 +248,6 @@ function CameraController:update(dt: number, character: Model?)
 	end
 
 	local effectiveDist = math.max(5.8, self.CurrentDistance - self.CurrentZoomOffset)
-	-- Centered directly on player (ShoulderOffset = 0), shifting laterally only when curving Left/Right
 	local totalRightOffset = cfg.ShoulderOffset + self.CurrentLateralShift
 	local pivot = self.SmoothedFocus + baseRot.RightVector * totalRightOffset
 	local desiredCamPos = pivot - baseRot.LookVector * effectiveDist
