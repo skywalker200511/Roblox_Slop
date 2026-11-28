@@ -1,8 +1,8 @@
 --!strict
--- Agile arcade football player movement with snappy 180-degree pivots (shortest-arc
--- angular turning + sharp cut braking), stamina/sprint, zero-lag leading-foot ball
--- possession, Q/E curve toggles, LMB+RMB Power Shot, bold opaque white trajectory
--- guide, dynamic camera shot framing, skills, tackles, and recovery.
+-- Agile arcade football player movement with snappy 180-degree pivots,
+-- stamina/sprint, zero-lag leading-foot ball possession, Q/E curve toggles,
+-- LMB+RMB Power Shot, widening frosted-glass trajectory cone reflecting live
+-- power-scaled ShotError, dynamic camera framing, skills, tackles, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,8 +16,6 @@ local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 local PlayerController = {}
 PlayerController.__index = PlayerController
 
--- Shortest-arc planar yaw rotation so 180-degree reversals pivot sharply in place
--- instead of collapsing through zero or orbiting in a wide arc.
 local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: number, dt: number): Vector3
 	local curYaw = math.atan2(currentDir.X, currentDir.Z)
 	local tgtYaw = math.atan2(targetDir.X, targetDir.Z)
@@ -33,7 +31,14 @@ local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: nu
 	return Vector3.new(math.sin(nextYaw), 0, math.cos(nextYaw))
 end
 
-local function createClientVisuals(): (Part, Part, { Part }, Part)
+type TracerRig = {
+	Cores: { Part },
+	LeftEdges: { Part },
+	RightEdges: { Part },
+	TipDisc: Part,
+}
+
+local function createClientVisuals(): (Part, Part, TracerRig)
 	local existing = Workspace:FindFirstChild("ClientIndicators")
 	if existing then
 		existing:Destroy()
@@ -70,48 +75,95 @@ local function createClientVisuals(): (Part, Part, { Part }, Part)
 	possRing.Transparency = 1
 	possRing.Parent = container
 
+	-- Wide, frosted-glass trajectory cone with crisp opaque edge boundary rails
 	local tracerFolder = Instance.new("Folder")
 	tracerFolder.Name = "ShotTracer"
 	tracerFolder.Parent = container
 
 	local segCount = Config.Tracer.SegmentCount
-	local thick = Config.Tracer.Thickness
-	local segments: { Part } = table.create(segCount)
+	local baseW = Config.Tracer.BaseWidth
+	local ribH = Config.Tracer.RibbonHeight
+	local edgeT = Config.Tracer.EdgeThickness
+	local glassTrans = Config.Tracer.GlassTransparency
+
+	local cores: { Part } = table.create(segCount)
+	local leftEdges: { Part } = table.create(segCount)
+	local rightEdges: { Part } = table.create(segCount)
+	local hiddenCF = CFrame.new(0, -100, 0)
 
 	for i = 1, segCount do
-		local seg = Instance.new("Part")
-		seg.Name = "TracerSeg_" .. tostring(i)
-		seg.Shape = Enum.PartType.Cylinder
-		seg.Size = Vector3.new(1, thick, thick)
-		seg.Anchored = true
-		seg.CanCollide = false
-		seg.CanQuery = false
-		seg.CanTouch = false
-		seg.CastShadow = false
-		seg.Material = Enum.Material.SmoothPlastic
-		seg.Color = Color3.fromRGB(255, 255, 255)
-		seg.Transparency = Config.Tracer.Transparency
-		seg.CFrame = CFrame.new(0, -100, 0)
-		seg.Parent = tracerFolder
-		segments[i] = seg
+		local core = Instance.new("Part")
+		core.Name = "TracerCore_" .. tostring(i)
+		core.Size = Vector3.new(baseW, ribH, 1)
+		core.Anchored = true
+		core.CanCollide = false
+		core.CanQuery = false
+		core.CanTouch = false
+		core.CastShadow = false
+		core.Material = Enum.Material.Glass
+		core.Color = Color3.fromRGB(238, 246, 255)
+		core.Transparency = glassTrans
+		core.TopSurface = Enum.SurfaceType.Smooth
+		core.BottomSurface = Enum.SurfaceType.Smooth
+		core.CFrame = hiddenCF
+		core.Parent = tracerFolder
+		cores[i] = core
+
+		local leftE = Instance.new("Part")
+		leftE.Name = "TracerEdgeL_" .. tostring(i)
+		leftE.Shape = Enum.PartType.Cylinder
+		leftE.Size = Vector3.new(1, edgeT, edgeT)
+		leftE.Anchored = true
+		leftE.CanCollide = false
+		leftE.CanQuery = false
+		leftE.CanTouch = false
+		leftE.CastShadow = false
+		leftE.Material = Enum.Material.SmoothPlastic
+		leftE.Color = Color3.fromRGB(255, 255, 255)
+		leftE.Transparency = 0
+		leftE.CFrame = hiddenCF
+		leftE.Parent = tracerFolder
+		leftEdges[i] = leftE
+
+		local rightE = Instance.new("Part")
+		rightE.Name = "TracerEdgeR_" .. tostring(i)
+		rightE.Shape = Enum.PartType.Cylinder
+		rightE.Size = Vector3.new(1, edgeT, edgeT)
+		rightE.Anchored = true
+		rightE.CanCollide = false
+		rightE.CanQuery = false
+		rightE.CanTouch = false
+		rightE.CastShadow = false
+		rightE.Material = Enum.Material.SmoothPlastic
+		rightE.Color = Color3.fromRGB(255, 255, 255)
+		rightE.Transparency = 0
+		rightE.CFrame = hiddenCF
+		rightE.Parent = tracerFolder
+		rightEdges[i] = rightE
 	end
 
-	local tipDot = Instance.new("Part")
-	tipDot.Name = "TracerTip"
-	tipDot.Shape = Enum.PartType.Ball
-	tipDot.Size = Vector3.new(thick * 1.9, thick * 1.9, thick * 1.9)
-	tipDot.Anchored = true
-	tipDot.CanCollide = false
-	tipDot.CanQuery = false
-	tipDot.CanTouch = false
-	tipDot.CastShadow = false
-	tipDot.Material = Enum.Material.SmoothPlastic
-	tipDot.Color = Color3.fromRGB(255, 255, 255)
-	tipDot.Transparency = 0
-	tipDot.CFrame = CFrame.new(0, -100, 0)
-	tipDot.Parent = tracerFolder
+	-- Frosted-glass end spread disc showing exact error width at preview tip
+	local tipDisc = Instance.new("Part")
+	tipDisc.Name = "TracerTip"
+	tipDisc.Shape = Enum.PartType.Cylinder
+	tipDisc.Size = Vector3.new(ribH * 1.15, baseW, baseW)
+	tipDisc.Anchored = true
+	tipDisc.CanCollide = false
+	tipDisc.CanQuery = false
+	tipDisc.CanTouch = false
+	tipDisc.CastShadow = false
+	tipDisc.Material = Enum.Material.Glass
+	tipDisc.Color = Color3.fromRGB(246, 250, 255)
+	tipDisc.Transparency = math.max(0.14, glassTrans - 0.06)
+	tipDisc.CFrame = hiddenCF
+	tipDisc.Parent = tracerFolder
 
-	return shadow, possRing, segments, tipDot
+	return shadow, possRing, {
+		Cores = cores,
+		LeftEdges = leftEdges,
+		RightEdges = rightEdges,
+		TipDisc = tipDisc,
+	}
 end
 
 function PlayerController.new(remotes: {
@@ -132,7 +184,7 @@ function PlayerController.new(remotes: {
 	self.Stamina = Config.Movement.MaxStamina
 	self.ExhaustedUntil = 0
 
-	self.State = "Free" -- Free | Action | Slide | SlideFall | Launched | LandRoll | StandUp
+	self.State = "Free"
 	self.StateEndTime = 0
 	self.ActionCooldownUntil = 0
 	self.SlideDir = Vector3.new(0, 0, -1)
@@ -151,11 +203,10 @@ function PlayerController.new(remotes: {
 	self.LastSyncTime = 0
 	self.TracerVisible = false
 
-	local shadow, possRing, segments, tipDot = createClientVisuals()
+	local shadow, possRing, tracerRig = createClientVisuals()
 	self.BallShadow = shadow
 	self.PossessionRing = possRing
-	self.TracerSegments = segments
-	self.TracerTip = tipDot
+	self.TracerRig = tracerRig
 
 	self.HUD:updateCurveMode(self.CurveMode)
 	self:_bindInputs()
@@ -220,40 +271,142 @@ function PlayerController:_hideTracer()
 	end
 	self.TracerVisible = false
 	local hiddenCF = CFrame.new(0, -100, 0)
-	for _, seg in self.TracerSegments do
-		seg.CFrame = hiddenCF
+	local rig = self.TracerRig
+	for i = 1, #rig.Cores do
+		rig.Cores[i].CFrame = hiddenCF
+		rig.LeftEdges[i].CFrame = hiddenCF
+		rig.RightEdges[i].CFrame = hiddenCF
 	end
-	self.TracerTip.CFrame = hiddenCF
+	rig.TipDisc.CFrame = hiddenCF
 end
 
-function PlayerController:_updateTracer(origin: Vector3, velocity: Vector3, spin: Vector3)
+-- Renders the wide frosted-glass ribbon whose width flares outward with both
+-- distance and live power-scaled ShotError angle!
+function PlayerController:_updateTracer(
+	origin: Vector3,
+	velocity: Vector3,
+	spin: Vector3,
+	errorRad: number,
+	shotKind: string
+)
 	self.TracerVisible = true
-	local segs = self.TracerSegments
+	local rig = self.TracerRig
+	local segCount = #rig.Cores
 	local points = ShotPhysics.sampleTrajectory(
 		origin,
 		velocity,
 		spin,
 		Config.Tracer.PreviewDuration,
-		#segs
+		segCount
 	)
-	local thick = Config.Tracer.Thickness
 
-	for i = 1, #segs do
+	local baseW = Config.Tracer.BaseWidth
+	local ribH = Config.Tracer.RibbonHeight
+	local edgeT = Config.Tracer.EdgeThickness
+	local tanErr = math.tan(errorRad)
+
+	-- Clean frosted-glass tint reflecting shot mode
+	local glassColor = if shotKind == "PowerShot"
+		then Color3.fromRGB(255, 224, 186)
+		elseif shotKind == "CurveShot" then Color3.fromRGB(204, 236, 255)
+		else Color3.fromRGB(238, 246, 255)
+	local edgeColor = if shotKind == "PowerShot"
+		then Color3.fromRGB(255, 210, 148)
+		elseif shotKind == "CurveShot" then Color3.fromRGB(220, 244, 255)
+		else Color3.fromRGB(255, 255, 255)
+
+	-- Precompute cumulative arc distance & left/right boundary points at every node
+	local leftPts: { Vector3 } = table.create(segCount + 1)
+	local rightPts: { Vector3 } = table.create(segCount + 1)
+	local widths: { number } = table.create(segCount + 1)
+
+	local accumDist = 0
+	for i = 1, segCount + 1 do
+		if i > 1 then
+			accumDist += (points[i] - points[i - 1]).Magnitude
+		end
+
+		local tangent: Vector3
+		if i == 1 then
+			tangent = points[2] - points[1]
+		elseif i == segCount + 1 then
+			tangent = points[i] - points[i - 1]
+		else
+			tangent = points[i + 1] - points[i - 1]
+		end
+		if tangent.Magnitude < 0.001 then
+			tangent = Vector3.new(0, 0, -1)
+		else
+			tangent = tangent.Unit
+		end
+
+		local sideVec = tangent:Cross(Vector3.yAxis)
+		if sideVec.Magnitude < 0.01 then
+			sideVec = Vector3.new(1, 0, 0)
+		else
+			sideVec = sideVec.Unit
+		end
+
+		-- Exact cone half-width: starts wide at base and spreads wider with power/error!
+		local halfW = (baseW * 0.5) + accumDist * tanErr
+		widths[i] = halfW * 2
+		leftPts[i] = points[i] - sideVec * halfW
+		rightPts[i] = points[i] + sideVec * halfW
+	end
+
+	-- Position each frosted-glass ribbon slab + left/right opaque boundary rails
+	for i = 1, segCount do
 		local p0 = points[i]
 		local p1 = points[i + 1]
 		local delta = p1 - p0
 		local len = delta.Magnitude
-		local seg = segs[i]
+
+		local core = rig.Cores[i]
+		local leftE = rig.LeftEdges[i]
+		local rightE = rig.RightEdges[i]
+
 		if len > 0.04 then
 			local mid = (p0 + p1) * 0.5
-			seg.Size = Vector3.new(len + 0.14, thick, thick)
-			seg.CFrame = CFrame.lookAt(mid, p1) * CFrame.Angles(0, math.rad(90), 0)
+			local segWidth = (widths[i] + widths[i + 1]) * 0.5
+
+			core.Color = glassColor
+			core.Size = Vector3.new(segWidth, ribH, len + 0.16)
+			core.CFrame = CFrame.lookAt(mid, p1, Vector3.yAxis)
+
+			local lDelta = leftPts[i + 1] - leftPts[i]
+			if lDelta.Magnitude > 0.04 then
+				local lMid = (leftPts[i] + leftPts[i + 1]) * 0.5
+				leftE.Color = edgeColor
+				leftE.Size = Vector3.new(lDelta.Magnitude + 0.12, edgeT, edgeT)
+				leftE.CFrame = CFrame.lookAt(lMid, leftPts[i + 1]) * CFrame.Angles(0, math.rad(90), 0)
+			else
+				leftE.CFrame = CFrame.new(0, -100, 0)
+			end
+
+			local rDelta = rightPts[i + 1] - rightPts[i]
+			if rDelta.Magnitude > 0.04 then
+				local rMid = (rightPts[i] + rightPts[i + 1]) * 0.5
+				rightE.Color = edgeColor
+				rightE.Size = Vector3.new(rDelta.Magnitude + 0.12, edgeT, edgeT)
+				rightE.CFrame = CFrame.lookAt(rMid, rightPts[i + 1]) * CFrame.Angles(0, math.rad(90), 0)
+			else
+				rightE.CFrame = CFrame.new(0, -100, 0)
+			end
 		else
-			seg.CFrame = CFrame.new(0, -100, 0)
+			core.CFrame = CFrame.new(0, -100, 0)
+			leftE.CFrame = CFrame.new(0, -100, 0)
+			rightE.CFrame = CFrame.new(0, -100, 0)
 		end
 	end
 
-	self.TracerTip.CFrame = CFrame.new(points[#points])
+	-- Position glass spread disc at the preview endpoint matching exact error diameter
+	local endPt = points[segCount + 1]
+	local prevPt = points[segCount]
+	local endWidth = widths[segCount + 1]
+	rig.TipDisc.Color = glassColor
+	rig.TipDisc.Size = Vector3.new(ribH * 1.25, endWidth, endWidth)
+	local endLook = CFrame.lookAt(endPt, endPt + (endPt - prevPt), Vector3.yAxis)
+	rig.TipDisc.CFrame = endLook * CFrame.Angles(0, 0, math.rad(90))
 end
 
 function PlayerController:_setAnim(animState: string, animDir: number?)
@@ -767,10 +920,8 @@ function PlayerController:update(dt: number)
 			local curSpeed = self.CurrentVel.Magnitude
 			local turnDot = if curSpeed > 1.0 then self.CurrentVel.Unit:Dot(moveDir) else 1.0
 
-			-- Snappy cut & 180-degree reversal: shed old lateral/opposite momentum fast
-			-- so the player plants and turns sharply in place instead of looping around an imaginary pole!
 			if curSpeed > 1.0 and turnDot < 0.55 then
-				local cutSeverity = (0.55 - turnDot) / 1.55 -- 0 to 1 (peaks at 180° turn)
+				local cutSeverity = (0.55 - turnDot) / 1.55
 				self.CurrentVel *= math.exp(-(16 + cutSeverity * 24) * dt)
 			end
 
@@ -789,8 +940,6 @@ function PlayerController:update(dt: number)
 		if speed > 0.3 then
 			hum.WalkSpeed = speed
 			hum:Move(self.CurrentVel.Unit, false)
-			-- Turn directly toward intended input direction (or camera aim when charging)
-			-- using shortest-arc angular yaw rotation for crisp, instant-feeling pivots!
 			local desiredFace = if self.IsChargingShot
 				then self.CameraController:getPlanarForward()
 				elseif moveDir.Magnitude > 0.1 then moveDir
@@ -888,7 +1037,8 @@ function PlayerController:update(dt: number)
 				elseif curveSign ~= 0 then "CurveShot"
 				else "NormalShot"
 			local vel, spin = ShotPhysics.computeShot(camAim, chargeAlpha, shotKind, curveSign)
-			self:_updateTracer(launchOrigin, vel, spin)
+			local errorRad = ShotPhysics.computeErrorAngleRad(chargeAlpha, shotKind, moveSpeed)
+			self:_updateTracer(launchOrigin, vel, spin, errorRad, shotKind)
 		else
 			self:_hideTracer()
 		end

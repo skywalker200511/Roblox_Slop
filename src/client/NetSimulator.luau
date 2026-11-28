@@ -1,8 +1,8 @@
 --!strict
--- Real-time 60Hz dynamic cloth/twine goal net simulator.
--- Builds connected horizontal & vertical rope grids (Attachments + Beams) for
--- both goals' Back, Top, Left Side, and Right Side nets, then simulates
--- spring-mass cloth ripples and deep bulging deformation whenever shots strike the net.
+-- Real-time 60Hz Position-Based Verlet hanging rope/twine goal net simulator.
+-- Replaces elastic springs with true inextensible rope distance constraints +
+-- gravity drape so the net hangs naturally like braided twine, billows heavily
+-- when struck by a shot, and settles smoothly under gravity with zero rubbery bounce.
 
 local Workspace = game:GetService("Workspace")
 
@@ -11,16 +11,22 @@ NetSimulator.__index = NetSimulator
 
 type NetNode = {
 	Att: Attachment,
-	RestPos: Vector3, -- Local to NetAnchor (which sits at (0, 0, GoalZ) with identity rotation)
 	Pos: Vector3,
-	Vel: Vector3,
+	PrevPos: Vector3,
 	Pinned: boolean,
+}
+
+type RopeConstraint = {
+	A: NetNode,
+	B: NetNode,
+	RestLen: number,
 }
 
 type NetPanel = {
 	Cols: number,
 	Rows: number,
-	Nodes: { { NetNode } }, -- [col][row]
+	Nodes: { { NetNode } },
+	Constraints: { RopeConstraint },
 	OutwardNormal: Vector3,
 }
 
@@ -33,12 +39,13 @@ type GoalNet = {
 	Height: number,
 	Depth: number,
 	Panels: { NetPanel },
-	LastBallPos: Vector3?,
+	SimTime: number,
 }
 
-local NET_COLOR = ColorSequence.new(Color3.fromRGB(246, 248, 252))
-local NET_TRANSPARENCY = NumberSequence.new(0.16)
-local STRAND_WIDTH = 0.14
+-- Crisp, high-visibility braided white twine readable from across the entire 380-stud pitch
+local NET_COLOR = ColorSequence.new(Color3.fromRGB(250, 252, 255))
+local NET_TRANSPARENCY = NumberSequence.new(0.05)
+local STRAND_WIDTH = 0.20
 
 local function makeStrand(parent: Instance, a0: Attachment, a1: Attachment)
 	local b = Instance.new("Beam")
@@ -49,7 +56,7 @@ local function makeStrand(parent: Instance, a0: Attachment, a1: Attachment)
 	b.Color = NET_COLOR
 	b.Transparency = NET_TRANSPARENCY
 	b.FaceCamera = true
-	b.LightInfluence = 0.85
+	b.LightInfluence = 0.35
 	b.LightEmission = 0
 	b.Segments = 1
 	b.Parent = parent
@@ -61,41 +68,55 @@ local function createPanel(
 	cols: number,
 	rows: number,
 	outwardNormal: Vector3,
+	horizSlack: number,
+	vertSlack: number,
 	posFn: (number, number) -> Vector3,
 	pinFn: (number, number) -> boolean
 ): NetPanel
 	local nodes: { { NetNode } } = table.create(cols)
+	local constraints: { RopeConstraint } = {}
 
 	for c = 1, cols do
 		local colTable: { NetNode } = table.create(rows)
 		local u = (c - 1) / math.max(cols - 1, 1)
 		for r = 1, rows do
 			local v = (r - 1) / math.max(rows - 1, 1)
-			local rest = posFn(u, v)
+			local startPos = posFn(u, v)
 			local att = Instance.new("Attachment")
-			att.Position = rest
+			att.Position = startPos
 			att.Parent = anchor
 
 			colTable[r] = {
 				Att = att,
-				RestPos = rest,
-				Pos = rest,
-				Vel = Vector3.zero,
+				Pos = startPos,
+				PrevPos = startPos,
 				Pinned = pinFn(c, r),
 			}
 		end
 		nodes[c] = colTable
 	end
 
-	-- Connect horizontal and vertical twine ropes across the grid
+	-- Create inextensible rope distance constraints with natural hanging slack
 	for c = 1, cols do
 		for r = 1, rows do
-			local cur = nodes[c][r].Att
+			local node = nodes[c][r]
 			if c < cols then
-				makeStrand(beamsFolder, cur, nodes[c + 1][r].Att)
+				local right = nodes[c + 1][r]
+				makeStrand(beamsFolder, node.Att, right.Att)
+				table.insert(constraints, {
+					A = node,
+					B = right,
+					RestLen = (right.Pos - node.Pos).Magnitude * horizSlack,
+				})
 			end
 			if r < rows then
-				makeStrand(beamsFolder, cur, nodes[c][r + 1].Att)
+				local up = nodes[c][r + 1]
+				makeStrand(beamsFolder, node.Att, up.Att)
+				table.insert(constraints, {
+					A = node,
+					B = up,
+					RestLen = (up.Pos - node.Pos).Magnitude * vertSlack,
+				})
 			end
 		end
 	end
@@ -104,12 +125,12 @@ local function createPanel(
 		Cols = cols,
 		Rows = rows,
 		Nodes = nodes,
+		Constraints = constraints,
 		OutwardNormal = outwardNormal,
 	}
 end
 
 local function buildGoalNet(anchor: BasePart): GoalNet
-	-- Clear any previous client-generated net attachments/beams on this anchor
 	for _, child in anchor:GetChildren() do
 		if child:IsA("Attachment") or child.Name == "DynamicNetBeams" then
 			child:Destroy()
@@ -131,7 +152,8 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 
 	local panels: { NetPanel } = {}
 
-	-- 1. Back Net (13 cols x 7 rows): pinned along its 4 outer frame bars, billows freely in center
+	-- 1. Back Net (13x7): pinned along top bar, ground bar, and outer back posts.
+	-- Slight slack (1.035 vertical, 1.015 horizontal) lets the rope curtain hang naturally!
 	table.insert(
 		panels,
 		createPanel(
@@ -140,10 +162,14 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 			13,
 			7,
 			Vector3.new(0, 0, outward),
+			1.015,
+			1.04,
 			function(u: number, v: number): Vector3
 				local x = -halfW + u * width
 				local y = 0.25 + v * (backTopY - 0.25)
-				return Vector3.new(x, y, backLocalZ)
+				-- Start with gentle hanging drape outward at the middle so it settles cleanly
+				local drape = math.sin(v * math.pi) * math.sin(u * math.pi) * 0.45
+				return Vector3.new(x, y, backLocalZ + outward * drape)
 			end,
 			function(c: number, r: number): boolean
 				return c == 1 or c == 13 or r == 1 or r == 7
@@ -151,7 +177,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		)
 	)
 
-	-- 2. Top Net (13 cols x 6 rows): pinned along crossbar, side top bars, and back top bar
+	-- 2. Top Net (13x6): drapes softly downward in a realistic catenary curve under gravity
 	table.insert(
 		panels,
 		createPanel(
@@ -160,10 +186,13 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 			13,
 			6,
 			Vector3.new(0, 1, 0),
+			1.015,
+			1.035,
 			function(u: number, v: number): Vector3
 				local x = -halfW + u * width
 				local z = v * backLocalZ
-				local y = height - v * 0.8
+				local sag = math.sin(u * math.pi) * math.sin(v * math.pi) * 0.65
+				local y = (height - v * 0.8) - sag
 				return Vector3.new(x, y, z)
 			end,
 			function(c: number, r: number): boolean
@@ -172,7 +201,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		)
 	)
 
-	-- 3. Left Side Net (6 cols x 7 rows): pinned along left post, back post, top & bottom side bars
+	-- 3. Left Side Net (6x7): drapes naturally between front post, back post, top & bottom side bars
 	table.insert(
 		panels,
 		createPanel(
@@ -181,11 +210,14 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 			6,
 			7,
 			Vector3.new(-1, 0, 0),
+			1.018,
+			1.038,
 			function(u: number, v: number): Vector3
 				local z = u * backLocalZ
 				local topY = height - u * 0.8
 				local y = 0.25 + v * (topY - 0.25)
-				return Vector3.new(-halfW, y, z)
+				local drape = math.sin(u * math.pi) * math.sin(v * math.pi) * 0.28
+				return Vector3.new(-halfW - drape, y, z)
 			end,
 			function(c: number, r: number): boolean
 				return c == 1 or c == 6 or r == 1 or r == 7
@@ -193,7 +225,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		)
 	)
 
-	-- 4. Right Side Net (6 cols x 7 rows)
+	-- 4. Right Side Net (6x7)
 	table.insert(
 		panels,
 		createPanel(
@@ -202,11 +234,14 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 			6,
 			7,
 			Vector3.new(1, 0, 0),
+			1.018,
+			1.038,
 			function(u: number, v: number): Vector3
 				local z = u * backLocalZ
 				local topY = height - u * 0.8
 				local y = 0.25 + v * (topY - 0.25)
-				return Vector3.new(halfW, y, z)
+				local drape = math.sin(u * math.pi) * math.sin(v * math.pi) * 0.28
+				return Vector3.new(halfW + drape, y, z)
 			end,
 			function(c: number, r: number): boolean
 				return c == 1 or c == 6 or r == 1 or r == 7
@@ -214,7 +249,7 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		)
 	)
 
-	return {
+	local goalNet: GoalNet = {
 		Anchor = anchor,
 		AnchorPos = anchor.Position,
 		GoalZ = goalZ,
@@ -223,8 +258,15 @@ local function buildGoalNet(anchor: BasePart): GoalNet
 		Height = height,
 		Depth = depth,
 		Panels = panels,
-		LastBallPos = nil,
+		SimTime = 0,
 	}
+
+	-- Pre-settle hanging rope drape for 20 steps so the net hangs realistically from frame 1
+	for _ = 1, 20 do
+		NetSimulator._stepGoalNet(goalNet, 1 / 60, nil, Vector3.zero)
+	end
+
+	return goalNet
 end
 
 function NetSimulator.new()
@@ -236,7 +278,6 @@ function NetSimulator.new()
 end
 
 function NetSimulator:_scanGoals()
-	-- Prune removed anchors
 	for anchor in self.GoalNets do
 		if not anchor.Parent then
 			self.GoalNets[anchor] = nil
@@ -259,8 +300,11 @@ function NetSimulator:_scanGoals()
 	end
 end
 
-function NetSimulator:_stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vector3?, ballVel: Vector3)
-	-- Check if the ball is anywhere near this goal's bounding box before doing ball-node collisions
+function NetSimulator._stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vector3?, ballVel: Vector3)
+	net.SimTime += dt
+	local stepDt = math.min(dt, 1 / 45)
+	local dtSq = stepDt * stepDt
+
 	local localBallPos: Vector3? = nil
 	if ballPosWorld then
 		local lp = ballPosWorld - net.AnchorPos
@@ -269,28 +313,45 @@ function NetSimulator:_stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 		end
 	end
 
-	local subSteps = 2
-	local subDt = dt / subSteps
-
-	-- Spring-mass cloth constants tuned for satisfying football net ripples
-	local kRest = 32
-	local kNeighbor = 88
-	local damping = 3.8
-	local maxDisp = 4.4
-	local impactRadius = 7.4
+	-- Heavy rope physics constants: real gravity + strong air drag + inextensible constraints
+	local gravity = Vector3.new(0, -34, 0)
+	local damping = 0.91 -- Heavy twine damping eliminates rubbery/elastic oscillation
+	local constraintIterations = 5
+	local ballContactRadius = 2.05
+	local ballWakeRadius = 6.2
+	local t = net.SimTime
 
 	for _, panel in net.Panels do
 		local cols = panel.Cols
 		local rows = panel.Rows
 		local nodes = panel.Nodes
+		local constraints = panel.Constraints
 
-		-- Inject ball impact bulge + ripple impulse once per render frame
+		-- 1. Verlet integration (gravity hang + subtle stadium breeze)
+		for c = 1, cols do
+			for r = 1, rows do
+				local node = nodes[c][r]
+				if node.Pinned then
+					continue
+				end
+
+				local vel = (node.Pos - node.PrevPos) * damping
+				node.PrevPos = node.Pos
+
+				-- Subtle ambient breeze along the hanging rope
+				local breeze = math.sin(t * 1.35 + node.Pos.X * 0.16 + node.Pos.Y * 0.22) * 1.35
+				local accel = gravity + panel.OutwardNormal * breeze
+				node.Pos += vel + accel * dtSq
+			end
+		end
+
+		-- 2. Direct ball-rope impact & pocketing
 		if localBallPos then
 			local bSpeed = ballVel.Magnitude
 			local bDir = if bSpeed > 1.5 then ballVel.Unit else panel.OutwardNormal
 
-			for c = 2, cols - 1 do
-				for r = 2, rows - 1 do
+			for c = 1, cols do
+				for r = 1, rows do
 					local node = nodes[c][r]
 					if node.Pinned then
 						continue
@@ -298,85 +359,60 @@ function NetSimulator:_stepGoalNet(net: GoalNet, dt: number, ballPosWorld: Vecto
 
 					local toNode = node.Pos - localBallPos
 					local dist = toNode.Magnitude
-					if dist < impactRadius then
-						local falloff = 1 - (dist / impactRadius)
-						local weight = falloff * falloff
 
-						-- Velocity-driven billowing wave in shot direction + outward panel normal
-						if bSpeed > 3 then
-							local pushDir = (bDir * 0.72 + panel.OutwardNormal * 0.28).Unit
-							node.Vel += pushDir * (math.min(bSpeed, 130) * weight * 1.45 * dt * 28)
-						end
+					if dist < ballWakeRadius and bSpeed > 4 then
+						local falloff = 1 - (dist / ballWakeRadius)
+						local push = (bDir * 0.78 + panel.OutwardNormal * 0.22).Unit
+						-- Feed shot momentum directly into the hanging ropes
+						node.Pos += push * (math.min(bSpeed, 120) * falloff * falloff * stepDt * 0.42)
+					end
 
-						-- Direct pocket deformation so the net wraps around the ball on contact
-						local minContact = 2.05
-						if dist < minContact then
-							local pushOut = if dist > 0.05 then toNode.Unit else panel.OutwardNormal
-							-- Bias outward along panel normal so net bulges cleanly behind the ball
-							local pocketDir = (pushOut * 0.45 + panel.OutwardNormal * 0.55).Unit
-							node.Pos += pocketDir * (minContact - dist) * 0.65
-							node.Vel += pocketDir * (14 * weight)
-						end
+					if dist < ballContactRadius then
+						local pushOut = if dist > 0.05 then toNode.Unit else panel.OutwardNormal
+						local pocketDir = (pushOut * 0.55 + panel.OutwardNormal * 0.45).Unit
+						node.Pos = localBallPos + pocketDir * ballContactRadius
 					end
 				end
 			end
 		end
 
-		-- Substepped spring-mass solver (propagates smooth cloth ripples across neighbors)
-		for _ = 1, subSteps do
-			for c = 2, cols - 1 do
-				for r = 2, rows - 1 do
-					local node = nodes[c][r]
-					if node.Pinned then
-						continue
+		-- 3. Inextensible rope distance constraints (prevents rubber-band stretching!)
+		for _ = 1, constraintIterations do
+			for i = 1, #constraints do
+				local con = constraints[i]
+				local a = con.A
+				local b = con.B
+				local delta = b.Pos - a.Pos
+				local dist = delta.Magnitude
+				if dist > 0.0001 and dist > con.RestLen then
+					-- Rope resists stretching taut, while still allowing slack/folding when pushed!
+					local corr = delta * ((dist - con.RestLen) / dist)
+					if a.Pinned and not b.Pinned then
+						b.Pos -= corr
+					elseif b.Pinned and not a.Pinned then
+						a.Pos += corr
+					elseif not a.Pinned and not b.Pinned then
+						local halfCorr = corr * 0.5
+						a.Pos += halfCorr
+						b.Pos -= halfCorr
 					end
-
-					-- Restoring pull toward rest lattice
-					local force = (node.RestPos - node.Pos) * kRest
-
-					-- 4-way neighbor spring coupling (wave propagation)
-					local leftPos = nodes[c - 1][r].Pos
-					local rightPos = nodes[c + 1][r].Pos
-					local downPos = nodes[c][r - 1].Pos
-					local upPos = nodes[c][r + 1].Pos
-					local avgNeighbor = (leftPos + rightPos + downPos + upPos) * 0.25
-					force += (avgNeighbor - node.Pos) * kNeighbor
-
-					-- Velocity damping
-					force -= node.Vel * damping
-
-					node.Vel += force * subDt
 				end
 			end
 
-			for c = 2, cols - 1 do
-				for r = 2, rows - 1 do
+			-- Keep hanging net cleanly above turf floor
+			for c = 1, cols do
+				for r = 1, rows do
 					local node = nodes[c][r]
-					if node.Pinned then
-						continue
-					end
-
-					node.Pos += node.Vel * subDt
-
-					-- Clamp max stretch & keep net above pitch turf
-					local disp = node.Pos - node.RestPos
-					if disp.Magnitude > maxDisp then
-						node.Pos = node.RestPos + disp.Unit * maxDisp
-						node.Vel *= 0.65
-					end
-					if node.Pos.Y < 0.2 then
-						node.Pos = Vector3.new(node.Pos.X, 0.2, node.Pos.Z)
-						if node.Vel.Y < 0 then
-							node.Vel = Vector3.new(node.Vel.X, 0, node.Vel.Z)
-						end
+					if not node.Pinned and node.Pos.Y < 0.22 then
+						node.Pos = Vector3.new(node.Pos.X, 0.22, node.Pos.Z)
 					end
 				end
 			end
 		end
 
-		-- Write updated Attachment positions (zero part-CFrame churn!)
-		for c = 2, cols - 1 do
-			for r = 2, rows - 1 do
+		-- 4. Update visual Attachment positions
+		for c = 1, cols do
+			for r = 1, rows do
 				local node = nodes[c][r]
 				if not node.Pinned then
 					node.Att.Position = node.Pos
@@ -397,7 +433,7 @@ function NetSimulator:update(dt: number, ball: BasePart?)
 	local ballVel = if ball then ball.AssemblyLinearVelocity else Vector3.zero
 
 	for _, net in self.GoalNets do
-		self:_stepGoalNet(net, dt, ballPos, ballVel)
+		NetSimulator._stepGoalNet(net, dt, ballPos, ballVel)
 	end
 end
 
