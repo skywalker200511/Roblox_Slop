@@ -1,8 +1,9 @@
 --!strict
 -- Agile arcade football player movement with snappy 180-degree pivots,
 -- stamina/sprint, zero-lag leading-foot ball possession, Q/E curve toggles,
--- LMB+RMB Power Shot, trajectory line that overlays cleanly over the player
--- with constant thickness and end-fade, slower power-bar timing, and recovery.
+-- LMB+RMB Power Shot, power-meter-driven trajectory line color gradient,
+-- heavy player transparency while charging/shooting so the trajectory line
+-- stays clearly visible, slower power-bar timing, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -29,6 +30,25 @@ local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: nu
 	local alpha = 1 - math.exp(-rate * dt)
 	local nextYaw = curYaw + diff * alpha
 	return Vector3.new(math.sin(nextYaw), 0, math.cos(nextYaw))
+end
+
+-- Smoothly shifts trajectory color along charge power (0 -> 1):
+-- Cool cyan/teal (low) -> bright gold/amber (mid) -> fiery red-orange (full/power)
+local function computeChargeTrajectoryColor(chargeAlpha: number, isPowerShot: boolean): Color3
+	local t = math.clamp(chargeAlpha, 0, 1)
+	if isPowerShot then
+		t = math.clamp(t * 0.65 + 0.35, 0, 1)
+	end
+
+	local lowCol = Color3.fromRGB(72, 224, 255)
+	local midCol = Color3.fromRGB(255, 208, 56)
+	local highCol = Color3.fromRGB(255, 68, 48)
+
+	if t < 0.5 then
+		return lowCol:Lerp(midCol, t * 2)
+	else
+		return midCol:Lerp(highCol, (t - 0.5) * 2)
+	end
 end
 
 local function createClientVisuals(): (Part, Part, { Part })
@@ -68,7 +88,6 @@ local function createClientVisuals(): (Part, Part, { Part })
 	possRing.Transparency = 1
 	possRing.Parent = container
 
-	-- Straight, constant-thickness opaque trajectory line that fades smoothly at the end
 	local tracerFolder = Instance.new("Folder")
 	tracerFolder.Name = "ShotTracer"
 	tracerFolder.Parent = container
@@ -139,6 +158,7 @@ function PlayerController.new(remotes: {
 	self.DribblePhase = 0
 	self.LastSyncTime = 0
 	self.TracerVisible = false
+	self.CurrentShootGhostAlpha = 0
 
 	local shadow, possRing, segments = createClientVisuals()
 	self.BallShadow = shadow
@@ -169,6 +189,7 @@ function PlayerController:resetLocalState()
 	self.State = "Free"
 	self.IsChargingShot = false
 	self.IsPowerShot = false
+	self.CurrentShootGhostAlpha = 0
 	self.Stamina = Config.Movement.MaxStamina
 	self.ExhaustedUntil = 0
 	self:_setCurveMode("Off")
@@ -207,6 +228,32 @@ function PlayerController:_emitFootVFX(emitterName: string, count: number)
 	end
 end
 
+-- Makes the local player model heavily transparent while charging/shooting so
+-- the trajectory line isn't blocked by the character body.
+function PlayerController:_updateShootingModelTransparency(dt: number, isShootingPose: boolean)
+	local char = self.Character
+	if not char then
+		return
+	end
+
+	local goalAlpha = if isShootingPose then 1 else 0
+	local rate = if goalAlpha > self.CurrentShootGhostAlpha then 24 else 14
+	self.CurrentShootGhostAlpha += (goalAlpha - self.CurrentShootGhostAlpha) * (1 - math.exp(-rate * dt))
+
+	-- Skip when first-person view is already driving LocalTransparencyModifier to 1
+	if self.CameraController.IsFirstPerson then
+		return
+	end
+
+	-- Very transparent (0.86 modifier) while charging or kicking so the trajectory stands out clearly
+	local modValue = 0.86 * self.CurrentShootGhostAlpha
+	for _, desc in char:GetDescendants() do
+		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
+			desc.LocalTransparencyModifier = modValue
+		end
+	end
+end
+
 function PlayerController:_hideTracer()
 	if not self.TracerVisible then
 		return
@@ -218,9 +265,13 @@ function PlayerController:_hideTracer()
 	end
 end
 
--- Renders a straight, constant-thickness opaque line from the player/ball overlay
--- forward along the shot path, fading smoothly toward the end.
-function PlayerController:_updateTracer(origin: Vector3, velocity: Vector3, spin: Vector3, shotKind: string)
+function PlayerController:_updateTracer(
+	origin: Vector3,
+	velocity: Vector3,
+	spin: Vector3,
+	chargeAlpha: number,
+	isPowerShot: boolean
+)
 	self.TracerVisible = true
 	local segs = self.TracerSegments
 	local points = ShotPhysics.sampleTrajectory(
@@ -232,10 +283,7 @@ function PlayerController:_updateTracer(origin: Vector3, velocity: Vector3, spin
 	)
 
 	local thick = Config.Tracer.Thickness
-	local lineColor = if shotKind == "PowerShot"
-		then Color3.fromRGB(255, 232, 196)
-		elseif shotKind == "CurveShot" then Color3.fromRGB(224, 244, 255)
-		else Color3.fromRGB(255, 255, 255)
+	local lineColor = computeChargeTrajectoryColor(chargeAlpha, isPowerShot)
 
 	for i = 1, #segs do
 		local p0 = points[i]
@@ -823,6 +871,16 @@ function PlayerController:update(dt: number)
 	local chargeAlpha = if self.IsChargingShot then self:_getChargeAlpha(now) else 0
 	local curveSign = self:_getCurveSign()
 
+	local isShootingPose = self.IsChargingShot
+		or (self.State == "Action" and (
+			(char:GetAttribute("AnimState") == "NormalShot")
+			or (char:GetAttribute("AnimState") == "CurveShot")
+			or (char:GetAttribute("AnimState") == "PowerShot")
+			or (char:GetAttribute("AnimState") == "Volley")
+			or (char:GetAttribute("AnimState") == "BicycleKick")
+		))
+	self:_updateShootingModelTransparency(dt, isShootingPose)
+
 	self.CameraController:setShotPresentation(self.IsChargingShot, curveSign, self.IsPowerShot)
 
 	char:SetAttribute("MoveSpeed", moveSpeed)
@@ -881,7 +939,7 @@ function PlayerController:update(dt: number)
 				elseif curveSign ~= 0 then "CurveShot"
 				else "NormalShot"
 			local vel, spin = ShotPhysics.computeShot(camAim, chargeAlpha, shotKind, curveSign)
-			self:_updateTracer(launchOrigin, vel, spin, shotKind)
+			self:_updateTracer(launchOrigin, vel, spin, chargeAlpha, self.IsPowerShot)
 		else
 			self:_hideTracer()
 		end
