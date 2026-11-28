@@ -1,11 +1,6 @@
 --!strict
--- Hybrid Ground-Locked Foot-Planting (2-Bone Analytical Leg IK) + Spring-Damper
--- Upper-Body Inertia & Procedural Action Engine for ~6.8-stud mannequin rigs.
--- - Planted boots lock directly to world-space turf coordinates (zero foot skating)
--- - Stepping feet lift in athletic knee-drive arcs and re-plant on turns/pivots
--- - Arms, torso twist, and acceleration lean/banking react dynamically to real
---   world velocity & foot separation while preserving snappy arcade controls
--- - Action animations & full RagdollUtil physics seamlessly blend in and out.
+-- Smooth procedural Motor6D animation engine + ground-locked 2-bone leg IK
+-- foot-planting for connected ~6.8-stud mannequin footballer rigs.
 
 local ProceduralAnimator = {}
 ProceduralAnimator.__index = ProceduralAnimator
@@ -14,7 +9,7 @@ export type JointMap = { [string]: Motor6D }
 export type PoseTable = { [string]: CFrame }
 
 type FootState = {
-	Side: number, -- -1 = Left, +1 = Right
+	Side: number,
 	PlantedPos: Vector3,
 	StepStartPos: Vector3,
 	StepTargetPos: Vector3,
@@ -39,11 +34,10 @@ local JOINT_NAMES = {
 	"RightKnee",
 }
 
--- Exact skeleton segment lengths matching CharacterBuilder.luau (~6.8-stud rig)
-local THIGH_LEN = 1.42 -- Hip pivot (+0.68) to Knee pivot (-0.74)
-local SHIN_LEN = 1.38 -- Knee pivot (+0.68) to Ankle cap (-0.70)
+local THIGH_LEN = 1.42
+local SHIN_LEN = 1.38
 local MAX_LEG_REACH = (THIGH_LEN + SHIN_LEN) * 0.992
-local ANKLE_GROUND_Y = 0.27 -- Places boot sole flush at Y = 0.00 on pitch turf
+local ANKLE_GROUND_Y = 0.27
 
 local ZERO_CF = CFrame.new()
 
@@ -86,8 +80,6 @@ local function evalSequence(frames: { { t: number, pose: PoseTable } }, elapsed:
 	return frames[#frames].pose
 end
 
--- Exact closed-form 2-Bone Analytical Leg IK in hip-socket space.
--- Keeps each boot locked to its world-space ankle target while bending the knee forward.
 local function solveLegIK(
 	lowerTorsoCF: CFrame,
 	hipRestC0: CFrame,
@@ -114,7 +106,6 @@ local function solveLegIK(
 	)
 	local kneeBend = math.pi - math.acos(cosBeta)
 
-	-- Forward knee pole (-Z) with subtle outward athletic alignment
 	local pole = Vector3.new(sideSign * 0.13, 0, -1).Unit
 	local bendAxis = dir:Cross(pole)
 	if bendAxis.Magnitude < 0.001 then
@@ -158,13 +149,12 @@ function ProceduralAnimator.new(character: Model)
 	self.DribbleTapTimer = 0
 	self.DribbleFootSide = 1
 
-	-- Real-world motion & spring-inertia tracking for physical weight
 	self.LastRootPos = nil :: Vector3?
 	self.SmoothedVel = Vector3.zero
 	self.PrevSmoothedVel = Vector3.zero
 	self.SpringLeanPitch = 0
 	self.SpringLeanRoll = 0
-	self.LastStepSide = 1 -- Alternates cleanly when both feet want to step
+	self.LastStepSide = 1
 	self.LeftFoot = makeFootState(-1, Vector3.new(-0.42, ANKLE_GROUND_Y, 0))
 	self.RightFoot = makeFootState(1, Vector3.new(0.42, ANKLE_GROUND_Y, 0))
 
@@ -226,7 +216,6 @@ function ProceduralAnimator:_stepFootState(
 	if foot.IsStepping then
 		foot.StepProgress += dt / math.max(foot.StepDuration, 0.05)
 
-		-- Re-target smoothly during first 65% of swing so sharp 180-degree cuts redirect mid-step
 		if foot.StepProgress < 0.65 then
 			local remainTime = (1 - foot.StepProgress) * foot.StepDuration
 			local predictedCenter = idealRest + moveDir * (speed * remainTime * 0.72 + leadDist)
@@ -242,14 +231,12 @@ function ProceduralAnimator:_stepFootState(
 			local t = clamp01(foot.StepProgress)
 			local horizT = t * t * (3 - 2 * t)
 			local flatPos = foot.StepStartPos:Lerp(foot.StepTargetPos, horizT)
-			-- Slightly front-loaded lift arc mimics real knee drive and crisp turf strike
 			local arc = math.sin(math.pow(t, 0.82) * math.pi)
 			foot.CurrentPos = Vector3.new(flatPos.X, ANKLE_GROUND_Y + arc * foot.StepLiftHeight, flatPos.Z)
 		end
 		return
 	end
 
-	-- Foot is firmly planted on the grass: lock CurrentPos to exact world-space turf spot
 	foot.CurrentPos = foot.PlantedPos
 
 	local offset = Vector3.new(foot.PlantedPos.X - idealRest.X, 0, foot.PlantedPos.Z - idealRest.Z)
@@ -265,7 +252,6 @@ function ProceduralAnimator:_stepFootState(
 		return
 	end
 
-	-- Strict alternation at walk/idle; slight natural athletic flight overlap at full sprint
 	local overlapGate = if not isMoving
 		then 1.0
 		elseif isSprinting then 0.56
@@ -297,7 +283,6 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	local rootPos = root.Position
 	local rootCF = root.CFrame
 
-	-- Detect airborne jump (standing root Y is ~3.625)
 	if rootPos.Y > 4.30 then
 		self.FeetNeedReset = true
 		local vy = root.AssemblyLinearVelocity.Y
@@ -336,7 +321,6 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	local leftIdeal = groundBase - flatRight * stanceHalfW
 	local rightIdeal = groundBase + flatRight * stanceHalfW
 
-	-- Update both feet (alternate check order so idle/start steps feel balanced)
 	if self.LastStepSide >= 0 then
 		self:_stepFootState(self.LeftFoot, self.RightFoot, leftIdeal, moveDir, speed, isSprinting, dt)
 		self:_stepFootState(self.RightFoot, self.LeftFoot, rightIdeal, moveDir, speed, isSprinting, dt)
@@ -345,7 +329,6 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 		self:_stepFootState(self.LeftFoot, self.RightFoot, leftIdeal, moveDir, speed, isSprinting, dt)
 	end
 
-	-- Compute world-to-local acceleration for physical lean & banking inertia
 	local rawAccel = (self.SmoothedVel - self.PrevSmoothedVel) / math.max(dt, 1 / 240)
 	if rawAccel.Magnitude > 110 then
 		rawAccel = rawAccel.Unit * 110
@@ -365,7 +348,6 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	self.SpringLeanPitch += (targetPitch - self.SpringLeanPitch) * springAlpha
 	self.SpringLeanRoll += (targetRoll - self.SpringLeanRoll) * springAlpha
 
-	-- Measure live foot stride separation to synchronize hips, torso twist, and arms
 	local leftLocal = rootCF:PointToObjectSpace(self.LeftFoot.CurrentPos)
 	local rightLocal = rootCF:PointToObjectSpace(self.RightFoot.CurrentPos)
 	local strideSwing = math.clamp((rightLocal.Z - leftLocal.Z) / 2.3, -1, 1)
@@ -375,7 +357,6 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 		self.LeftFoot.CurrentPos.Z - self.RightFoot.CurrentPos.Z
 	).Magnitude
 
-	-- Dynamic pelvis drop keeps both legs within natural bend during wide strides
 	local breathe = if speed < 1.2 then math.sin(timeNow * 2.5) * 0.025 else 0
 	local basePelvisDrop = if isGK then -0.34 else -0.22
 	local strideDip = math.clamp((footSpread - 0.85) * 0.16, 0, 0.34)
@@ -391,7 +372,6 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	local restRootC0 = self.RestC0["RootJoint"] or CFrame.new(0, -0.22, 0)
 	local lowerTorsoCF = rootCF * restRootC0 * rootOffsetCF
 
-	-- Apply subtle forward nudge on active dribble foot
 	local leftTargetWorld = self.LeftFoot.CurrentPos
 	local rightTargetWorld = self.RightFoot.CurrentPos
 	if self.DribbleTapTimer > 0 then
@@ -407,13 +387,11 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 		end
 	end
 
-	-- Solve exact 2-bone IK for both legs directly from ground-locked foot positions
 	local leftHipRest = self.RestC0["LeftHip"] or CFrame.new(-0.38, -0.22, 0)
 	local rightHipRest = self.RestC0["RightHip"] or CFrame.new(0.38, -0.22, 0)
 	local leftHipRot, leftKneeRot = solveLegIK(lowerTorsoCF, leftHipRest, leftTargetWorld, -1)
 	local rightHipRot, rightKneeRot = solveLegIK(lowerTorsoCF, rightHipRest, rightTargetWorld, 1)
 
-	-- Synchronized upper body: arms counter-swing in lockstep with actual foot stride
 	local armSwingDeg = strideSwing * (if isSprinting then 58 else (24 + speedNorm * 28))
 	local armOutDeg = if isGK and speed < 1.2 then 22 else (7 + math.abs(self.SpringLeanRoll) * 0.45)
 	local elbowBendDeg = if isGK and speed < 1.2
@@ -436,8 +414,6 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 		RightElbow = CFrame.Angles(rad(elbowBendDeg + math.max(0, strideSwing) * 14), 0, 0),
 	}
 
-	-- When charging a shot, keep the plant (left) foot ground-locked via IK while
-	-- drawing the kicking (right) leg and torso back into the shooting windup!
 	if chargeAlpha > 0.02 then
 		local windupWeight = math.min(0.78, chargeAlpha * 0.82)
 		pose.Waist = pose.Waist:Lerp(CFrame.Angles(rad(-6), rad(-18 * chargeAlpha), 0), windupWeight)
@@ -585,20 +561,20 @@ local function buildActionPose(state: string, elapsed: number, animDir: number):
 				},
 			},
 		}, elapsed)
-	elseif state == "RainbowFlick" then
+	elseif state == "FlickUp" then
 		return evalSequence({
 			{
 				t = 0.0,
 				pose = {
-					RootJoint = CFrame.new(0, -0.32, 0) * CFrame.Angles(rad(-22), 0, 0),
-					Waist = CFrame.Angles(rad(-20), 0, 0),
-					Neck = CFrame.Angles(rad(26), 0, 0),
-					LeftHip = CFrame.Angles(rad(32), 0, rad(-5)),
-					LeftKnee = CFrame.Angles(rad(-40), 0, 0),
-					RightHip = CFrame.Angles(rad(-20), 0, rad(5)),
-					RightKnee = CFrame.Angles(rad(-34), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(26), 0, rad(-36)),
-					RightShoulder = CFrame.Angles(rad(26), 0, rad(36)),
+					RootJoint = CFrame.new(0, -0.26, 0) * CFrame.Angles(rad(-18), rad(-10), 0),
+					Waist = CFrame.Angles(rad(-14), rad(-8), 0),
+					Neck = CFrame.Angles(rad(20), 0, 0),
+					LeftHip = CFrame.Angles(rad(24), 0, rad(-5)),
+					LeftKnee = CFrame.Angles(rad(-32), 0, 0),
+					RightHip = CFrame.Angles(rad(-42), 0, rad(6)),
+					RightKnee = CFrame.Angles(rad(-64), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(22), 0, rad(-34)),
+					RightShoulder = CFrame.Angles(rad(22), 0, rad(34)),
 					LeftElbow = CFrame.Angles(rad(38), 0, 0),
 					RightElbow = CFrame.Angles(rad(38), 0, 0),
 				},
@@ -606,25 +582,25 @@ local function buildActionPose(state: string, elapsed: number, animDir: number):
 			{
 				t = 0.14,
 				pose = {
-					RootJoint = CFrame.new(0, 0.28, -0.14) * CFrame.Angles(rad(-28), rad(8), 0),
-					Waist = CFrame.Angles(rad(-24), 0, 0),
-					Neck = CFrame.Angles(rad(32), 0, 0),
-					LeftHip = CFrame.Angles(rad(16), 0, rad(-5)),
-					LeftKnee = CFrame.Angles(rad(-20), 0, 0),
-					RightHip = CFrame.Angles(rad(-52), 0, rad(6)),
-					RightKnee = CFrame.Angles(rad(-112), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(-16), 0, rad(-54)),
-					RightShoulder = CFrame.Angles(rad(-16), 0, rad(54)),
+					RootJoint = CFrame.new(0, 0.14, -0.12) * CFrame.Angles(rad(-14), rad(8), 0),
+					Waist = CFrame.Angles(rad(-12), 0, 0),
+					Neck = CFrame.Angles(rad(22), 0, 0),
+					LeftHip = CFrame.Angles(rad(12), 0, rad(-5)),
+					LeftKnee = CFrame.Angles(rad(-18), 0, 0),
+					RightHip = CFrame.Angles(rad(38), 0, rad(8)),
+					RightKnee = CFrame.Angles(rad(-96), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(-16), 0, rad(-52)),
+					RightShoulder = CFrame.Angles(rad(-16), 0, rad(52)),
 					LeftElbow = CFrame.Angles(rad(28), 0, 0),
 					RightElbow = CFrame.Angles(rad(28), 0, 0),
 				},
 			},
 			{
-				t = 0.40,
+				t = 0.34,
 				pose = {
-					RootJoint = CFrame.new(0, -0.14, 0) * CFrame.Angles(rad(-6), 0, 0),
-					Waist = CFrame.Angles(rad(-4), 0, 0),
-					Neck = CFrame.Angles(rad(22), 0, 0),
+					RootJoint = CFrame.new(0, -0.14, 0) * CFrame.Angles(rad(-4), 0, 0),
+					Waist = CFrame.Angles(rad(-2), 0, 0),
+					Neck = CFrame.Angles(rad(10), 0, 0),
 					RightHip = CFrame.Angles(rad(10), 0, 0),
 					RightKnee = CFrame.Angles(rad(-14), 0, 0),
 				},
@@ -1026,7 +1002,6 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 	local stepDt = math.clamp(dt, 1 / 240, 0.05)
 	local rootPos = root.Position
 
-	-- Track real world-space velocity for ground-locked stepping & inertia lean
 	self.PrevSmoothedVel = self.SmoothedVel
 	if self.LastRootPos == nil then
 		self.LastRootPos = rootPos
@@ -1035,7 +1010,6 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 	else
 		local delta = rootPos - self.LastRootPos
 		if delta.Magnitude > 8.0 then
-			-- Kickoff reset / teleport: snap feet cleanly under new position
 			self.SmoothedVel = Vector3.zero
 			self.PrevSmoothedVel = Vector3.zero
 			self.FeetNeedReset = true
@@ -1091,7 +1065,6 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 		targetPose = self:_buildGroundedLocomotionPose(root, stepDt, timeNow, isSprinting, isGK, chargeAlpha)
 	end
 
-	-- Fast blend on IK legs so planted feet stay tightly glued to the grass
 	local defaultBlendRate = if actionPose then 26 else 22
 	local defaultAlpha = 1 - math.exp(-defaultBlendRate * stepDt)
 	local ikLegAlpha = 1 - math.exp(-44 * stepDt)

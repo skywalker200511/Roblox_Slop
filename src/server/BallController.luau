@@ -2,7 +2,7 @@
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
 -- floaty low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
 -- catch damping, anti-tunneling pitch-line rebounds so the ball never goes out,
--- and possession handoff to either players or the practice opponent.
+-- flick-up & dribble move touches, and possession handoff.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -331,7 +331,7 @@ function BallController:applyKick(velocity: Vector3, spin: Vector3, trailColor: 
 		local flatDir = ShotPhysics.flatUnit(velocity)
 		ball.AssemblyAngularVelocity = flatDir:Cross(Vector3.yAxis) * 12
 	end
-	self.ActiveShot = not isGK and shotType ~= "RainbowFlick" and shotType ~= "Poke"
+	self.ActiveShot = not isGK and shotType ~= "RainbowFlick" and shotType ~= "FlickUp" and shotType ~= "Poke"
 	self.ShotReported = false
 	self.PostHitReported = false
 	self.LastKickWasGK = if isGK then true else false
@@ -401,8 +401,8 @@ function BallController:performShot(
 	return true, shotKind
 end
 
-function BallController:performRainbowFlick(player: Player, root: BasePart, facingDir: Vector3): (boolean, string?)
-	local cfg = Config.Actions.RainbowFlick
+function BallController:performFlickUp(player: Player, root: BasePart, facingDir: Vector3): (boolean, string?)
+	local cfg = Config.Actions.FlickUp
 	local isOwner = (self.Owner == player)
 	local ballPos = self.Ball.Position
 	local flatDist = Vector3.new(ballPos.X - root.Position.X, 0, ballPos.Z - root.Position.Z).Magnitude
@@ -411,7 +411,7 @@ function BallController:performRainbowFlick(player: Player, root: BasePart, faci
 		return false, "Move closer to the ball"
 	end
 	if not isOwner and ballPos.Y > cfg.MaxGroundBallY then
-		return false, "Ball must be on the ground"
+		return false, "Ball must be low/on the ground"
 	end
 
 	local dir = ShotPhysics.flatUnit(facingDir)
@@ -424,8 +424,27 @@ function BallController:performRainbowFlick(player: Player, root: BasePart, faci
 		self.Ball.Position = Vector3.new(ballPos.X, math.max(ballPos.Y, Config.Ball.Radius + 0.35), ballPos.Z)
 	end
 
-	self:applyKick(velocity, -rightAxis * cfg.Backspin, Color3.fromRGB(186, 148, 240), "RainbowFlick")
+	self:applyKick(velocity, -rightAxis * cfg.Backspin, Color3.fromRGB(142, 224, 255), "FlickUp", false, 8)
 	return true, nil
+end
+
+function BallController:performDribbleMoveTouch(player: Player, root: BasePart, moveDir: Vector3, sideSign: number)
+	if self.Owner ~= player then
+		return
+	end
+	local cfg = Config.Actions.DribbleMove
+	local fwd = ShotPhysics.flatUnit(moveDir)
+	local right = Vector3.new(-fwd.Z, 0, fwd.X)
+	local snapPos = Vector3.new(
+		root.Position.X + fwd.X * cfg.BallForwardSnap + right.X * (sideSign * cfg.BallSideSnap),
+		Config.Ball.Radius + 0.04,
+		root.Position.Z + fwd.Z * cfg.BallForwardSnap + right.Z * (sideSign * cfg.BallSideSnap)
+	)
+	local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.05
+	local limitZ = (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.05
+	snapPos = Vector3.new(math.clamp(snapPos.X, -limitX, limitX), snapPos.Y, math.clamp(snapPos.Z, -limitZ, limitZ))
+	self.Ball.CFrame = CFrame.new(snapPos) * self.Ball.CFrame.Rotation
+	self.KickBurst:Emit(5)
 end
 
 function BallController:evaluateAerialKick(player: Player, root: BasePart): (string?, boolean)
@@ -568,8 +587,6 @@ local function applyGoalNetCatch(pos: Vector3, vel: Vector3, dt: number): Vector
 	return vel
 end
 
--- Anti-tunneling pitch-line rebound safety: keeps the ball strictly inside the actual
--- pitch lines while leaving both goal mouths completely open for scoring.
 local function enforcePitchLineBounds(ball: Part, pos: Vector3, vel: Vector3): (Vector3, Vector3)
 	local r = Config.Ball.Radius
 	local limitX = (Config.Pitch.Width / 2) - r + 0.15
@@ -581,7 +598,6 @@ local function enforcePitchLineBounds(ball: Part, pos: Vector3, vel: Vector3): (
 	local newVel = vel
 	local bounced = false
 
-	-- Left / Right touchline bounds
 	if newPos.X < -limitX then
 		newPos = Vector3.new(-limitX, newPos.Y, newPos.Z)
 		newVel = Vector3.new(math.abs(newVel.X) * 0.72, newVel.Y, newVel.Z)
@@ -592,7 +608,6 @@ local function enforcePitchLineBounds(ball: Part, pos: Vector3, vel: Vector3): (
 		bounced = true
 	end
 
-	-- Goal-line bounds (allow passage into the goal mouth & goal net)
 	local inGoalOpening = (math.abs(newPos.X) <= (goalHalfW - r * 0.35)) and (newPos.Y <= (goalH - r * 0.25))
 	local insideNetVolume = (math.abs(newPos.Z) > (Config.Pitch.Length / 2))
 		and (math.abs(newPos.X) <= (goalHalfW + 1.8))
@@ -718,7 +733,8 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 			or animState == "NormalShot"
 			or animState == "CurveShot"
 			or animState == "PowerShot"
-			or animState == "RainbowFlick"
+			or animState == "FlickUp"
+			or animState == "DribbleMove"
 
 		local delta = pos - root.Position
 		local flatDelta = Vector3.new(delta.X, 0, delta.Z)

@@ -3,7 +3,8 @@
 -- Scaled for ~6.8-stud lean athletic footballers with deliberate, readable
 -- game pace (time-scaled ball speed + gravity + drag so shots travel slower
 -- without losing any range or height), generous high-speed ball trapping up
--- to a power-shot cap, ground through-ball curve, and mouse-pitch elevation.
+-- to a power-shot cap, flick-up & dribble moves, ground through-ball curve,
+-- and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -80,7 +81,7 @@ local Config = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
 		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
-		GravityScale = 0.08, -- 0.15 * 0.72^2 preserves full shot distance & loft
+		GravityScale = 0.08,
 		AirDrag = 0.044,
 		GroundDrag = 0.48,
 		MagnusStrength = 0.50,
@@ -88,9 +89,6 @@ local Config = {
 		SpinDecayAir = 0.16,
 		SpinDecayGround = 0.25,
 
-		-- Responsive high-speed ball gathering up to a realistic cap (80 studs/s):
-		-- Cleanly traps fast passes & mid-power strikes, while full power shots (82-112)
-		-- and rocket through balls still deflect instead of magnet-sticking.
 		ClaimRange = 6.0,
 		ClaimMaxHeight = 4.2,
 		ClaimMaxSpeed = 80,
@@ -116,7 +114,7 @@ local Config = {
 		ChargeExponent = 1.25,
 	},
 
-	-- Shooting and skill tuning (speeds scaled ~0.72x to pair with GravityScale = 0.08).
+	-- Shooting, flick-up, and dribble move tuning.
 	-- Elevation (Y component) is driven by mouse look (aimUnit.Y) rather than charge power.
 	Actions = {
 		ChargeFillTime = 1.15,
@@ -138,7 +136,7 @@ local Config = {
 			MinPower = 50,
 			MaxPower = 78,
 			BaseLift = 0.15,
-			SpinAmount = 19, -- Scaled by 0.72x so total bend over flight stays identical
+			SpinAmount = 19,
 			CounterAimOffset = 0.12,
 			Cooldown = 0.42,
 		},
@@ -153,13 +151,22 @@ local Config = {
 			Cooldown = 0.50,
 		},
 
-		RainbowFlick = {
+		FlickUp = {
 			Range = 7.4,
 			MaxGroundBallY = 3.4,
-			UpwardVelocity = 10.5,
-			ForwardVelocity = 14.5,
-			Backspin = 9,
-			Cooldown = 0.60,
+			UpwardVelocity = 11.2,
+			ForwardVelocity = 9.0,
+			Backspin = 6,
+			Cooldown = 0.55,
+		},
+
+		DribbleMove = {
+			SideBurstSpeed = 24,
+			ForwardBurstSpeed = 16,
+			Duration = 0.24,
+			Cooldown = 0.38,
+			BallSideSnap = 1.15,
+			BallForwardSnap = 2.35,
 		},
 
 		Volley = {
@@ -245,7 +252,7 @@ local Config = {
 	},
 
 	Tracer = {
-		PreviewDuration = 0.76, -- Extended to match the ~0.72x ball speed so preview length stays identical
+		PreviewDuration = 0.76,
 		SegmentCount = 20,
 		Thickness = 0.22,
 		StartTransparency = 0,

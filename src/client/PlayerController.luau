@@ -2,9 +2,10 @@
 -- Agile arcade football player movement with snappy 180-degree pivots,
 -- stamina/sprint, zero-lag leading-foot ball possession (clamped cleanly inside
 -- pitch lines while allowing walk-ins through the goal mouth), Q/E curve toggles,
--- LMB+RMB Power Shot, power-meter-driven trajectory line color gradient,
--- heavy player transparency while charging/shooting, tackles disabled while
--- in possession, true physical ragdoll on launch/impacts, and smooth recovery.
+-- LMB+RMB Power Shot, Flick-Up (V), lateral/forward Dribble Moves (Z / X),
+-- power-meter-driven trajectory line color gradient, heavy player transparency
+-- while charging/shooting, tackles disabled while in possession, true physical
+-- ragdoll on launch/impacts, and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -144,6 +145,8 @@ function PlayerController.new(remotes: {
 	self.StateEndTime = 0
 	self.ActionCooldownUntil = 0
 	self.SlideDir = Vector3.new(0, 0, -1)
+	self.DribbleMoveVel = Vector3.zero
+	self.DribbleMoveUntil = 0
 	self.LaunchStartTime = 0
 	self.LastSlideFleckTime = 0
 
@@ -188,6 +191,8 @@ function PlayerController:resetLocalState()
 		RagdollUtil.setRagdoll(self.Character, false)
 	end
 	self.CurrentVel = Vector3.zero
+	self.DribbleMoveVel = Vector3.zero
+	self.DribbleMoveUntil = 0
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.State = "Free"
 	self.IsChargingShot = false
@@ -499,6 +504,31 @@ function PlayerController:_releaseShot()
 	end
 end
 
+function PlayerController:_triggerDribbleMove(sideSign: number, now: number)
+	if not self.Root or not self.Humanoid then
+		return
+	end
+	local cfg = Config.Actions.DribbleMove
+	local fwd = ShotPhysics.flatUnit(self.CameraController:getPlanarForward())
+	local right = Vector3.new(-fwd.Z, 0, fwd.X)
+	local burstDir = (fwd * cfg.ForwardBurstSpeed + right * (sideSign * cfg.SideBurstSpeed))
+	local moveUnit = if burstDir.Magnitude > 0.01 then burstDir.Unit else fwd
+
+	self.FacingDir = rotateYawToward(self.FacingDir, moveUnit, 100, 0.25)
+	self.CurrentVel = moveUnit * math.max(cfg.SideBurstSpeed * 0.85, 18)
+	self.DribbleMoveVel = moveUnit * cfg.SideBurstSpeed
+	self.DribbleMoveUntil = now + cfg.Duration
+	self.ActionCooldownUntil = now + cfg.Cooldown
+	self.DribblePhase += 1.6
+
+	self.Root.AssemblyLinearVelocity = Vector3.new(self.DribbleMoveVel.X, self.Root.AssemblyLinearVelocity.Y, self.DribbleMoveVel.Z)
+	self:_emitFootVFX("GrassFlecks", 7)
+	self.Remotes.Action:FireServer("DribbleMove", {
+		aimDir = fwd,
+		sideSign = sideSign,
+	})
+end
+
 function PlayerController:_bindInputs()
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 		if gameProcessed then
@@ -543,16 +573,6 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		if InputConfig.matchesInput("TestLaunch", input) then
-			if self.State == "Free" or self.State == "Action" then
-				self.LocalReleaseLockUntil = os.clock() + 0.5
-				self.Remotes.Action:FireServer("TestLaunch", { aimDir = self.FacingDir })
-				self:triggerLaunch(-self.FacingDir)
-				self.HUD:showBanner("RAGDOLL LAUNCHED!", "Miss")
-			end
-			return
-		end
-
 		local now = os.clock()
 
 		if InputConfig.matchesInput("PowerShotMod", input) then
@@ -589,7 +609,8 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		if InputConfig.matchesInput("RainbowFlick", input) then
+		-- Flick-Up (V): pops ball upward & slightly forward for air traps or volleys
+		if InputConfig.matchesInput("FlickUp", input) then
 			if now < self.ActionCooldownUntil then
 				return
 			end
@@ -597,11 +618,23 @@ function PlayerController:_bindInputs()
 			self.FacingDir = aimDir
 			self.LocalReleaseLockUntil = now + 0.35
 			self.State = "Action"
-			self.StateEndTime = now + 0.36
-			self.ActionCooldownUntil = now + Config.Actions.RainbowFlick.Cooldown
-			self:_setAnim("RainbowFlick", 0)
-			self.Remotes.Action:FireServer("RainbowFlick", { aimDir = aimDir })
+			self.StateEndTime = now + 0.34
+			self.ActionCooldownUntil = now + Config.Actions.FlickUp.Cooldown
+			self:_setAnim("FlickUp", 0)
+			self:_emitFootVFX("GrassFlecks", 6)
+			self.Remotes.Action:FireServer("FlickUp", { aimDir = aimDir })
 			return
+		end
+
+		-- Dribble Moves (Z / X): quick lateral/diagonal cuts while holding the ball
+		if hasBall and now >= self.ActionCooldownUntil then
+			if InputConfig.matchesInput("DribbleLeft", input) then
+				self:_triggerDribbleMove(-1, now)
+				return
+			elseif InputConfig.matchesInput("DribbleRight", input) then
+				self:_triggerDribbleMove(1, now)
+				return
+			end
 		end
 
 		-- Disable standing & slide tackles whenever the player already has the ball
@@ -801,52 +834,61 @@ function PlayerController:update(dt: number)
 			self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + Config.Movement.StaminaRegenPerSec * dt)
 		end
 
-		local targetSpeed = if isSprinting then Config.Movement.SprintSpeed else Config.Movement.WalkSpeed
-		if hasBall then
-			targetSpeed *= Config.Movement.DribbleSpeedMultiplier
-		end
-		if self.IsChargingShot then
-			targetSpeed *= 0.76
-		end
-
-		local targetVel = moveDir * targetSpeed
-		local rate = Config.Movement.Deceleration
-
-		if moveDir.Magnitude > 0.1 then
-			local curSpeed = self.CurrentVel.Magnitude
-			local turnDot = if curSpeed > 1.0 then self.CurrentVel.Unit:Dot(moveDir) else 1.0
-
-			if curSpeed > 1.0 and turnDot < 0.55 then
-				local cutSeverity = (0.55 - turnDot) / 1.55
-				self.CurrentVel *= math.exp(-(16 + cutSeverity * 24) * dt)
+		if now < self.DribbleMoveUntil then
+			local remainBurst = math.max(0, (self.DribbleMoveUntil - now) / math.max(Config.Actions.DribbleMove.Duration, 0.05))
+			local burstVel = self.DribbleMoveVel * (0.45 + 0.55 * remainBurst)
+			self.CurrentVel = burstVel
+			hum.WalkSpeed = burstVel.Magnitude
+			hum:Move(burstVel.Unit, false)
+			root.AssemblyLinearVelocity = Vector3.new(burstVel.X, root.AssemblyLinearVelocity.Y, burstVel.Z)
+		else
+			local targetSpeed = if isSprinting then Config.Movement.SprintSpeed else Config.Movement.WalkSpeed
+			if hasBall then
+				targetSpeed *= Config.Movement.DribbleSpeedMultiplier
+			end
+			if self.IsChargingShot then
+				targetSpeed *= 0.76
 			end
 
-			rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 2.2 else 1.0)
-		end
+			local targetVel = moveDir * targetSpeed
+			local rate = Config.Movement.Deceleration
 
-		local diff = targetVel - self.CurrentVel
-		local maxStep = rate * dt
-		if diff.Magnitude <= maxStep then
-			self.CurrentVel = targetVel
-		else
-			self.CurrentVel += diff.Unit * maxStep
-		end
+			if moveDir.Magnitude > 0.1 then
+				local curSpeed = self.CurrentVel.Magnitude
+				local turnDot = if curSpeed > 1.0 then self.CurrentVel.Unit:Dot(moveDir) else 1.0
 
-		local speed = self.CurrentVel.Magnitude
-		if speed > 0.3 then
-			hum.WalkSpeed = speed
-			hum:Move(self.CurrentVel.Unit, false)
-			local desiredFace = if self.IsChargingShot
-				then self.CameraController:getPlanarForward()
-				elseif moveDir.Magnitude > 0.1 then moveDir
-				else self.CurrentVel.Unit
-			self.FacingDir = rotateYawToward(self.FacingDir, desiredFace, Config.Movement.TurnResponsiveness, dt)
-		else
-			hum.WalkSpeed = Config.Movement.WalkSpeed
-			hum:Move(Vector3.zero, false)
-			if self.IsChargingShot or hasBall then
-				local camFwd = self.CameraController:getPlanarForward()
-				self.FacingDir = rotateYawToward(self.FacingDir, camFwd, 20, dt)
+				if curSpeed > 1.0 and turnDot < 0.55 then
+					local cutSeverity = (0.55 - turnDot) / 1.55
+					self.CurrentVel *= math.exp(-(16 + cutSeverity * 24) * dt)
+				end
+
+				rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 2.2 else 1.0)
+			end
+
+			local diff = targetVel - self.CurrentVel
+			local maxStep = rate * dt
+			if diff.Magnitude <= maxStep then
+				self.CurrentVel = targetVel
+			else
+				self.CurrentVel += diff.Unit * maxStep
+			end
+
+			local speed = self.CurrentVel.Magnitude
+			if speed > 0.3 then
+				hum.WalkSpeed = speed
+				hum:Move(self.CurrentVel.Unit, false)
+				local desiredFace = if self.IsChargingShot
+					then self.CameraController:getPlanarForward()
+					elseif moveDir.Magnitude > 0.1 then moveDir
+					else self.CurrentVel.Unit
+				self.FacingDir = rotateYawToward(self.FacingDir, desiredFace, Config.Movement.TurnResponsiveness, dt)
+			else
+				hum.WalkSpeed = Config.Movement.WalkSpeed
+				hum:Move(Vector3.zero, false)
+				if self.IsChargingShot or hasBall then
+					local camFwd = self.CameraController:getPlanarForward()
+					self.FacingDir = rotateYawToward(self.FacingDir, camFwd, 20, dt)
+				end
 			end
 		end
 	else

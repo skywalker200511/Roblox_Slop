@@ -220,15 +220,19 @@ actionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 				broadcastFeedback(if curveSign < 0 then "CURVE LEFT!" else "CURVE RIGHT!", "Info")
 			end
 		end
-	elseif actionName == "RainbowFlick" then
-		local ok, reason = ballController:performRainbowFlick(player, root, aimDir)
+	elseif actionName == "FlickUp" then
+		local ok, reason = ballController:performFlickUp(player, root, aimDir)
 		if ok then
-			broadcastFeedback("RAINBOW FLICK!", "Accent")
+			broadcastFeedback("FLICK UP!", "Accent")
 		elseif reason then
 			feedbackRemote:FireClient(player, { text = reason, style = "Info" })
 		end
+	elseif actionName == "DribbleMove" then
+		if ballController.Owner == player then
+			local sideSign = if typeof(data.sideSign) == "number" then math.clamp(data.sideSign, -1, 1) else 1
+			ballController:performDribbleMoveTouch(player, root, aimDir, sideSign)
+		end
 	elseif actionName == "StandingTackle" then
-		-- Authoritatively block tackles when the player already owns the ball
 		if ballController.Owner == player then
 			return
 		end
@@ -238,7 +242,6 @@ actionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 			ballController:dispossess(aimDir, Config.Actions.StandingTackle.PokePower, Config.Actions.StandingTackle.Lift, "BALL STOLEN!", "Info")
 		end
 	elseif actionName == "SlideTackle" then
-		-- Authoritatively block slide tackles when the player already owns the ball
 		if ballController.Owner == player then
 			return
 		end
