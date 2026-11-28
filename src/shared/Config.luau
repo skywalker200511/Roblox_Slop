@@ -1,8 +1,9 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Scaled for ~6.8-stud lean athletic footballers, balanced GK, subtle upward
--- error on blasts, Ctrl camera lock toggle, airborne skill pops, dummy ball
--- possession for tackle practice, and straight end-fading trajectory line.
+-- Scaled for ~6.8-stud lean athletic footballers, balanced GK, mouse-pitch-
+-- controlled elevation (decoupled from power meter), upward-biased ShotError,
+-- Ctrl camera lock toggle, airborne skill pops, dummy ball possession, and
+-- straight end-fading trajectory line.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -104,22 +105,26 @@ local Config = {
 		PowerMinDeg = 2.4,
 		PowerMaxDeg = 8.4,
 		AerialDeg = 3.0,
-		VerticalRatio = 0.42, -- Subtle vertical spread so shots only lift slightly upward
-		UpwardBias = 0.48, -- Gentle upward bias on vertical error (not a huge sky-rocket)
+		VerticalRatio = 0.42,
+		UpwardBias = 0.48,
 		SprintPenaltyDeg = 1.25,
 		ChargeExponent = 1.25,
 	},
 
-	-- Shooting and skill tuning
+	-- Shooting and skill tuning.
+	-- Elevation (Y component) is driven by mouse look (aimUnit.Y) rather than charge power!
 	Actions = {
 		ChargeFillTime = 1.05,
+		GroundAimPitchDeg = -6, -- Looking at or below this pitch keeps shots rolling/skimming on the turf
+		MaxAimPitchDeg = 28, -- Looking up toward this pitch lifts shots smoothly into the air
+		MinElevation = 0.0, -- Grounded / turf-skimming elevation when aiming downward
+		MaxElevation = 0.46, -- High lofted arc when aiming upward with mouse
 
 		NormalShot = {
 			Range = 8.4,
 			MinPower = 76,
 			MaxPower = 118,
-			BaseLift = 0.23,
-			ChargeLiftBonus = 0.08,
+			BaseLift = 0.14,
 			Cooldown = 0.34,
 		},
 
@@ -127,8 +132,7 @@ local Config = {
 			Range = 8.6,
 			MinPower = 70,
 			MaxPower = 106,
-			BaseLift = 0.23,
-			ChargeLiftBonus = 0.08,
+			BaseLift = 0.15,
 			SpinAmount = 21,
 			CounterAimOffset = 0.095,
 			Cooldown = 0.40,
@@ -138,8 +142,7 @@ local Config = {
 			Range = 8.8,
 			MinPower = 112,
 			MaxPower = 154,
-			BaseLift = 0.15,
-			ChargeLiftBonus = 0.06,
+			BaseLift = 0.10,
 			SpinAmount = 13,
 			CounterAimOffset = 0.05,
 			Cooldown = 0.48,
@@ -148,7 +151,7 @@ local Config = {
 		RainbowFlick = {
 			Range = 7.4,
 			MaxGroundBallY = 3.4,
-			UpwardVelocity = 14.5, -- Crisp lob over the head without floating into orbit at 0.15 gravity
+			UpwardVelocity = 14.5,
 			ForwardVelocity = 20,
 			Backspin = 12,
 			Cooldown = 0.60,
@@ -156,20 +159,20 @@ local Config = {
 
 		Volley = {
 			Range = 11.2,
-			MinBallY = 1.7, -- Accessible height for skill-lifted & lofted balls
+			MinBallY = 1.7,
 			MaxBallY = 11.5,
 			MinPower = 86,
 			MaxPower = 124,
-			Lift = 0.16,
+			Lift = 0.14,
 			RecoveryTime = 0.38,
 		},
 
 		BicycleKick = {
 			Range = 12.2,
-			MinBallY = 2.8, -- Easier to trigger off Rainbow Flick / lofted balls
+			MinBallY = 2.8,
 			MaxBallY = 13.5,
 			Power = 132,
-			Lift = 0.18,
+			Lift = 0.16,
 			RecoveryTime = 0.68,
 		},
 
@@ -203,7 +206,6 @@ local Config = {
 		},
 	},
 
-	-- Practice tackle opponent dummy (can now receive passes & hold the ball for tackle testing)
 	Opponent = {
 		HomePosition = Vector3.new(26, 3.65, -48),
 		ClaimRange = 5.6,
@@ -220,7 +222,6 @@ local Config = {
 		ReturnSpeed = 18,
 	},
 
-	-- Goalkeeper tuning (guards Away Goal at Z = -190)
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		DiveDistance = 15.0,
@@ -238,7 +239,6 @@ local Config = {
 		GoalResetDelay = 3.0,
 	},
 
-	-- Straight, solid-feeling opaque trajectory line with constant thickness and end-fade
 	Tracer = {
 		PreviewDuration = 0.46,
 		SegmentCount = 18,

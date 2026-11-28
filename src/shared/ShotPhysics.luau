@@ -1,7 +1,7 @@
 --!strict
--- Shared deterministic shot launch, slightly upward-biased power-scaled ShotError
--- calculation, and gliding flight integrator used identically by server kicks
--- (BallController) and the trajectory indicator (PlayerController).
+-- Shared deterministic shot launch, mouse-pitch-controlled elevation (independent
+-- of power bar charge), slightly upward-biased power-scaled ShotError, and
+-- gliding flight integrator used identically by server kicks and the tracer.
 
 local Workspace = game:GetService("Workspace")
 local Config = require(script.Parent.Config)
@@ -25,8 +25,25 @@ function ShotPhysics.computeLaunchOrigin(rootPos: Vector3, cameraAimDir: Vector3
 	)
 end
 
--- Computes the current shot error half-angle (in radians) based on charge power,
--- shot type, and whether the player is sprinting while shooting.
+-- Maps mouse vertical look pitch (aimUnit.Y) into shot elevation loft.
+-- Looking down stays on/near the ground (0 elevation); looking up raises elevation smoothly.
+local function computeMouseElevation(aimUnit: Vector3, fallbackBaseLift: number): number
+	local pitchDeg = math.deg(math.asin(math.clamp(aimUnit.Y, -0.99, 0.99)))
+	local lowDeg = Config.Actions.GroundAimPitchDeg or -6
+	local highDeg = Config.Actions.MaxAimPitchDeg or 28
+	local minElev = Config.Actions.MinElevation or 0.0
+	local maxElev = Config.Actions.MaxElevation or 0.46
+
+	if pitchDeg <= lowDeg then
+		return minElev
+	end
+
+	local span = math.max(highDeg - lowDeg, 1)
+	local upAlpha = math.clamp((pitchDeg - lowDeg) / span, 0, 1)
+	local base = math.max(minElev, fallbackBaseLift * 0.45)
+	return base + (maxElev - base) * upAlpha
+end
+
 function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string, moveSpeed: number?): number
 	local errCfg = Config.ShotError
 	if not errCfg or not errCfg.Enabled then
@@ -56,8 +73,6 @@ function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string,
 	return math.rad(deg)
 end
 
--- Applies horizontal left/right spread + a gentle upward nudge on vertical error
--- so high-power blasts drift sideways and lift slightly rather than skying wildly.
 function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector3
 	if errorRad <= 0.0005 or velocity.Magnitude < 0.1 then
 		return velocity
@@ -70,7 +85,7 @@ function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector
 	local yawSample = math.random() - math.random()
 	local yawOffset = yawSample * errorRad
 
-	local rawVert = math.random() - math.random() -- [-1, 1]
+	local rawVert = math.random() - math.random()
 	local bias = math.clamp(errCfg.UpwardBias or 0.48, 0, 0.9)
 	local biasedVert = math.clamp(rawVert + bias * 0.65, -1, 1.1)
 	local pitchOffset = biasedVert * errorRad * (errCfg.VerticalRatio or 0.42)
@@ -83,13 +98,16 @@ function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector
 	end
 
 	local deviatedDir = (CFrame.fromAxisAngle(Vector3.yAxis, yawOffset) * CFrame.fromAxisAngle(rightAxis, pitchOffset)):VectorToWorldSpace(dir)
-	if deviatedDir.Y < 0.04 then
-		deviatedDir = Vector3.new(deviatedDir.X, 0.04, deviatedDir.Z).Unit
+	-- Preserve grounded shots when aiming downward; keep positive floor only on lifted shots
+	local minY = if math.abs(dir.Y) < 0.015 then -0.02 else 0.03
+	if deviatedDir.Y < minY then
+		deviatedDir = Vector3.new(deviatedDir.X, minY, deviatedDir.Z).Unit
 	end
 
 	return deviatedDir.Unit * speed
 end
 
+-- Computes launch velocity and spin vector where power sets speed and mouse pitch sets elevation.
 function ShotPhysics.computeShot(
 	cameraAimDir: Vector3,
 	chargeAlpha: number,
@@ -100,54 +118,52 @@ function ShotPhysics.computeShot(
 	local aimUnit = if cameraAimDir.Magnitude > 0.001 then cameraAimDir.Unit else Vector3.new(0, 0, -1)
 	local flatAim = ShotPhysics.flatUnit(aimUnit)
 
-	local pitchAdjust = (aimUnit.Y + 0.14) * 0.86
-
 	if shotKind == "PowerShot" then
 		local cfg = Config.Actions.PowerShot
 		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
-		local lift = math.clamp(cfg.BaseLift + cfg.ChargeLiftBonus * t + pitchAdjust * 0.8, 0.04, 0.46)
+		local elev = computeMouseElevation(aimUnit, cfg.BaseLift)
 
 		if curveSign ~= 0 then
 			local sign = if curveSign > 0 then 1 else -1
 			local rightVec = Vector3.new(-flatAim.Z, 0, flatAim.X)
 			local startFlat = ShotPhysics.flatUnit(flatAim - rightVec * (sign * cfg.CounterAimOffset))
-			local launchDir = (startFlat + Vector3.new(0, lift, 0)).Unit
+			local launchDir = (startFlat + Vector3.new(0, elev, 0)).Unit
 			local spinY = -sign * (cfg.SpinAmount * (0.85 + 0.25 * t))
 			return launchDir * power, Vector3.new(0, spinY, 0)
 		end
 
-		local launchDir = (flatAim + Vector3.new(0, lift, 0)).Unit
+		local launchDir = (flatAim + Vector3.new(0, elev, 0)).Unit
 		return launchDir * power, Vector3.zero
 	elseif shotKind == "CurveShot" and curveSign ~= 0 then
 		local cfg = Config.Actions.CurveShot
 		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
-		local lift = math.clamp(cfg.BaseLift + cfg.ChargeLiftBonus * t + pitchAdjust, 0.06, 0.56)
+		local elev = computeMouseElevation(aimUnit, cfg.BaseLift)
 
 		local sign = if curveSign > 0 then 1 else -1
 		local rightVec = Vector3.new(-flatAim.Z, 0, flatAim.X)
 		local startFlat = ShotPhysics.flatUnit(flatAim - rightVec * (sign * cfg.CounterAimOffset))
-		local launchDir = (startFlat + Vector3.new(0, lift, 0)).Unit
+		local launchDir = (startFlat + Vector3.new(0, elev, 0)).Unit
 
 		local spinY = -sign * (cfg.SpinAmount * (0.82 + 0.28 * t))
 		return launchDir * power, Vector3.new(0, spinY, 0)
 	elseif shotKind == "BicycleKick" then
 		local cfg = Config.Actions.BicycleKick
-		local lift = math.clamp(cfg.Lift + pitchAdjust * 0.6, 0.06, 0.44)
-		local launchDir = (flatAim + Vector3.new(0, lift, 0)).Unit
+		local elev = math.max(0.14, computeMouseElevation(aimUnit, cfg.Lift))
+		local launchDir = (flatAim + Vector3.new(0, elev, 0)).Unit
 		local rightAxis = flatAim:Cross(Vector3.yAxis)
 		return launchDir * cfg.Power, rightAxis * 14
 	elseif shotKind == "Volley" then
 		local cfg = Config.Actions.Volley
 		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
-		local lift = math.clamp(cfg.Lift + pitchAdjust * 0.72, 0.05, 0.46)
-		local launchDir = (flatAim + Vector3.new(0, lift, 0)).Unit
+		local elev = math.max(0.08, computeMouseElevation(aimUnit, cfg.Lift))
+		local launchDir = (flatAim + Vector3.new(0, elev, 0)).Unit
 		local rightAxis = flatAim:Cross(Vector3.yAxis)
 		return launchDir * power, rightAxis * 10
 	else
 		local cfg = Config.Actions.NormalShot
 		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
-		local lift = math.clamp(cfg.BaseLift + cfg.ChargeLiftBonus * t + pitchAdjust, 0.05, 0.54)
-		local launchDir = (flatAim + Vector3.new(0, lift, 0)).Unit
+		local elev = computeMouseElevation(aimUnit, cfg.BaseLift)
+		local launchDir = (flatAim + Vector3.new(0, elev, 0)).Unit
 		return launchDir * power, Vector3.zero
 	end
 end
