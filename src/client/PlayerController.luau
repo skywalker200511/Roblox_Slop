@@ -318,6 +318,10 @@ function PlayerController:_setAnim(animState: string, animDir: number?)
 	if not char then
 		return
 	end
+	-- Never let a finishing action's Idle reset overwrite an active Goal celebration
+	if animState == "Idle" and char:GetAttribute("AnimState") == "Celebrate" then
+		return
+	end
 	local nowServer = workspace:GetServerTimeNow()
 	char:SetAttribute("AnimState", animState)
 	char:SetAttribute("AnimStartTime", nowServer)
@@ -566,7 +570,6 @@ function PlayerController:_tryJump(now: number)
 	self.VerticalVel = Config.Movement.JumpVelocity or 24
 	self:_emitFootVFX("DustPuff", 5)
 
-	-- Jumping while holding the ball releases possession cleanly onto the turf
 	local ball = Workspace:FindFirstChild("Football") :: BasePart?
 	if self:_hasPossession(ball) then
 		self.LocalReleaseLockUntil = now + 0.65
@@ -603,12 +606,10 @@ function PlayerController:_bindInputs()
 			self.HUD:toggleHelp()
 			return
 		elseif InputConfig.matchesInput("ToggleCamera", input) then
-			local mode = self.CameraController:toggleViewMode()
-			self.HUD:showBanner("VIEW: " .. string.upper(mode), "Info")
+			self.CameraController:toggleViewMode()
 			return
 		elseif InputConfig.matchesInput("ToggleMouseLock", input) then
-			local locked = self.CameraController:toggleMouseLock()
-			self.HUD:showBanner(if locked then "MOUSE LOCKED" else "CURSOR FREE (CTRL)", "Info")
+			self.CameraController:toggleMouseLock()
 			return
 		elseif InputConfig.matchesInput("ResetPlay", input) then
 			self:resetLocalState()

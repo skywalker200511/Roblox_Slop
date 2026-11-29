@@ -5,7 +5,7 @@
 -- 3. Spawns connected mannequin footballers (offset cleanly for multiplayer),
 --    32-panel ball, reactive goalkeeper, and practice tackle opponent
 -- 4. Drives physics, possession, jump ball drop, Normal/Curve/Power Shots,
---    tackles (disabled in possession), keeper, opponent, and scoring
+--    tackles (disabled in possession), keeper, opponent, and Goal-only celebration notifications
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -47,18 +47,20 @@ local ResetCameraRemote = makeRemote("ResetCamera")
 
 local pitchRefs = PitchBuilder.build()
 
-local function sendFeedback(text: string, style: string?)
-	FeedbackRemote:FireAllClients(text, style or "Info")
+-- Only Goal notifications are shown on screen; all other gameplay callouts are suppressed
+local function noOpFeedback(_text: string, _style: string?) end
+
+local function sendGoalFeedback(text: string)
+	FeedbackRemote:FireAllClients(text, "Goal")
 end
 
 local function triggerPlayerLaunch(player: Player, impulseDir: Vector3)
 	LaunchPlayerRemote:FireClient(player, impulseDir)
-	sendFeedback("LAUNCHED!", "Miss")
 end
 
-local ballController = BallController.new(sendFeedback, triggerPlayerLaunch)
-local gkController = GoalkeeperController.new(ballController, sendFeedback)
-local opponentController = OpponentController.new(sendFeedback)
+local ballController = BallController.new(noOpFeedback, triggerPlayerLaunch)
+local gkController = GoalkeeperController.new(ballController, noOpFeedback)
+local opponentController = OpponentController.new(noOpFeedback)
 
 local activeSlides: { [Player]: { endTime: number, dir: Vector3, hitBall: boolean, hitOpponent: boolean } } = {}
 
@@ -94,7 +96,7 @@ local goalManager = GoalManager.new(
 	gkController,
 	function(scoringSide: string, homeScore: number, awayScore: number)
 		ScoreUpdateRemote:FireAllClients(homeScore, awayScore, goalManager:formatTimer())
-		sendFeedback(if scoringSide == "Home" then "GOAL!" else "OWN GOAL!", "Goal")
+		sendGoalFeedback(if scoringSide == "Home" then "GOAL!" else "OWN GOAL!")
 
 		for _, player in Players:GetPlayers() do
 			local char = player.Character
@@ -104,7 +106,7 @@ local goalManager = GoalManager.new(
 			end
 		end
 	end,
-	sendFeedback,
+	noOpFeedback,
 	resetPlay
 )
 
@@ -198,7 +200,6 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	elseif actionName == "ResetPlay" then
 		goalManager.GoalLock = false
 		resetPlay()
-		sendFeedback("KICKOFF RESET", "Info")
 		return
 	elseif actionName == "DropBall" then
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else Vector3.zero
@@ -227,21 +228,9 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		local curveSign = if typeof(data.curveSign) == "number" then math.clamp(math.round(data.curveSign), -1, 1) else 0
 		local isPowerShot = data.isPowerShot == true
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
-		local ok, shotKind = ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin)
-		if ok then
-			if shotKind == "PowerShot" then
-				sendFeedback(if curveSign ~= 0 then "POWER CURVE!" else "POWER SHOT!", "Accent")
-			elseif shotKind == "CurveShot" then
-				sendFeedback(if curveSign < 0 then "CURVE LEFT!" else "CURVE RIGHT!", "Info")
-			end
-		end
+		ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin)
 	elseif actionName == "FlickUp" then
-		local ok, reason = ballController:performFlickUp(player, root, aimDir)
-		if ok then
-			sendFeedback("FLICK UP!", "Accent")
-		elseif reason then
-			FeedbackRemote:FireClient(player, reason, "Miss")
-		end
+		ballController:performFlickUp(player, root, aimDir)
 	elseif actionName == "DribbleMove" then
 		if ballController.Owner == player then
 			local sideSign = if typeof(data.sideSign) == "number" then math.clamp(data.sideSign, -1, 1) else 1
@@ -254,9 +243,7 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		local hitOpp = opponentController:tryHitByTackle(root, aimDir, false)
 		local hitBall = ballController:performStandingTackle(player, root, aimDir)
 		if hitOpp and not hitBall and ballController.OpponentHasBall then
-			ballController:dispossess(aimDir, Config.Actions.StandingTackle.PokePower, Config.Actions.StandingTackle.Lift, "BALL STOLEN!", "Info")
-		elseif hitBall and not hitOpp then
-			sendFeedback("POKE TACKLE!", "Info")
+			ballController:dispossess(aimDir, Config.Actions.StandingTackle.PokePower, Config.Actions.StandingTackle.Lift)
 		end
 	elseif actionName == "SlideTackle" then
 		if ballController.Owner == player then
@@ -293,7 +280,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 					if opponentController:tryHitByTackle(root, slide.dir, true) then
 						slide.hitOpponent = true
 						if ballController.OpponentHasBall and not slide.hitBall then
-							ballController:dispossess(slide.dir, Config.Actions.SlideTackle.DeflectPower, Config.Actions.SlideTackle.Lift, "SLIDE STEAL!", "Accent")
+							ballController:dispossess(slide.dir, Config.Actions.SlideTackle.DeflectPower, Config.Actions.SlideTackle.Lift)
 							slide.hitBall = true
 						end
 					end
@@ -301,9 +288,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 				if not slide.hitBall then
 					if ballController:performSlideTackleTouch(player, root, slide.dir) then
 						slide.hitBall = true
-						if not slide.hitOpponent then
-							sendFeedback("SLIDE TACKLE!", "Info")
-						end
 					end
 				end
 			end

@@ -2,7 +2,7 @@
 -- Clean, mellow, non-obstructive Arcade Football HUD:
 -- - Minimal center aiming reticle dot
 -- - Top Scoreboard (Home 0 - 0 Away + Match Timer)
--- - Center Event Banner (GOAL!, POWER SHOT!, SAVE!, TACKLE HIT!, etc.)
+-- - Center Event Banner (GOAL! / OWN GOAL! notifications only)
 -- - Persistent Curve Direction badge (Curve: Off | Curve: Left | Curve: Right)
 -- - Bottom Stamina + Shot / Power Shot meter + Possession / Aerial indicator
 -- - Off-screen Ball Locator & dynamically sized toggleable Control Guide from InputConfig
@@ -15,14 +15,6 @@ local InputConfig = require(ReplicatedStorage.Shared.InputConfig)
 
 local HUDController = {}
 HUDController.__index = HUDController
-
-local STYLE_COLORS: { [string]: Color3 } = {
-	Goal = Color3.fromRGB(242, 198, 48),
-	Save = Color3.fromRGB(96, 186, 238),
-	Accent = Color3.fromRGB(238, 142, 62),
-	Miss = Color3.fromRGB(224, 84, 84),
-	Info = Color3.fromRGB(238, 244, 250),
-}
 
 local function addCorner(inst: Instance, px: number)
 	local c = Instance.new("UICorner")
@@ -100,18 +92,18 @@ function HUDController.new()
 
 	local banner = Instance.new("TextLabel")
 	banner.Name = "FeedbackBanner"
-	banner.Size = UDim2.new(0, 360, 0, 52)
-	banner.Position = UDim2.new(0.5, -180, 0, 76)
-	banner.BackgroundColor3 = Color3.fromRGB(18, 24, 36)
-	banner.BackgroundTransparency = 0.20
+	banner.Size = UDim2.new(0, 380, 0, 62)
+	banner.Position = UDim2.new(0.5, -190, 0, 78)
+	banner.BackgroundColor3 = Color3.fromRGB(16, 22, 34)
+	banner.BackgroundTransparency = 0.14
 	banner.Font = Enum.Font.GothamBlack
-	banner.TextSize = 26
-	banner.TextColor3 = Color3.fromRGB(242, 198, 48)
+	banner.TextSize = 36
+	banner.TextColor3 = Color3.fromRGB(250, 206, 42)
 	banner.Text = ""
 	banner.Visible = false
 	banner.Parent = gui
-	addCorner(banner, 12)
-	addStroke(banner, Color3.fromRGB(255, 255, 255), 0.7)
+	addCorner(banner, 14)
+	addStroke(banner, Color3.fromRGB(250, 206, 42), 0.25, 2.0)
 
 	local bottomPanel = Instance.new("Frame")
 	bottomPanel.Name = "BottomMeters"
@@ -338,13 +330,16 @@ function HUDController:updateScore(homeScore: number, awayScore: number, timerTe
 	self.TimerBadge.Text = timerText
 end
 
+-- Only show Goal notifications (no Save / Post / Shot / Tackle popups)
 function HUDController:showBanner(text: string, style: string?)
-	local color = STYLE_COLORS[style or "Info"] or STYLE_COLORS.Info
+	if style ~= "Goal" then
+		return
+	end
 	self.Banner.Text = text
-	self.Banner.TextColor3 = color
-	self.Banner.TextSize = if style == "Goal" then 34 else 24
+	self.Banner.TextColor3 = Color3.fromRGB(250, 206, 42)
+	self.Banner.TextSize = 36
 	self.Banner.Visible = true
-	self.BannerHideTime = os.clock() + (if style == "Goal" then 2.4 else 1.35)
+	self.BannerHideTime = os.clock() + 2.6
 end
 
 function HUDController:updateMeters(

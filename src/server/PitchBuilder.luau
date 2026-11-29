@@ -5,7 +5,7 @@
 -- - Side stands & lightweight 3D crowd ONLY on the left/right sidelines (open behind both goals)
 -- - Pitch borders & invisible rebound containment walls aligned directly to the actual
 --   pitch lines (with clean cutouts for both goal mouths) so the ball never goes out
--- - Full-height pylon 3D scoreboard behind the Away goal and corner floodlights
+-- - Goal confetti cannons, goal flash lights, corner floodlight strobes, and 3D scoreboard
 
 local Lighting = game:GetService("Lighting")
 local MaterialService = game:GetService("MaterialService")
@@ -19,9 +19,11 @@ local PitchBuilder = {}
 export type PitchRefs = {
 	Root: Folder,
 	AwayGoalLights: { PointLight },
-	AwayGoalEmitter: ParticleEmitter?,
+	AwayGoalEmitters: { ParticleEmitter },
 	HomeGoalLights: { PointLight },
-	HomeGoalEmitter: ParticleEmitter?,
+	HomeGoalEmitters: { ParticleEmitter },
+	StadiumFloodlightLamps: { Part },
+	StadiumFloodlightLights: { PointLight },
 	ScoreTextLabel: TextLabel?,
 	TimerTextLabel: TextLabel?,
 	BannerTextLabel: TextLabel?,
@@ -180,7 +182,7 @@ local function configureLighting()
 	end
 end
 
-local function buildGoal(parent: Instance, name: string, goalZ: number, outwardDir: number): ({ PointLight }, ParticleEmitter?)
+local function buildGoal(parent: Instance, name: string, goalZ: number, outwardDir: number): ({ PointLight }, { ParticleEmitter })
 	local model = Instance.new("Model")
 	model.Name = name
 	pcall(function()
@@ -360,45 +362,69 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 	netAnchor:SetAttribute("Height", height)
 	netAnchor:SetAttribute("Depth", depth)
 
-	local vfxAnchor = makePart({
-		Name = "GoalVFXAnchor",
-		Size = Vector3.new(1, 1, 1),
-		Position = Vector3.new(0, height * 0.65, goalZ + outwardDir * 3.0),
-		Color = Color3.fromRGB(255, 255, 255),
-		Transparency = 1,
-		CanCollide = false,
-		CanQuery = false,
-		CanTouch = false,
-		CastShadow = false,
-		Parent = model,
-	})
+	-- Three celebration confetti cannons across the goal mouth (left, center, right)
+	local emitters: { ParticleEmitter } = {}
+	local confettiPalettes = {
+		ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 212, 42)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(56, 178, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 255, 255)),
+		}),
+		ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 86, 86)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 218, 56)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(76, 224, 148)),
+		}),
+		ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(72, 186, 255)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 168, 48)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 252, 240)),
+		}),
+	}
+	local cannonOffsets = { -halfW * 0.72, 0, halfW * 0.72 }
+	for idx, cx in cannonOffsets do
+		local vfxAnchor = makePart({
+			Name = "GoalConfettiAnchor_" .. tostring(idx),
+			Size = Vector3.new(1, 1, 1),
+			Position = Vector3.new(cx, height * 0.85, goalZ + outwardDir * 2.2),
+			Color = Color3.fromRGB(255, 255, 255),
+			Transparency = 1,
+			CanCollide = false,
+			CanQuery = false,
+			CanTouch = false,
+			CastShadow = false,
+			Parent = model,
+		})
 
-	local emitter = Instance.new("ParticleEmitter")
-	emitter.Name = "GoalBurst"
-	emitter.Enabled = false
-	emitter.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(250, 204, 42)),
-		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(64, 168, 245)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(250, 252, 255)),
-	})
-	emitter.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.75),
-		NumberSequenceKeypoint.new(1, 0.12),
-	})
-	emitter.Lifetime = NumberRange.new(0.85, 1.45)
-	emitter.Speed = NumberRange.new(20, 40)
-	emitter.SpreadAngle = Vector2.new(80, 80)
-	emitter.Acceleration = Vector3.new(0, -30, 0)
-	emitter.Drag = 1.1
-	emitter.Parent = vfxAnchor
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Name = "GoalConfetti"
+		emitter.Enabled = false
+		emitter.Color = confettiPalettes[idx]
+		emitter.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.58),
+			NumberSequenceKeypoint.new(0.7, 0.46),
+			NumberSequenceKeypoint.new(1, 0.16),
+		})
+		emitter.Lifetime = NumberRange.new(1.3, 2.3)
+		emitter.Speed = NumberRange.new(18, 36)
+		emitter.SpreadAngle = Vector2.new(85, 85)
+		emitter.Rotation = NumberRange.new(0, 360)
+		emitter.RotSpeed = NumberRange.new(-260, 260)
+		emitter.Acceleration = Vector3.new(0, -18, 0)
+		emitter.Drag = 1.6
+		emitter.LightEmission = 0.25
+		emitter.Parent = vfxAnchor
+		table.insert(emitters, emitter)
+	end
 
+	-- Goal celebration flash lights along posts & center crossbar
 	local lights: { PointLight } = {}
-	for _, lx in { -halfW, halfW } do
+	for _, lx in { -halfW, 0, halfW } do
 		local lightPart = makePart({
 			Name = "GoalFlashAnchor",
 			Size = Vector3.new(0.5, 0.5, 0.5),
 			Position = Vector3.new(lx, height, goalZ),
-			Color = Color3.fromRGB(250, 212, 72),
+			Color = Color3.fromRGB(255, 218, 72),
 			Transparency = 1,
 			CanCollide = false,
 			CanQuery = false,
@@ -407,17 +433,16 @@ local function buildGoal(parent: Instance, name: string, goalZ: number, outwardD
 			Parent = model,
 		})
 		local light = Instance.new("PointLight")
-		light.Color = Color3.fromRGB(250, 212, 72)
+		light.Color = Color3.fromRGB(255, 218, 72)
 		light.Brightness = 0
-		light.Range = 32
+		light.Range = 55
 		light.Parent = lightPart
 		table.insert(lights, light)
 	end
 
-	return lights, emitter
+	return lights, emitters
 end
 
--- Builds segmented color-blocked boards spanning [spanStart, spanEnd] along either X or Z
 local function buildBoardSegmentSpan(
 	parent: Instance,
 	isSideWall: boolean,
@@ -537,7 +562,6 @@ local function buildTeamDugout(parent: Instance, xPos: number, zCenter: number, 
 	end
 end
 
--- Ultra-lightweight static 3D stylized crowd blocks (placed ONLY on left/right side stands)
 local function addLightweightCrowdRow(
 	parent: Instance,
 	centerCF: CFrame,
@@ -693,7 +717,7 @@ local function buildOutsideEnvironment(parent: Instance, refOffsetX: number, ref
 	end
 end
 
-local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabel?, TextLabel?)
+local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabel?, TextLabel?, { Part }, { PointLight })
 	local stadiumModel = Instance.new("Model")
 	stadiumModel.Name = "Stadium"
 	pcall(function()
@@ -708,8 +732,6 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 	local postHalfThick = Config.Goal.PostThickness * 0.5
 	local lineHalfW = Config.Pitch.LineWidth * 0.5
 
-	-- Pitch border sits right at the outer edge of the actual white pitch lines!
-	-- Inner collision face sits flush at ±(halfW + lineHalfW) and ±(halfL + lineHalfW).
 	local boardHeight = 3.2
 	local boardY = boardHeight / 2
 	local boardThick = 1.4
@@ -719,7 +741,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 	local wallProps = PhysicalProperties.new(1.0, 0.25, 0.72, 1.0, 1.0)
 	local wallHeight = 96
 
-	-- 1. Left & Right Touchline Borders (aligned directly to the touchlines)
+	-- 1. Left & Right Touchline Borders
 	for _, sideSign in { -1, 1 } do
 		local sx = sideSign * borderX
 		buildBoardSegmentSpan(stadiumModel, true, sx, -borderZ, borderZ, 10, boardHeight, wallProps)
@@ -736,7 +758,6 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			Parent = stadiumModel,
 		})
 
-		-- Tall invisible rebound wall directly along the touchline so balls never leave the pitch
 		local sideWall = makePart({
 			Name = "TouchlineContainmentWall",
 			Size = Vector3.new(boardThick, wallHeight, borderZ * 2 + 2),
@@ -750,10 +771,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		sideWall.CustomPhysicalProperties = wallProps
 	end
 
-	-- 2. Away & Home Goal-Line Borders (split cleanly around the goal mouth!)
-	-- Left wing: [-borderX, -(goalHalfW + postHalfThick)]
-	-- Right wing: [+(goalHalfW + postHalfThick), +borderX]
-	-- Plus invisible wall ABOVE the crossbar so high shots rebound back into play!
+	-- 2. Away & Home Goal-Line Borders
 	local wingInnerEdge = goalHalfW + postHalfThick - 0.15
 	local wingSpan = borderX - wingInnerEdge
 	local wingCenterAbs = (borderX + wingInnerEdge) * 0.5
@@ -761,7 +779,6 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 	for _, endSign in { -1, 1 } do
 		local sz = endSign * borderZ
 
-		-- Left & Right visible boards + rails along the goal line
 		buildBoardSegmentSpan(stadiumModel, false, sz, -borderX, -wingInnerEdge, 4, boardHeight, wallProps)
 		buildBoardSegmentSpan(stadiumModel, false, sz, wingInnerEdge, borderX, 4, boardHeight, wallProps)
 
@@ -779,7 +796,6 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				Parent = stadiumModel,
 			})
 
-			-- Tall invisible containment wall along each goal-line wing
 			local wingWall = makePart({
 				Name = "GoalLineWingWall",
 				Size = Vector3.new(wingSpan + 0.6, wallHeight, boardThick),
@@ -793,7 +809,6 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 			wingWall.CustomPhysicalProperties = wallProps
 		end
 
-		-- Invisible containment wall directly ABOVE the crossbar (leaves goal mouth wide open!)
 		local overBottomY = goalH + postHalfThick + 0.05
 		local overHeight = wallHeight - overBottomY
 		local overBarWall = makePart({
@@ -809,7 +824,6 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		overBarWall.CustomPhysicalProperties = wallProps
 	end
 
-	-- Neat corner posts sealing the 4 pitch-line corners
 	for _, sx in { -1, 1 } do
 		for _, sz in { -1, 1 } do
 			makePart({
@@ -826,11 +840,10 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		end
 	end
 
-	-- Sideline team dugouts tucked neatly behind the left touchline border
 	buildTeamDugout(stadiumModel, -(borderX + 4.2), -36, 1)
 	buildTeamDugout(stadiumModel, -(borderX + 4.2), 36, 1)
 
-	-- 3. Side Stands & Fans ONLY on Left & Right Sidelines (NO stands or fans behind either goal!)
+	-- 3. Side Stands & Fans ONLY on Left & Right Sidelines
 	local standBaseX = borderX + 8.5
 	local tierCount = 5
 	local concreteColor = Color3.fromRGB(198, 204, 214)
@@ -870,7 +883,6 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		end
 	end
 
-	-- Concrete stair aisles & side exterior walls + side roof canopies (sidelines only)
 	local outerX = standBaseX + (tierCount * 5.0) + 1.5
 	for _, sign in { -1, 1 } do
 		for zAisle = -150, 150, 75 do
@@ -936,7 +948,9 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 		end
 	end
 
-	-- 4. Corner Floodlight Towers
+	-- 4. Corner Floodlight Towers (strobe on Goal celebration)
+	local floodlightLamps: { Part } = {}
+	local floodlightLights: { PointLight } = {}
 	local towerDistX = outerX + 4
 	local towerDistZ = halfL + 22
 	for _, sx in { -1, 1 } do
@@ -967,7 +981,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				CanTouch = false,
 				Parent = stadiumModel,
 			})
-			makePart({
+			local lamps = makePart({
 				Name = "FloodlightLamps",
 				Size = Vector3.new(13.6, 4.8, 0.4),
 				CFrame = headCF * CFrame.new(0, 0, -1.1),
@@ -978,6 +992,15 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 				CanTouch = false,
 				Parent = stadiumModel,
 			})
+			table.insert(floodlightLamps, lamps)
+
+			local towerLight = Instance.new("PointLight")
+			towerLight.Name = "GoalCelebrationFlash"
+			towerLight.Color = Color3.fromRGB(255, 232, 128)
+			towerLight.Brightness = 0
+			towerLight.Range = 60
+			towerLight.Parent = lamps
+			table.insert(floodlightLights, towerLight)
 		end
 	end
 
@@ -1065,7 +1088,7 @@ local function buildStadiumSurroundings(parent: Instance): (TextLabel?, TextLabe
 
 	buildOutsideEnvironment(parent, outerX, halfL + 22)
 
-	return scoreLabel, timerLabel, bannerLabel
+	return scoreLabel, timerLabel, bannerLabel, floodlightLamps, floodlightLights
 end
 
 function PitchBuilder.clearExistingScene()
@@ -1260,16 +1283,18 @@ function PitchBuilder.build(): PitchRefs
 		})
 	end
 
-	local awayLights, awayEmitter = buildGoal(root, "AwayGoal", Config.Goal.AwayGoalZ, -1)
-	local homeLights, homeEmitter = buildGoal(root, "HomeGoal", Config.Goal.HomeGoalZ, 1)
-	local scoreLabel, timerLabel, bannerLabel = buildStadiumSurroundings(root)
+	local awayLights, awayEmitters = buildGoal(root, "AwayGoal", Config.Goal.AwayGoalZ, -1)
+	local homeLights, homeEmitters = buildGoal(root, "HomeGoal", Config.Goal.HomeGoalZ, 1)
+	local scoreLabel, timerLabel, bannerLabel, floodlightLamps, floodlightLights = buildStadiumSurroundings(root)
 
 	return {
 		Root = root,
 		AwayGoalLights = awayLights,
-		AwayGoalEmitter = awayEmitter,
+		AwayGoalEmitters = awayEmitters,
 		HomeGoalLights = homeLights,
-		HomeGoalEmitter = homeEmitter,
+		HomeGoalEmitters = homeEmitters,
+		StadiumFloodlightLamps = floodlightLamps,
+		StadiumFloodlightLights = floodlightLights,
 		ScoreTextLabel = scoreLabel,
 		TimerTextLabel = timerLabel,
 		BannerTextLabel = bannerLabel,
