@@ -1,8 +1,11 @@
 --!strict
 -- Smooth procedural Motor6D animation engine + ground-locked 2-bone leg IK
 -- foot-planting with realistic brisk stride cadence, underdamped spring-damper
--- upper-body clumsiness on direction changes/starts/stops, and heavy PowerShot
--- follow-through for connected ~6.8-stud mannequin footballer rigs.
+-- upper-body clumsiness on direction changes/starts/stops, multiplayer remote
+-- replication smoothing, heavy PowerShot follow-through, and GK Jump / Catch
+-- poses for connected ~6.8-stud mannequin footballer rigs.
+
+local Players = game:GetService("Players")
 
 local ProceduralAnimator = {}
 ProceduralAnimator.__index = ProceduralAnimator
@@ -146,12 +149,14 @@ function ProceduralAnimator.new(character: Model)
 	self.Joints = {} :: JointMap
 	self.RestC0 = {} :: PoseTable
 	self.CurrentPose = {} :: PoseTable
+	self.JointCount = 0
 	self.WasRagdolled = false
 	self.FeetNeedReset = true
 	self.DribbleTapTimer = 0
 	self.DribbleFootSide = 1
 
 	self.LastRootPos = nil :: Vector3?
+	self.TimeSincePosChange = 0
 	self.SmoothedVel = Vector3.zero
 	self.PrevSmoothedVel = Vector3.zero
 	self.SpringLeanPitch = 0
@@ -163,15 +168,31 @@ function ProceduralAnimator.new(character: Model)
 	self.LeftFoot = makeFootState(-1, Vector3.new(-0.42, ANKLE_GROUND_Y, 0))
 	self.RightFoot = makeFootState(1, Vector3.new(0.42, ANKLE_GROUND_Y, 0))
 
-	for _, desc in character:GetDescendants() do
+	self:_bindJoints()
+	return self
+end
+
+function ProceduralAnimator:_bindJoints()
+	local char = self.Character
+	if not char or not char.Parent then
+		return
+	end
+	local count = 0
+	for _, desc in char:GetDescendants() do
 		if desc:IsA("Motor6D") then
-			self.Joints[desc.Name] = desc
-			self.RestC0[desc.Name] = desc.C0
-			self.CurrentPose[desc.Name] = ZERO_CF
+			if not self.Joints[desc.Name] then
+				self.Joints[desc.Name] = desc
+				self.RestC0[desc.Name] = desc.C0
+				self.CurrentPose[desc.Name] = ZERO_CF
+			end
 		end
 	end
-
-	return self
+	for _, name in JOINT_NAMES do
+		if self.Joints[name] then
+			count += 1
+		end
+	end
+	self.JointCount = count
 end
 
 function ProceduralAnimator:triggerDribbleTap()
@@ -207,7 +228,6 @@ function ProceduralAnimator:_stepFootState(
 	dt: number
 )
 	local isMoving = speed > 1.0
-	-- Brisk, realistic foot cadence even at slower walk/sprint speeds (no slow-mo float)
 	local stepDur = if isMoving
 		then math.clamp(0.185 - speed * 0.0022, 0.125, 0.185)
 		else 0.145
@@ -347,12 +367,10 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 		elseif isSprinting then -14
 		else (-2 - speedNorm * 7)
 
-	-- Strong acceleration/braking/cut impulses create an off-balance lurch
 	local accelPitch = math.clamp(localAccel.Z * 0.26, -16, 16)
 	local targetPitch = math.clamp(baseForwardLean + accelPitch, -28, 16)
 	local targetRoll = math.clamp(-localAccel.X * 0.30, -20, 20)
 
-	-- Underdamped spring-damper: overshoots slightly and settles with natural clumsiness
 	local stiffness = 68
 	local damping = 8.5
 	self.SpringLeanPitchVel += ((targetPitch - self.SpringLeanPitch) * stiffness - self.SpringLeanPitchVel * damping) * dt
@@ -361,7 +379,6 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	self.SpringLeanRollVel += ((targetRoll - self.SpringLeanRoll) * stiffness - self.SpringLeanRollVel * damping) * dt
 	self.SpringLeanRoll = math.clamp(self.SpringLeanRoll + self.SpringLeanRollVel * dt, -26, 26)
 
-	-- Flare arms slightly out for balance on hard starts, stops, and direction cuts
 	local jerkMag = math.clamp((rawAccel.Magnitude - 22) / 55, 0, 1)
 	self.ClumsyFlail += (jerkMag - self.ClumsyFlail) * (1 - math.exp(-10 * dt))
 
@@ -970,6 +987,71 @@ local function buildActionPose(state: string, elapsed: number, animDir: number):
 				},
 			},
 		}, elapsed)
+	elseif state == "GKJump" then
+		return evalSequence({
+			{
+				t = 0.0,
+				pose = {
+					RootJoint = CFrame.new(0, -0.34, 0) * CFrame.Angles(rad(-14), 0, 0),
+					Waist = CFrame.Angles(rad(-8), 0, 0),
+					Neck = CFrame.Angles(rad(18), 0, 0),
+					LeftHip = CFrame.Angles(rad(34), 0, rad(-8)),
+					RightHip = CFrame.Angles(rad(34), 0, rad(8)),
+					LeftKnee = CFrame.Angles(rad(-52), 0, 0),
+					RightKnee = CFrame.Angles(rad(-52), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(86), 0, rad(-20)),
+					RightShoulder = CFrame.Angles(rad(86), 0, rad(20)),
+					LeftElbow = CFrame.Angles(rad(42), 0, 0),
+					RightElbow = CFrame.Angles(rad(42), 0, 0),
+				},
+			},
+			{
+				t = 0.16,
+				pose = {
+					RootJoint = CFrame.new(0, 0.12, 0) * CFrame.Angles(rad(6), 0, rad(-8 * animDir)),
+					Waist = CFrame.Angles(rad(6), 0, rad(-4 * animDir)),
+					Neck = CFrame.Angles(rad(22), 0, 0),
+					LeftHip = CFrame.Angles(rad(14), 0, rad(-6)),
+					RightHip = CFrame.Angles(rad(26), 0, rad(6)),
+					LeftKnee = CFrame.Angles(rad(-32), 0, 0),
+					RightKnee = CFrame.Angles(rad(-48), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(164), 0, rad(-12)),
+					RightShoulder = CFrame.Angles(rad(164), 0, rad(12)),
+					LeftElbow = CFrame.Angles(rad(14), 0, 0),
+					RightElbow = CFrame.Angles(rad(14), 0, 0),
+				},
+			},
+			{
+				t = 0.44,
+				pose = {
+					RootJoint = CFrame.new(0, -0.22, 0) * CFrame.Angles(rad(-8), 0, 0),
+					Waist = CFrame.Angles(rad(-6), 0, 0),
+					LeftHip = CFrame.Angles(rad(24), 0, rad(-6)),
+					RightHip = CFrame.Angles(rad(24), 0, rad(6)),
+					LeftKnee = CFrame.Angles(rad(-36), 0, 0),
+					RightKnee = CFrame.Angles(rad(-36), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(74), 0, rad(-16)),
+					RightShoulder = CFrame.Angles(rad(74), 0, rad(16)),
+					LeftElbow = CFrame.Angles(rad(48), 0, 0),
+					RightElbow = CFrame.Angles(rad(48), 0, 0),
+				},
+			},
+		}, elapsed)
+	elseif state == "GKCatch" then
+		local breathe = math.sin(elapsed * 3.5)
+		return {
+			RootJoint = CFrame.new(0, -0.18 + breathe * 0.02, 0) * CFrame.Angles(rad(-6), 0, 0),
+			Waist = CFrame.Angles(rad(-6), 0, 0),
+			Neck = CFrame.Angles(rad(8), 0, 0),
+			LeftHip = CFrame.Angles(rad(10), 0, rad(-6)),
+			RightHip = CFrame.Angles(rad(10), 0, rad(6)),
+			LeftKnee = CFrame.Angles(rad(-18), 0, 0),
+			RightKnee = CFrame.Angles(rad(-18), 0, 0),
+			LeftShoulder = CFrame.Angles(rad(56), rad(18), rad(-10)),
+			RightShoulder = CFrame.Angles(rad(56), rad(-18), rad(10)),
+			LeftElbow = CFrame.Angles(rad(86), 0, 0),
+			RightElbow = CFrame.Angles(rad(86), 0, 0),
+		}
 	elseif state == "GKLand" then
 		local dir = if animDir ~= 0 then animDir else 1
 		return {
@@ -1030,6 +1112,11 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 		return
 	end
 
+	-- Lazily bind any Motor6D joints that finished replicating after initial spawn
+	if self.JointCount < #JOINT_NAMES then
+		self:_bindJoints()
+	end
+
 	local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not root then
 		return
@@ -1037,27 +1124,46 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 
 	local stepDt = math.clamp(dt, 1 / 240, 0.05)
 	local rootPos = root.Position
+	local localPlayer = Players.LocalPlayer
+	local isLocalChar = (localPlayer ~= nil and localPlayer.Character == char)
 
+	-- Replication-aware horizontal velocity tracking:
+	-- Smoothly bridges ~20Hz network ticks on remote players so their IK steps
+	-- and upper-body spring lean never twitch or stall between replication frames.
 	self.PrevSmoothedVel = self.SmoothedVel
 	if self.LastRootPos == nil then
 		self.LastRootPos = rootPos
+		self.TimeSincePosChange = 0
 		self.SmoothedVel = Vector3.zero
 		self.FeetNeedReset = true
 	else
 		local delta = rootPos - self.LastRootPos
+		local flatDelta = Vector3.new(delta.X, 0, delta.Z)
 		if delta.Magnitude > 8.0 then
 			self.SmoothedVel = Vector3.zero
 			self.PrevSmoothedVel = Vector3.zero
+			self.TimeSincePosChange = 0
 			self.SpringLeanPitch = 0
 			self.SpringLeanPitchVel = 0
 			self.SpringLeanRoll = 0
 			self.SpringLeanRollVel = 0
 			self.ClumsyFlail = 0
 			self.FeetNeedReset = true
+		elseif flatDelta.Magnitude > 0.002 then
+			local sampleDt = math.clamp(self.TimeSincePosChange + stepDt, stepDt, 0.14)
+			local rawHorizVel = flatDelta / sampleDt
+			if rawHorizVel.Magnitude > 48 then
+				rawHorizVel = rawHorizVel.Unit * 48
+			end
+			local velRate = if isLocalChar then 22 else 14
+			self.SmoothedVel = self.SmoothedVel:Lerp(rawHorizVel, 1 - math.exp(-velRate * stepDt))
+			self.TimeSincePosChange = 0
 		else
-			local rawHorizVel = Vector3.new(delta.X, 0, delta.Z) / stepDt
-			local velAlpha = 1 - math.exp(-22 * stepDt)
-			self.SmoothedVel = self.SmoothedVel:Lerp(rawHorizVel, velAlpha)
+			self.TimeSincePosChange += stepDt
+			local stopGrace = if isLocalChar then 0.02 else 0.09
+			if self.TimeSincePosChange >= stopGrace then
+				self.SmoothedVel = self.SmoothedVel:Lerp(Vector3.zero, 1 - math.exp(-16 * stepDt))
+			end
 		end
 		self.LastRootPos = rootPos
 	end

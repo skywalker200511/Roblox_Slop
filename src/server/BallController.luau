@@ -3,7 +3,7 @@
 -- floaty low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
 -- catch damping, anti-tunneling pitch-line rebounds so the ball never goes out,
 -- flick-up & dribble move touches, responsive volley/bicycle detection, and
--- possession handoff.
+-- possession handoff (Player, Practice Opponent, and Goalkeeper catches/steals).
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -124,6 +124,7 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	ball:SetAttribute("OwnerUserId", 0)
 	ball:SetAttribute("IsPossessed", false)
 	ball:SetAttribute("PossessedByOpponent", false)
+	ball:SetAttribute("PossessedByGK", false)
 	ball.Parent = Workspace
 
 	pcall(function()
@@ -196,6 +197,7 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 
 	self.Owner = nil :: Player?
 	self.OpponentHasBall = false
+	self.GKHasBall = false
 	self.PickupLockUntil = 0
 	self.LastDribbleTapTime = 0
 
@@ -235,12 +237,14 @@ function BallController:setOwner(player: Player?)
 	self.Owner = player
 	if player ~= nil then
 		self.OpponentHasBall = false
+		self.GKHasBall = false
 		self.Ball:SetAttribute("PossessedByOpponent", false)
+		self.Ball:SetAttribute("PossessedByGK", false)
 	end
 	self.Ball:SetAttribute("OwnerUserId", if player then player.UserId else 0)
-	self.Ball:SetAttribute("IsPossessed", (player ~= nil) or self.OpponentHasBall)
+	self.Ball:SetAttribute("IsPossessed", (player ~= nil) or self.OpponentHasBall or self.GKHasBall)
 
-	self:_syncGlideForce(player == nil and not self.OpponentHasBall)
+	self:_syncGlideForce(player == nil and not self.OpponentHasBall and not self.GKHasBall)
 
 	pcall(function()
 		self.Ball:SetNetworkOwner(player)
@@ -259,7 +263,9 @@ function BallController:setOpponentPossession(active: boolean)
 	self.OpponentHasBall = active
 	if active then
 		self.Owner = nil
+		self.GKHasBall = false
 		self.Ball:SetAttribute("OwnerUserId", 0)
+		self.Ball:SetAttribute("PossessedByGK", false)
 		self.SpinVec = Vector3.zero
 		self.ActiveShot = false
 		self.ShotReported = false
@@ -267,8 +273,32 @@ function BallController:setOpponentPossession(active: boolean)
 		self.Trail.Enabled = false
 	end
 	self.Ball:SetAttribute("PossessedByOpponent", active)
-	self.Ball:SetAttribute("IsPossessed", (self.Owner ~= nil) or active)
-	self:_syncGlideForce(not active and self.Owner == nil)
+	self.Ball:SetAttribute("IsPossessed", (self.Owner ~= nil) or active or self.GKHasBall)
+	self:_syncGlideForce(not active and self.Owner == nil and not self.GKHasBall)
+	pcall(function()
+		self.Ball:SetNetworkOwner(nil)
+	end)
+end
+
+function BallController:setGKPossession(active: boolean)
+	self.GKHasBall = active
+	if active then
+		self.Owner = nil
+		self.OpponentHasBall = false
+		self.Ball:SetAttribute("OwnerUserId", 0)
+		self.Ball:SetAttribute("PossessedByOpponent", false)
+		self.SpinVec = Vector3.zero
+		self.ActiveShot = false
+		self.ShotReported = true
+		self.LastKickWasGK = false
+		self.Trail.Enabled = false
+		self.Ball.AssemblyLinearVelocity = Vector3.zero
+		self.Ball.AssemblyAngularVelocity = Vector3.zero
+		self.PickupLockUntil = math.max(self.PickupLockUntil, os.clock() + 0.45)
+	end
+	self.Ball:SetAttribute("PossessedByGK", active)
+	self.Ball:SetAttribute("IsPossessed", (self.Owner ~= nil) or self.OpponentHasBall or active)
+	self:_syncGlideForce(not active and self.Owner == nil and not self.OpponentHasBall)
 	pcall(function()
 		self.Ball:SetNetworkOwner(nil)
 	end)
@@ -276,7 +306,9 @@ end
 
 function BallController:releasePossession(pickupLockSec: number?)
 	self.OpponentHasBall = false
+	self.GKHasBall = false
 	self.Ball:SetAttribute("PossessedByOpponent", false)
+	self.Ball:SetAttribute("PossessedByGK", false)
 	if self.Owner ~= nil then
 		self:setOwner(nil)
 	else
@@ -365,6 +397,10 @@ function BallController:performShot(
 	isPowerShot: boolean,
 	clientOrigin: Vector3?
 ): (boolean, string)
+	if self.GKHasBall then
+		return false, "GKHasBall"
+	end
+
 	local isOwner = (self.Owner == player)
 	local isCurve = (curveSign ~= 0)
 	local maxRange = if isPowerShot
@@ -403,6 +439,10 @@ function BallController:performShot(
 end
 
 function BallController:performFlickUp(player: Player, root: BasePart, facingDir: Vector3): (boolean, string?)
+	if self.GKHasBall then
+		return false, nil
+	end
+
 	local cfg = Config.Actions.FlickUp
 	local isOwner = (self.Owner == player)
 	local ballPos = self.Ball.Position
@@ -430,7 +470,7 @@ function BallController:performFlickUp(player: Player, root: BasePart, facingDir
 end
 
 function BallController:performDribbleMoveTouch(player: Player, root: BasePart, moveDir: Vector3, sideSign: number)
-	if self.Owner ~= player then
+	if self.Owner ~= player or self.GKHasBall then
 		return
 	end
 	local cfg = Config.Actions.DribbleMove
@@ -449,7 +489,7 @@ function BallController:performDribbleMoveTouch(player: Player, root: BasePart, 
 end
 
 function BallController:evaluateAerialKick(player: Player, root: BasePart): (string?, boolean)
-	if self.Owner == player then
+	if self.Owner == player or self.GKHasBall then
 		return nil, false
 	end
 
@@ -485,6 +525,9 @@ function BallController:evaluateAerialKick(player: Player, root: BasePart): (str
 end
 
 function BallController:performAerialKick(root: BasePart, cameraAimDir: Vector3, chargeAlpha: number, kickKind: string): boolean
+	if self.GKHasBall then
+		return false
+	end
 	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, kickKind, 0)
 	local errorRad = ShotPhysics.computeErrorAngleRad(chargeAlpha, kickKind, 0)
 	vel = ShotPhysics.applyShotError(vel, errorRad)
@@ -504,7 +547,7 @@ function BallController:performAerialKick(root: BasePart, cameraAimDir: Vector3,
 end
 
 function BallController:performStandingTackle(player: Player, root: BasePart, aimDir: Vector3): boolean
-	if self.Owner == player then
+	if self.Owner == player or self.GKHasBall then
 		return false
 	end
 
@@ -525,7 +568,7 @@ function BallController:performStandingTackle(player: Player, root: BasePart, ai
 end
 
 function BallController:performSlideTackleTouch(player: Player, root: BasePart, slideDir: Vector3): boolean
-	if self.Owner == player then
+	if self.Owner == player or self.GKHasBall then
 		return false
 	end
 
@@ -640,6 +683,11 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 	end
 
 	local now = os.clock()
+
+	-- While the Goalkeeper holds a caught/stolen ball, GKController positions it cleanly
+	if self.GKHasBall then
+		return
+	end
 
 	if self.OpponentHasBall then
 		if not opponentController or not opponentController:canHoldBall() then

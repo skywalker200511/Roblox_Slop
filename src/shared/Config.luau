@@ -1,10 +1,11 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Scaled for ~6.8-stud lean athletic footballers with realistic walk/sprint
--- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag
--- (shots travel slower without losing range or height), generous high-speed ball
--- trapping up to a power-shot cap, flick-up (V), dribble moves (Z / X), jump
--- (Space), volley & overhead kicks, ground through-ball curve, and mouse-pitch elevation.
+-- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag,
+-- generous high-speed ball trapping up to a power-shot cap, flick-up (V),
+-- dribble moves (Z / X), jump (Space), volley & overhead kicks, reactive
+-- jump/dive/catch/steal Goalkeeper AI (still beatable on corners/blasts),
+-- ground through-ball curve, and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -76,9 +77,7 @@ local Config = {
 		JumpCooldown = 0.35,
 	},
 
-	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay):
-	-- Ball travels visibly slower & smoother across the pitch while keeping the
-	-- exact same range, arc height, and ground through-ball curve!
+	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay)
 	Ball = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
@@ -91,9 +90,6 @@ local Config = {
 		SpinDecayAir = 0.16,
 		SpinDecayGround = 0.25,
 
-		-- Responsive high-speed ball gathering up to a realistic cap (80 studs/s):
-		-- Cleanly traps fast passes & mid-power strikes, while full power shots (82-112)
-		-- and rocket through balls still deflect instead of magnet-sticking.
 		ClaimRange = 6.0,
 		ClaimMaxHeight = 4.2,
 		ClaimMaxSpeed = 80,
@@ -120,7 +116,6 @@ local Config = {
 	},
 
 	-- Shooting, flick-up, dribble move, jump, and volley tuning.
-	-- Elevation (Y component) is driven by mouse look (aimUnit.Y) rather than charge power.
 	Actions = {
 		ChargeFillTime = 1.15,
 		GroundAimPitchDeg = -6,
@@ -239,15 +234,28 @@ local Config = {
 		ReturnSpeed = 14,
 	},
 
+	-- Beatable but responsive Goalkeeper AI: shuffles, jumps, dives for close/mid shots,
+	-- catches slow shots, and steals/smothers balls from dribblers who get too close.
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
+		MaxAdvanceZ = -179.0,
+		ShuffleSpeed = 11.5,
 		DiveDistance = 15.0,
+		MaxAutoDiveDistance = 10.5, -- Stops near/mid-side shots while leaving true corners beatable
 		DiveDuration = 0.50,
-		LandDuration = 0.30,
+		JumpDuration = 0.48,
+		LandDuration = 0.32,
 		StandUpDuration = 0.44,
-		ReturnSpeed = 18,
-		SaveReachRadius = 5.4,
-		DiveSaveReachRadius = 6.8,
+		ReturnSpeed = 16,
+		SaveReachRadius = 5.0,
+		DiveSaveReachRadius = 6.4,
+		JumpSaveReachRadius = 6.2,
+		StealRadius = 4.8,
+		DiveStealRadius = 6.0,
+		CatchMaxSpeed = 58, -- Slow shots / weak rollers get caught; harder strikes get parried
+		HoldDuration = 1.45,
+		ReactionDelay = 0.20, -- Human-like hesitation so power shots & close finishes still score
+		AutoDiveWindow = 0.85,
 		ClearPower = 60,
 		ClearUpward = 14.5,
 	},

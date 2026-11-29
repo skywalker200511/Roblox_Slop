@@ -2,7 +2,8 @@
 -- Server entry point:
 -- 1. Clears legacy scene objects & builds the football stadium (sideline-only stands, pitch-line borders)
 -- 2. Sets up shared RemoteEvents under ReplicatedStorage.Remotes
--- 3. Spawns the connected mannequin footballer, 32-panel ball, goalkeeper, and tackle opponent
+-- 3. Spawns connected mannequin footballers (offset cleanly for multiplayer),
+--    32-panel ball, reactive goalkeeper, and practice tackle opponent
 -- 4. Drives physics, possession, Normal/Curve/Power Shots, Flick-Up, Dribble Moves,
 --    tackles (disabled in possession), keeper, opponent, and scoring
 
@@ -61,15 +62,22 @@ local opponentController = OpponentController.new(sendFeedback)
 
 local activeSlides: { [Player]: { endTime: number, dir: Vector3, hitBall: boolean, hitOpponent: boolean } } = {}
 
+local function getKickoffSpawnCF(playerIndex: number): CFrame
+	local base = Config.Ball.PlayerKickoffPos
+	local slotOffset = if playerIndex <= 1 then 0 else ((playerIndex % 2 == 0 and 1 or -1) * math.floor(playerIndex / 2) * 6)
+	local pos = Vector3.new(base.X + slotOffset, base.Y, base.Z)
+	return CFrame.lookAt(pos, Config.Ball.SpawnPos)
+end
+
 local function resetPlay()
 	ballController:reset(Config.Ball.SpawnPos)
 	gkController:reset()
 	opponentController:reset()
 
-	for _, player in Players:GetPlayers() do
+	for idx, player in Players:GetPlayers() do
 		local char = player.Character
 		if char and char.PrimaryPart then
-			local spawnCF = CFrame.lookAt(Config.Ball.PlayerKickoffPos, Config.Ball.SpawnPos)
+			local spawnCF = getKickoffSpawnCF(idx)
 			char:PivotTo(spawnCF)
 			char.PrimaryPart.AssemblyLinearVelocity = Vector3.zero
 			char.PrimaryPart.AssemblyAngularVelocity = Vector3.zero
@@ -100,12 +108,13 @@ local goalManager = GoalManager.new(
 	resetPlay
 )
 
-local function spawnFootballer(player: Player)
+local function spawnFootballer(player: Player, slotIndex: number?)
 	if player.Character then
 		player.Character:Destroy()
 	end
 
-	local spawnCF = CFrame.lookAt(Config.Ball.PlayerKickoffPos, Config.Ball.SpawnPos)
+	local idx = slotIndex or #Players:GetPlayers()
+	local spawnCF = getKickoffSpawnCF(idx)
 	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player")
 	rig.Parent = workspace
 	player.Character = rig
@@ -122,7 +131,7 @@ local function spawnFootballer(player: Player)
 end
 
 Players.PlayerAdded:Connect(function(player: Player)
-	spawnFootballer(player)
+	spawnFootballer(player, #Players:GetPlayers())
 end)
 
 Players.PlayerRemoving:Connect(function(player: Player)
@@ -132,8 +141,8 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	activeSlides[player] = nil
 end)
 
-for _, player in Players:GetPlayers() do
-	task.spawn(spawnFootballer, player)
+for idx, player in Players:GetPlayers() do
+	task.spawn(spawnFootballer, player, idx)
 end
 
 StateSyncRemote.OnServerEvent:Connect(function(player: Player, stateData: any)
@@ -298,7 +307,8 @@ RunService.Heartbeat:Connect(function(dt: number)
 	end
 
 	ballController:step(clampedDt, playerList, function(player: Player)
-		DribbleTouchRemote:FireClient(player)
+		-- Broadcast to all clients so friends also see each other's dribble foot taps
+		DribbleTouchRemote:FireAllClients(player.UserId)
 	end, opponentController)
 
 	gkController:step(clampedDt)
