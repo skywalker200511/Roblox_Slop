@@ -3,9 +3,10 @@
 -- Scaled for ~6.8-stud lean athletic footballers with realistic walk/sprint
 -- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag,
 -- generous high-speed ball trapping up to a power-shot cap, flick-up (V),
--- dribble moves (Z / X), jump (Space), volley & overhead kicks, reactive
--- jump/dive/catch/steal Goalkeeper AI (still beatable on corners/blasts),
--- ground through-ball curve, and mouse-pitch elevation.
+-- dribble moves (Z / X), jump (Space), volley & overhead kicks, balanced
+-- slower/beatable Goalkeeper AI (tracks ball smoothly, only dives/jumps near
+-- goal, catches slow shots, steals from very close dribblers), ground
+-- through-ball curve, and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -234,28 +235,36 @@ local Config = {
 		ReturnSpeed = 14,
 	},
 
-	-- Beatable but responsive Goalkeeper AI: shuffles, jumps, dives for close/mid shots,
-	-- catches slow shots, and steals/smothers balls from dribblers who get too close.
+	-- Slower, less reactive, beatable Goalkeeper AI:
+	-- Tracks the ball smoothly along the goal line, waits until shots are near
+	-- the goal before jumping/diving, has tighter save reach, catches slow shots,
+	-- and steals only when a dribbler runs very close.
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
-		MaxAdvanceZ = -179.0,
-		ShuffleSpeed = 11.5,
-		DiveDistance = 15.0,
-		MaxAutoDiveDistance = 10.5, -- Stops near/mid-side shots while leaving true corners beatable
-		DiveDuration = 0.50,
-		JumpDuration = 0.48,
-		LandDuration = 0.32,
-		StandUpDuration = 0.44,
-		ReturnSpeed = 16,
-		SaveReachRadius = 5.0,
-		DiveSaveReachRadius = 6.4,
-		JumpSaveReachRadius = 6.2,
-		StealRadius = 4.8,
-		DiveStealRadius = 6.0,
-		CatchMaxSpeed = 58, -- Slow shots / weak rollers get caught; harder strikes get parried
+		MaxAdvanceZ = -179.5,
+		ShuffleSpeed = 7.5, -- Slower sideways strafing
+		DiveDistance = 13.5,
+		MaxAutoDiveDistance = 8.2, -- Shorter auto-dive reach so placed shots & corners beat the GK
+		DiveDuration = 0.68, -- Slower, heavier dive motion
+		JumpDuration = 0.62, -- Slower vertical leap
+		LandDuration = 0.40,
+		StandUpDuration = 0.52,
+		ReturnSpeed = 12,
+		SaveReachRadius = 3.4, -- Tighter standing hitbox
+		DiveSaveReachRadius = 4.4, -- Reduced diving save radius
+		JumpSaveReachRadius = 4.3, -- Reduced jumping save radius
+		PowerShotReachScale = 0.78, -- Fast power shots slip past fingertips more easily
+		PowerShotSpeedThreshold = 82,
+		StealRadius = 3.6,
+		DiveStealRadius = 4.5,
+		CatchMaxSpeed = 46, -- Only slow shots / weak rollers get caught cleanly
 		HoldDuration = 1.45,
-		ReactionDelay = 0.20, -- Human-like hesitation so power shots & close finishes still score
-		AutoDiveWindow = 0.85,
+		ReactionDelay = 0.36, -- Noticeably slower reaction so close power shots fly past
+		FastShotExtraDelay = 0.08,
+		DiveTriggerDistZ = 42, -- Ball must be near the box before GK commits to a dive
+		JumpTriggerDistZ = 34, -- Ball must be near the goal before GK jumps
+		AutoDiveWindow = 0.48,
+		AutoJumpWindow = 0.42,
 		ClearPower = 60,
 		ClearUpward = 14.5,
 	},

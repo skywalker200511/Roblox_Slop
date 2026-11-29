@@ -3,7 +3,7 @@
 -- foot-planting with realistic brisk stride cadence, underdamped spring-damper
 -- upper-body clumsiness on direction changes/starts/stops, multiplayer remote
 -- replication smoothing, heavy PowerShot follow-through, and GK Jump / Catch
--- poses for connected ~6.8-stud mannequin footballer rigs.
+-- poses synced to slower dive/jump timings for ~6.8-stud mannequin rigs.
 
 local Players = game:GetService("Players")
 
@@ -955,7 +955,7 @@ local function buildActionPose(state: string, elapsed: number, animDir: number):
 				},
 			},
 			{
-				t = 0.14,
+				t = 0.22,
 				pose = {
 					RootJoint = CFrame.new(0, -0.52, 0) * CFrame.Angles(rad(-6), 0, rad(-82 * dir)),
 					Waist = CFrame.Angles(rad(6), 0, rad(-8 * dir)),
@@ -971,7 +971,7 @@ local function buildActionPose(state: string, elapsed: number, animDir: number):
 				},
 			},
 			{
-				t = 0.44,
+				t = 0.64,
 				pose = {
 					RootJoint = CFrame.new(0, -1.98, 0) * CFrame.Angles(rad(-4), 0, rad(-86 * dir)),
 					Waist = CFrame.Angles(rad(-6), 0, 0),
@@ -1006,7 +1006,7 @@ local function buildActionPose(state: string, elapsed: number, animDir: number):
 				},
 			},
 			{
-				t = 0.16,
+				t = 0.22,
 				pose = {
 					RootJoint = CFrame.new(0, 0.12, 0) * CFrame.Angles(rad(6), 0, rad(-8 * animDir)),
 					Waist = CFrame.Angles(rad(6), 0, rad(-4 * animDir)),
@@ -1022,7 +1022,7 @@ local function buildActionPose(state: string, elapsed: number, animDir: number):
 				},
 			},
 			{
-				t = 0.44,
+				t = 0.58,
 				pose = {
 					RootJoint = CFrame.new(0, -0.22, 0) * CFrame.Angles(rad(-8), 0, 0),
 					Waist = CFrame.Angles(rad(-6), 0, 0),
@@ -1112,7 +1112,6 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 		return
 	end
 
-	-- Lazily bind any Motor6D joints that finished replicating after initial spawn
 	if self.JointCount < #JOINT_NAMES then
 		self:_bindJoints()
 	end
@@ -1127,9 +1126,6 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 	local localPlayer = Players.LocalPlayer
 	local isLocalChar = (localPlayer ~= nil and localPlayer.Character == char)
 
-	-- Replication-aware horizontal velocity tracking:
-	-- Smoothly bridges ~20Hz network ticks on remote players so their IK steps
-	-- and upper-body spring lean never twitch or stall between replication frames.
 	self.PrevSmoothedVel = self.SmoothedVel
 	if self.LastRootPos == nil then
 		self.LastRootPos = rootPos

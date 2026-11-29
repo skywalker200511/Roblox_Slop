@@ -1,11 +1,11 @@
 --!strict
--- Reactive yet beatable Goalkeeper AI + manual test controls (1 / 2 / 3):
--- - Shuffles across the goal line to cover near/center angles (still leaves
---   true corners, power shots, and whipped curves beatable)
--- - Automatically jumps for high central shots and dives left/right for shots
---   2+ feet off-center after a human reaction hesitation
--- - Catches slow shots/rollers cleanly and steals the ball from dribblers who
---   run very close to the keeper, holds briefly, then punts upfield.
+-- Slower, beatable Goalkeeper AI + manual test controls (1 / 2 / 3):
+-- - Tracks the ball smoothly along the goal line while facing it (slower strafing)
+-- - Does NOT jump or dive early on long shots; waits until the ball is actually
+--   near the goal and enforces a realistic reaction delay on every fresh kick
+--   (so close-range power shots and curved strikes reliably beat the keeper)
+-- - Uses tighter, realistic body/glove save hitboxes (reduced savability)
+-- - Catches slow shots/rollers and steals from dribblers who run very close.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -43,10 +43,11 @@ function GoalkeeperController.new(ballController: any, onSaveEvent: (string, str
 	self.StateStart = os.clock()
 	self.DiveStartPos = homePos
 	self.DiveTargetPos = homePos
-	self.DiveHopHeight = 1.6
+	self.DiveHopHeight = 1.5
 	self.DiveWorldSign = 0
 	self.LastSaveTime = 0
 	self.ShotDetectedAt = 0
+	self.LastSeenKickTime = 0
 
 	self:_setAnim("Idle", 0)
 	return self
@@ -74,6 +75,7 @@ function GoalkeeperController:reset()
 	self.StateStart = os.clock()
 	self.DiveWorldSign = 0
 	self.ShotDetectedAt = 0
+	self.LastSeenKickTime = 0
 	self.Root.CFrame = CFrame.lookAt(self.HomePos, self.HomePos + Vector3.new(0, 0, 10))
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self:_setAnim("Idle", 0)
@@ -89,7 +91,7 @@ function GoalkeeperController:_startDive(targetX: number, targetZ: number, hopHe
 	self.StateStart = os.clock()
 	self.DiveStartPos = curPos
 	self.DiveTargetPos = Vector3.new(clampedX, self.HomePos.Y, targetZ)
-	self.DiveHopHeight = math.clamp(hopHeight, 1.0, 4.4)
+	self.DiveHopHeight = math.clamp(hopHeight, 0.9, 3.4)
 	self.DiveWorldSign = worldSign
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self:_setAnim(if worldSign < 0 then "GKDiveLeft" else "GKDiveRight", animDir)
@@ -106,7 +108,7 @@ function GoalkeeperController:_startJump(targetX: number, targetZ: number, jumpH
 	self.StateStart = os.clock()
 	self.DiveStartPos = curPos
 	self.DiveTargetPos = Vector3.new(clampedX, self.HomePos.Y, targetZ)
-	self.DiveHopHeight = math.clamp(jumpHeight, 2.0, 5.8)
+	self.DiveHopHeight = math.clamp(jumpHeight, 1.4, 4.4)
 	self.DiveWorldSign = -leanDir
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self:_setAnim("GKJump", leanDir)
@@ -157,7 +159,7 @@ function GoalkeeperController:triggerDive(direction: string)
 
 	local worldSign = if direction == "Left" then -1 else 1
 	local curPos = self.Root.Position
-	self:_startDive(curPos.X + worldSign * Config.Goalkeeper.DiveDistance, self.HomePos.Z, 1.8, worldSign)
+	self:_startDive(curPos.X + worldSign * Config.Goalkeeper.DiveDistance, self.HomePos.Z, 1.7, worldSign)
 end
 
 function GoalkeeperController:triggerLongBall()
@@ -191,14 +193,16 @@ function GoalkeeperController:triggerLongBall()
 	end)
 end
 
+-- Predicts shot arrival using current velocity WITHOUT cheating on Magnus curve spin,
+-- so whipped curve shots can genuinely fool the keeper.
 function GoalkeeperController:_predictShotIntercept(ballPos: Vector3, ballVel: Vector3, keeperZ: number): (Vector3?, number)
-	if ballVel.Z >= -10 or ballPos.Z <= keeperZ or ballPos.Z > (keeperZ + 150) then
+	if ballVel.Z >= -10 or ballPos.Z <= keeperZ or ballPos.Z > (keeperZ + 145) then
 		return nil, 999
 	end
 
-	local horizon = 1.35
-	local segs = 14
-	local points = ShotPhysics.sampleTrajectory(ballPos, ballVel, self.BallController.SpinVec, horizon, segs)
+	local horizon = 1.20
+	local segs = 12
+	local points = ShotPhysics.sampleTrajectory(ballPos, ballVel, Vector3.zero, horizon, segs)
 	local dtSeg = horizon / segs
 
 	for i = 1, segs do
@@ -228,6 +232,13 @@ function GoalkeeperController:step(dt: number)
 	local ballPos = ball.Position
 	local ballVel = ball.AssemblyLinearVelocity
 
+	-- Always reset reaction timer on every fresh kick so close-range shots never get instant-read
+	local kickTime = self.BallController.LastKickTime or 0
+	if kickTime ~= self.LastSeenKickTime then
+		self.LastSeenKickTime = kickTime
+		self.ShotDetectedAt = now
+	end
+
 	if self.State == "HoldBall" then
 		self:_positionHeldBall()
 		if elapsed >= (cfg.HoldDuration or 1.45) then
@@ -249,7 +260,7 @@ function GoalkeeperController:step(dt: number)
 			self:_emitDust(10)
 		end
 	elseif self.State == "Jump" then
-		local dur = cfg.JumpDuration or 0.48
+		local dur = cfg.JumpDuration or 0.62
 		local t = math.clamp(elapsed / dur, 0, 1)
 		local eased = 1 - (1 - t) * (1 - t)
 		local pos = self.DiveStartPos:Lerp(self.DiveTargetPos, eased)
@@ -295,17 +306,26 @@ function GoalkeeperController:step(dt: number)
 		else
 			local stepDist = math.min(dist, cfg.ReturnSpeed * dt)
 			local nextPos = curPos + toHome.Unit * stepDist
-			root.CFrame = CFrame.lookAt(nextPos, nextPos + Vector3.new(0, 0, 10))
+			local lookTarget = Vector3.new(math.clamp(ballPos.X, -28, 28), nextPos.Y, math.max(ballPos.Z, nextPos.Z + 8))
+			root.CFrame = CFrame.lookAt(nextPos, lookTarget)
 			self.Model:SetAttribute("MoveSpeed", cfg.ReturnSpeed)
 		end
 	else
-		-- Idle: cover goal angle & react with jumps/dives to incoming shots or close dribblers
+		-- Idle: smoothly track the ball's angle along the goal line and only commit
+		-- to a jump or dive once the ball is genuinely close to the goal.
 		local curPos = root.Position
-		local halfGoal = (Config.Goal.Width / 2) - 2.4
-		local maxAdvanceZ = cfg.MaxAdvanceZ or -179.0
-		local boxProgress = math.clamp((ballPos.Z - (Config.Goal.AwayGoalZ + 62)) / -44, 0, 1)
+		local halfGoal = (Config.Goal.Width / 2) - 2.6
+		local maxAdvanceZ = cfg.MaxAdvanceZ or -179.5
+		local goalZ = Config.Goal.AwayGoalZ
+		local distBallToGoalZ = math.max(ballPos.Z - goalZ, 6.0)
+		local boxProgress = math.clamp((ballPos.Z - (goalZ + 58)) / -42, 0, 1)
 		local desiredZ = self.HomePos.Z + (maxAdvanceZ - self.HomePos.Z) * boxProgress
-		local desiredX = math.clamp(ballPos.X * 0.42, -11.5, 11.5)
+
+		-- True geometric angle tracking from goal center toward the ball, blended with
+		-- direct ball X when the ball enters the penalty area so tracking stays accurate.
+		local angleX = ballPos.X * ((desiredZ - goalZ) / distBallToGoalZ)
+		local closeWeight = math.clamp(1 - (distBallToGoalZ - 14) / 48, 0.25, 0.90)
+		local desiredX = math.clamp(angleX * (1 - closeWeight) + ballPos.X * closeWeight, -halfGoal * 0.72, halfGoal * 0.72)
 
 		local isShotIncoming = (self.BallController.Owner == nil)
 			and (not self.BallController.GKHasBall)
@@ -317,30 +337,41 @@ function GoalkeeperController:step(dt: number)
 				self.ShotDetectedAt = now
 			end
 
+			local ballDistFromKeeperZ = ballPos.Z - curPos.Z
 			local hitPos, hitTime = self:_predictShotIntercept(ballPos, ballVel, curPos.Z)
 			if hitPos then
-				local onTargetX = math.abs(hitPos.X) <= (Config.Goal.Width / 2 + 2.5)
-				local onTargetY = hitPos.Y <= (Config.Goal.Height + 2.0) and hitPos.Y >= 0
+				local onTargetX = math.abs(hitPos.X) <= (Config.Goal.Width / 2 + 2.2)
+				local onTargetY = hitPos.Y <= (Config.Goal.Height + 1.5) and hitPos.Y >= 0
 
 				if onTargetX and onTargetY then
+					-- While shot is still far away, strafe slowly toward its line rather than jumping early
 					desiredX = math.clamp(hitPos.X, -halfGoal, halfGoal)
+
 					local lateralGap = hitPos.X - curPos.X
 					local absGap = math.abs(lateralGap)
-					local reactionReady = (now - self.ShotDetectedAt) >= (cfg.ReactionDelay or 0.20)
+					local ballSpeed = ballVel.Magnitude
+					local baseDelay = cfg.ReactionDelay or 0.36
+					local extraDelay = if ballSpeed >= (cfg.PowerShotSpeedThreshold or 82)
+						then (cfg.FastShotExtraDelay or 0.08)
+						else 0
+					local reactionReady = (now - self.ShotDetectedAt) >= (baseDelay + extraDelay)
 
-					if reactionReady and hitTime <= (cfg.AutoDiveWindow or 0.85) then
-						if absGap <= 3.0 and hitPos.Y >= 5.2 then
-							-- High central shot: leap straight up to tip or catch it
-							local jumpH = math.clamp(hitPos.Y - 4.2, 2.0, 5.8)
-							self:_startJump(hitPos.X, curPos.Z, jumpH)
+					if reactionReady then
+						local jumpDistZ = cfg.JumpTriggerDistZ or 34
+						local diveDistZ = cfg.DiveTriggerDistZ or 42
+						local jumpWindow = cfg.AutoJumpWindow or 0.42
+						local diveWindow = cfg.AutoDiveWindow or 0.48
+
+						if ballDistFromKeeperZ <= jumpDistZ and hitTime <= jumpWindow and absGap <= 2.8 and hitPos.Y >= 5.6 then
+							local jumpH = math.clamp((hitPos.Y - 4.8) * 0.78, 1.4, 4.4)
+							self:_startJump(curPos.X + lateralGap * 0.65, curPos.Z, jumpH)
 							self.ShotDetectedAt = 0
 							return
-						elseif absGap > 2.0 then
-							-- Angled shot: dive toward it with capped auto-dive reach (corners remain beatable!)
+						elseif ballDistFromKeeperZ <= diveDistZ and hitTime <= diveWindow and absGap > 2.2 then
 							local diveSign = if lateralGap < 0 then -1 else 1
-							local maxAutoDive = cfg.MaxAutoDiveDistance or 10.5
-							local diveX = curPos.X + diveSign * math.min(absGap, maxAutoDive)
-							local hopH = math.clamp((hitPos.Y - 4.0) * 0.55, 1.1, 4.4)
+							local maxAutoDive = cfg.MaxAutoDiveDistance or 8.2
+							local diveX = curPos.X + diveSign * math.min(absGap * 0.88, maxAutoDive)
+							local hopH = math.clamp((hitPos.Y - 4.4) * 0.48, 0.9, 3.4)
 							self:_startDive(diveX, curPos.Z, hopH, diveSign)
 							self.ShotDetectedAt = 0
 							return
@@ -351,12 +382,12 @@ function GoalkeeperController:step(dt: number)
 		else
 			self.ShotDetectedAt = 0
 
-			-- If an attacker dribbles right into the 6-yard area near the keeper, dive out to smother/steal
-			if self.BallController.Owner ~= nil and ballPos.Z < (Config.Goal.AwayGoalZ + 18) and ballPos.Z > Config.Goal.AwayGoalZ then
+			-- Dive out only when an attacker dribbles very close inside the 6-yard area
+			if self.BallController.Owner ~= nil and ballPos.Z < (goalZ + 14) and ballPos.Z > goalZ then
 				local distToBall = (ballPos - curPos).Magnitude
-				if distToBall <= 9.0 and distToBall >= (cfg.StealRadius or 4.8) then
+				if distToBall <= 6.8 and distToBall >= (cfg.StealRadius or 3.6) then
 					local diveSign = if ballPos.X < curPos.X then -1 else 1
-					self:_startDive(ballPos.X, math.min(ballPos.Z - 0.8, maxAdvanceZ + 2.5), 1.0, diveSign)
+					self:_startDive(ballPos.X, math.min(ballPos.Z - 0.6, maxAdvanceZ + 1.8), 0.9, diveSign)
 					return
 				end
 			end
@@ -365,18 +396,21 @@ function GoalkeeperController:step(dt: number)
 		local targetPos = Vector3.new(desiredX, self.HomePos.Y, desiredZ)
 		local diff = targetPos - curPos
 		local dist = diff.Magnitude
-		local shuffleSpeed = cfg.ShuffleSpeed or 11.5
-		if dist > 0.18 then
+		local shuffleSpeed = cfg.ShuffleSpeed or 7.5
+		local nextPos = curPos
+		local movedSpeed = 0
+		if dist > 0.16 then
 			local stepDist = math.min(dist, shuffleSpeed * dt)
-			local nextPos = curPos + diff.Unit * stepDist
-			root.CFrame = CFrame.lookAt(nextPos, nextPos + Vector3.new(0, 0, 10))
-			self.Model:SetAttribute("MoveSpeed", stepDist / math.max(dt, 0.001))
-		else
-			self.Model:SetAttribute("MoveSpeed", 0)
+			nextPos = curPos + diff.Unit * stepDist
+			movedSpeed = stepDist / math.max(dt, 0.001)
 		end
+
+		local lookTarget = Vector3.new(math.clamp(ballPos.X, -36, 36), nextPos.Y, math.max(ballPos.Z, nextPos.Z + 8))
+		root.CFrame = CFrame.lookAt(nextPos, lookTarget)
+		self.Model:SetAttribute("MoveSpeed", movedSpeed)
 	end
 
-	-- Save / Catch / Dribbler-Steal detection
+	-- Save / Catch / Dribbler-Steal detection (tightened hitboxes)
 	if (now - self.LastSaveTime) < 0.45 then
 		return
 	end
@@ -384,41 +418,42 @@ function GoalkeeperController:step(dt: number)
 	local isDiving = (self.State == "DiveLeft" or self.State == "DiveRight" or self.State == "Land")
 	local isJumping = (self.State == "Jump")
 	local isPossessedByAttacker = self.BallController.Owner ~= nil
+	local ballSpeed = ballVel.Magnitude
 
 	local reach = if isPossessedByAttacker
-		then (if isDiving then (cfg.DiveStealRadius or 6.0) else (cfg.StealRadius or 4.8))
+		then (if isDiving then (cfg.DiveStealRadius or 4.5) else (cfg.StealRadius or 3.6))
 		elseif isDiving then cfg.DiveSaveReachRadius
-		elseif isJumping then (cfg.JumpSaveReachRadius or 6.2)
+		elseif isJumping then (cfg.JumpSaveReachRadius or 4.3)
 		else cfg.SaveReachRadius
+
+	if not isPossessedByAttacker and ballSpeed >= (cfg.PowerShotSpeedThreshold or 82) then
+		reach *= (cfg.PowerShotReachScale or 0.78)
+	end
 
 	local keeperCenter = root.Position
 		+ Vector3.new(
-			if isDiving then self.DiveWorldSign * 2.4 else 0,
-			if isJumping then 1.4 elseif isDiving then -0.2 else 0.5,
+			if isDiving then self.DiveWorldSign * 1.8 else 0,
+			if isJumping then 1.0 elseif isDiving then -0.2 else 0.3,
 			0
 		)
 	local dist = (ballPos - keeperCenter).Magnitude
 
 	if dist <= reach and ballPos.Z > Config.Goal.AwayGoalZ then
-		-- 1. Steal cleanly from a dribbler who gets very close to the keeper
 		if isPossessedByAttacker then
 			self:_catchBall("GK STEAL!")
 			return
 		end
 
-		-- 2. Slow shot or loose ball: catch & hold before punting upfield
-		local ballSpeed = ballVel.Magnitude
-		local catchCap = cfg.CatchMaxSpeed or 58
+		local catchCap = cfg.CatchMaxSpeed or 46
 		if ballSpeed <= catchCap then
 			self:_catchBall("GK CATCH!")
 			return
 		end
 
-		-- 3. Fast shot: parry / punch away from goal
 		self.LastSaveTime = now
 		local parrySide = if ballPos.X >= keeperCenter.X then 1 else -1
 		local parryDir = Vector3.new(parrySide * 0.62, 0, 1.0).Unit
-		local parrySpeed = math.clamp(ballSpeed * 0.52, 30, 56)
+		local parrySpeed = math.clamp(ballSpeed * 0.52, 28, 52)
 
 		self.BallController:dispossess(
 			parryDir,

@@ -200,6 +200,7 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	self.GKHasBall = false
 	self.PickupLockUntil = 0
 	self.LastDribbleTapTime = 0
+	self.LastKickTime = 0
 
 	self.ActiveShot = false
 	self.ShotReported = false
@@ -341,6 +342,7 @@ function BallController:reset(position: Vector3?)
 	self.PostHitReported = false
 	self.LastKickWasGK = false
 	self.LastShotType = ""
+	self.LastKickTime = 0
 	self:setTrailColor(Color3.fromRGB(255, 255, 255), false)
 end
 
@@ -364,6 +366,7 @@ function BallController:applyKick(velocity: Vector3, spin: Vector3, trailColor: 
 		local flatDir = ShotPhysics.flatUnit(velocity)
 		ball.AssemblyAngularVelocity = flatDir:Cross(Vector3.yAxis) * 12
 	end
+	self.LastKickTime = os.clock()
 	self.ActiveShot = not isGK and shotType ~= "FlickUp" and shotType ~= "Poke"
 	self.ShotReported = false
 	self.PostHitReported = false
@@ -684,7 +687,6 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 	local now = os.clock()
 
-	-- While the Goalkeeper holds a caught/stolen ball, GKController positions it cleanly
 	if self.GKHasBall then
 		return
 	end
