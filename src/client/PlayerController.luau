@@ -1,13 +1,14 @@
 --!strict
 -- Weighty arcade football player movement with realistic walk/sprint pace,
 -- subtle clumsiness on sharp direction cuts & start/stops, stamina/sprint,
--- zero-lag leading-foot ball possession (clamped cleanly inside pitch lines
--- while allowing walk-ins through the goal mouth), Q/E curve toggles,
--- LMB+RMB Power Shot with heavy follow-through & camera shake, Flick-Up (V),
--- lateral/forward Dribble Moves (Z / X), smooth Jump (Space) + air Volley /
--- Bicycle Kick shots, power-meter-driven trajectory line color gradient,
--- heavy player transparency while charging/shooting, tackles disabled while
--- in possession, true physical ragdoll on launch/impacts, and smooth recovery.
+-- zero-lag leading-foot ball possession with smooth Chest & Knee cushion drops
+-- (clamped cleanly inside pitch lines while allowing walk-ins through the goal
+-- mouth), Q/E curve toggles, LMB+RMB Power Shot with heavy follow-through &
+-- camera shake, Flick-Up (V), lateral/forward Dribble Moves (Z / X), smooth
+-- Jump (Space) + air Volley / Bicycle Kick shots, power-meter-driven trajectory
+-- line color gradient, heavy player transparency while charging/shooting,
+-- tackles disabled while in possession, true physical ragdoll on launch/impacts,
+-- and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -752,6 +753,49 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		else Config.Ball.FootSideOffset
 	local forwardDist = Config.Ball.FootLeadForward + math.min(pSpeed * 0.015, 0.45)
 
+	local groundY = Config.Ball.Radius + 0.02
+	local targetY = groundY
+	local yFollowRate = 18
+
+	-- Smoothly cushion aerial balls from chest or knee height down to the feet
+	local trapKind = (ball:GetAttribute("TrapKind") :: string?) or ""
+	local trapTime = (ball:GetAttribute("TrapTime") :: number?) or 0
+	local trapElapsed = math.max(0, workspace:GetServerTimeNow() - trapTime)
+
+	if trapKind == "ChestControl" and trapElapsed < 0.46 then
+		local u = trapElapsed / 0.46
+		local chestY = root.Position.Y + 0.90
+		if u <= 0.30 then
+			local p = u / 0.30
+			targetY = chestY + math.sin(p * math.pi) * 0.28
+			forwardDist = 1.28 + 0.30 * p
+			sideWeave = 0
+		else
+			local dropT = (u - 0.30) / 0.70
+			local dropEase = dropT * dropT
+			targetY = chestY + (groundY - chestY) * dropEase
+			forwardDist = 1.58 + (forwardDist - 1.58) * dropT
+			sideWeave *= dropT
+		end
+		yFollowRate = 28
+	elseif trapKind == "KneeControl" and trapElapsed < 0.36 then
+		local u = trapElapsed / 0.36
+		local kneeY = math.max(root.Position.Y - 1.05, groundY + 0.8)
+		if u <= 0.32 then
+			local p = u / 0.32
+			targetY = kneeY + math.sin(p * math.pi) * 0.26
+			forwardDist = 1.55 + 0.20 * p
+			sideWeave = 0.34
+		else
+			local dropT = (u - 0.32) / 0.68
+			local dropEase = dropT * dropT
+			targetY = kneeY + (groundY - kneeY) * dropEase
+			forwardDist = 1.75 + (forwardDist - 1.75) * dropT
+			sideWeave = 0.34 + (sideWeave - 0.34) * dropT
+		end
+		yFollowRate = 28
+	end
+
 	local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.05
 	local rawX = root.Position.X + leadDir.X * forwardDist + rightDir.X * sideWeave
 	local targetX = math.clamp(rawX, -limitX, limitX)
@@ -762,11 +806,15 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		else (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.05
 	local rawZ = root.Position.Z + leadDir.Z * forwardDist + rightDir.Z * sideWeave
 	local targetZ = math.clamp(rawZ, -limitZ, limitZ)
-	local targetPos = Vector3.new(targetX, Config.Ball.Radius + 0.02, targetZ)
 
-	local followAlpha = 1 - math.exp(-36 * dt)
 	local prevPos = ball.Position
-	local nextPos = prevPos:Lerp(targetPos, followAlpha)
+	local xzAlpha = 1 - math.exp(-36 * dt)
+	local yAlpha = 1 - math.exp(-yFollowRate * dt)
+	local nextPos = Vector3.new(
+		prevPos.X + (targetX - prevPos.X) * xzAlpha,
+		math.max(prevPos.Y + (targetY - prevPos.Y) * yAlpha, groundY),
+		prevPos.Z + (targetZ - prevPos.Z) * xzAlpha
+	)
 	local stepDelta = nextPos - prevPos
 	local stepFlat = Vector3.new(stepDelta.X, 0, stepDelta.Z)
 

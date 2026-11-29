@@ -2,8 +2,8 @@
 -- Smooth procedural Motor6D animation engine + ground-locked 2-bone leg IK
 -- foot-planting with realistic brisk stride cadence, underdamped spring-damper
 -- upper-body clumsiness on direction changes/starts/stops, multiplayer remote
--- replication smoothing, heavy PowerShot follow-through, and GK Jump / Catch
--- poses synced to slower dive/jump timings for ~6.8-stud mannequin rigs.
+-- replication smoothing, Chest & Knee aerial ball control poses, heavy
+-- PowerShot follow-through, and GK Jump / Catch poses for ~6.8-stud rigs.
 
 local Players = game:GetService("Players")
 
@@ -467,7 +467,123 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 end
 
 local function buildActionPose(state: string, elapsed: number, animDir: number): PoseTable?
-	if state == "NormalShot" then
+	if state == "ChestControl" then
+		-- Self-expiring pose: blends seamlessly back into IK locomotion after 0.48s
+		if elapsed > 0.48 then
+			return nil
+		end
+		return evalSequence({
+			{
+				t = 0.0,
+				pose = {
+					RootJoint = CFrame.new(0, -0.18, 0.04) * CFrame.Angles(rad(10), 0, 0),
+					Waist = CFrame.Angles(rad(18), 0, 0),
+					Neck = CFrame.Angles(rad(-10), 0, 0),
+					LeftHip = CFrame.Angles(rad(12), 0, rad(-6)),
+					LeftKnee = CFrame.Angles(rad(-24), 0, 0),
+					RightHip = CFrame.Angles(rad(16), 0, rad(6)),
+					RightKnee = CFrame.Angles(rad(-26), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(-18), 0, rad(-38)),
+					LeftElbow = CFrame.Angles(rad(34), 0, 0),
+					RightShoulder = CFrame.Angles(rad(-18), 0, rad(38)),
+					RightElbow = CFrame.Angles(rad(34), 0, 0),
+				},
+			},
+			{
+				t = 0.14,
+				pose = {
+					RootJoint = CFrame.new(0, -0.26, 0.10) * CFrame.Angles(rad(14), 0, 0),
+					Waist = CFrame.Angles(rad(24), 0, 0),
+					Neck = CFrame.Angles(rad(-14), 0, 0),
+					LeftHip = CFrame.Angles(rad(16), 0, rad(-8)),
+					LeftKnee = CFrame.Angles(rad(-36), 0, 0),
+					RightHip = CFrame.Angles(rad(20), 0, rad(8)),
+					RightKnee = CFrame.Angles(rad(-36), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(-28), 0, rad(-48)),
+					LeftElbow = CFrame.Angles(rad(42), 0, 0),
+					RightShoulder = CFrame.Angles(rad(-28), 0, rad(48)),
+					RightElbow = CFrame.Angles(rad(42), 0, 0),
+				},
+			},
+			{
+				t = 0.34,
+				pose = {
+					RootJoint = CFrame.new(0, -0.16, -0.06) * CFrame.Angles(rad(-8), 0, 0),
+					Waist = CFrame.Angles(rad(-10), 0, 0),
+					Neck = CFrame.Angles(rad(-8), 0, 0),
+					LeftHip = CFrame.Angles(rad(10), 0, rad(-4)),
+					LeftKnee = CFrame.Angles(rad(-18), 0, 0),
+					RightHip = CFrame.Angles(rad(12), 0, rad(4)),
+					RightKnee = CFrame.Angles(rad(-18), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(12), 0, rad(-18)),
+					LeftElbow = CFrame.Angles(rad(28), 0, 0),
+					RightShoulder = CFrame.Angles(rad(12), 0, rad(18)),
+					RightElbow = CFrame.Angles(rad(28), 0, 0),
+				},
+			},
+			{
+				t = 0.48,
+				pose = {},
+			},
+		}, elapsed)
+	elseif state == "KneeControl" then
+		-- Self-expiring pose: raises right thigh/knee to cushion bouncing ball, then returns to IK
+		if elapsed > 0.38 then
+			return nil
+		end
+		return evalSequence({
+			{
+				t = 0.0,
+				pose = {
+					RootJoint = CFrame.new(0, -0.12, 0) * CFrame.Angles(rad(6), rad(-8), rad(-4)),
+					Waist = CFrame.Angles(rad(8), rad(-6), 0),
+					Neck = CFrame.Angles(rad(-14), 0, 0),
+					LeftHip = CFrame.Angles(rad(10), 0, rad(-5)),
+					LeftKnee = CFrame.Angles(rad(-18), 0, 0),
+					RightHip = CFrame.Angles(rad(76), rad(6), rad(8)),
+					RightKnee = CFrame.Angles(rad(-92), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(10), 0, rad(-36)),
+					LeftElbow = CFrame.Angles(rad(38), 0, 0),
+					RightShoulder = CFrame.Angles(rad(-12), 0, rad(34)),
+					RightElbow = CFrame.Angles(rad(36), 0, 0),
+				},
+			},
+			{
+				t = 0.13,
+				pose = {
+					RootJoint = CFrame.new(0, -0.20, 0.04) * CFrame.Angles(rad(8), rad(-4), rad(-4)),
+					Waist = CFrame.Angles(rad(4), rad(-4), 0),
+					Neck = CFrame.Angles(rad(-18), 0, 0),
+					LeftHip = CFrame.Angles(rad(16), 0, rad(-6)),
+					LeftKnee = CFrame.Angles(rad(-30), 0, 0),
+					RightHip = CFrame.Angles(rad(58), rad(4), rad(8)),
+					RightKnee = CFrame.Angles(rad(-84), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(6), 0, rad(-42)),
+					LeftElbow = CFrame.Angles(rad(42), 0, 0),
+					RightShoulder = CFrame.Angles(rad(-8), 0, rad(40)),
+					RightElbow = CFrame.Angles(rad(40), 0, 0),
+				},
+			},
+			{
+				t = 0.28,
+				pose = {
+					RootJoint = CFrame.new(0, -0.14, 0) * CFrame.Angles(rad(-4), 0, 0),
+					Waist = CFrame.Angles(rad(-4), 0, 0),
+					Neck = CFrame.Angles(rad(-8), 0, 0),
+					LeftHip = CFrame.Angles(rad(8), 0, rad(-4)),
+					LeftKnee = CFrame.Angles(rad(-14), 0, 0),
+					RightHip = CFrame.Angles(rad(22), 0, rad(4)),
+					RightKnee = CFrame.Angles(rad(-30), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(6), 0, rad(-16)),
+					RightShoulder = CFrame.Angles(rad(6), 0, rad(16)),
+				},
+			},
+			{
+				t = 0.38,
+				pose = {},
+			},
+		}, elapsed)
+	elseif state == "NormalShot" then
 		return evalSequence({
 			{
 				t = 0.0,

@@ -2,11 +2,10 @@
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Scaled for ~6.8-stud lean athletic footballers with realistic walk/sprint
 -- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag,
--- generous high-speed ball trapping up to a power-shot cap, flick-up (V),
--- dribble moves (Z / X), jump (Space), volley & overhead kicks, balanced
--- slower/beatable Goalkeeper AI (tracks ball smoothly, only dives/jumps near
--- goal, catches slow shots, steals from very close dribblers), ground
--- through-ball curve, and mouse-pitch elevation.
+-- height-aware ball trapping (foot, knee/thigh, and chest control) up to a
+-- power-shot cap, flick-up (V), dribble moves (Z / X), jump (Space), volley &
+-- overhead kicks, controlled tackle knockback, balanced slower/beatable GK AI,
+-- ground through-ball curve, and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -79,6 +78,7 @@ local Config = {
 	},
 
 	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay)
+	-- + height-aware Foot / Knee / Chest control up to a realistic speed cap.
 	Ball = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
@@ -92,7 +92,10 @@ local Config = {
 		SpinDecayGround = 0.25,
 
 		ClaimRange = 6.0,
-		ClaimMaxHeight = 4.2,
+		AerialClaimRange = 5.4, -- Trapping range for bouncing/airborne balls (knee & chest)
+		ClaimMaxHeight = 6.4, -- Height above player's feet (covers up to upper chest, even mid-jump)
+		KneeControlMinHeight = 2.05, -- Above this height -> KneeControl animation
+		ChestControlMinHeight = 3.75, -- Above this height -> ChestControl animation
 		ClaimMaxSpeed = 80,
 		FootLeadForward = 2.08,
 		FootSideOffset = 0.45,
@@ -116,7 +119,7 @@ local Config = {
 		ChargeExponent = 1.25,
 	},
 
-	-- Shooting, flick-up, dribble move, jump, and volley tuning.
+	-- Shooting, flick-up, dribble move, jump, volley, and controlled-knockback tackle tuning.
 	Actions = {
 		ChargeFillTime = 1.15,
 		GroundAimPitchDeg = -6,
@@ -192,8 +195,8 @@ local Config = {
 		StandingTackle = {
 			Range = 8.8,
 			OpponentHitRange = 9.5,
-			PokePower = 38,
-			Lift = 0.12,
+			PokePower = 14, -- Short, controlled knock so tackler can step onto the ball
+			Lift = 0.04,
 			LungeSpeed = 21,
 			ActiveTime = 0.20,
 			RecoveryTime = 0.30,
@@ -202,8 +205,8 @@ local Config = {
 		SlideTackle = {
 			Range = 9.2,
 			OpponentHitRange = 10.2,
-			DeflectPower = 48,
-			Lift = 0.14,
+			DeflectPower = 20, -- Controlled slide knock without blasting ball across the pitch
+			Lift = 0.06,
 			SlideSpeed = 36,
 			SlideDuration = 0.44,
 			FallDuration = 0.28,
@@ -235,34 +238,31 @@ local Config = {
 		ReturnSpeed = 14,
 	},
 
-	-- Slower, less reactive, beatable Goalkeeper AI:
-	-- Tracks the ball smoothly along the goal line, waits until shots are near
-	-- the goal before jumping/diving, has tighter save reach, catches slow shots,
-	-- and steals only when a dribbler runs very close.
+	-- Slower, less reactive, beatable Goalkeeper AI
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		MaxAdvanceZ = -179.5,
-		ShuffleSpeed = 7.5, -- Slower sideways strafing
+		ShuffleSpeed = 7.5,
 		DiveDistance = 13.5,
-		MaxAutoDiveDistance = 8.2, -- Shorter auto-dive reach so placed shots & corners beat the GK
-		DiveDuration = 0.68, -- Slower, heavier dive motion
-		JumpDuration = 0.62, -- Slower vertical leap
+		MaxAutoDiveDistance = 8.2,
+		DiveDuration = 0.68,
+		JumpDuration = 0.62,
 		LandDuration = 0.40,
 		StandUpDuration = 0.52,
 		ReturnSpeed = 12,
-		SaveReachRadius = 3.4, -- Tighter standing hitbox
-		DiveSaveReachRadius = 4.4, -- Reduced diving save radius
-		JumpSaveReachRadius = 4.3, -- Reduced jumping save radius
-		PowerShotReachScale = 0.78, -- Fast power shots slip past fingertips more easily
+		SaveReachRadius = 3.4,
+		DiveSaveReachRadius = 4.4,
+		JumpSaveReachRadius = 4.3,
+		PowerShotReachScale = 0.78,
 		PowerShotSpeedThreshold = 82,
 		StealRadius = 3.6,
 		DiveStealRadius = 4.5,
-		CatchMaxSpeed = 46, -- Only slow shots / weak rollers get caught cleanly
+		CatchMaxSpeed = 46,
 		HoldDuration = 1.45,
-		ReactionDelay = 0.36, -- Noticeably slower reaction so close power shots fly past
+		ReactionDelay = 0.36,
 		FastShotExtraDelay = 0.08,
-		DiveTriggerDistZ = 42, -- Ball must be near the box before GK commits to a dive
-		JumpTriggerDistZ = 34, -- Ball must be near the goal before GK jumps
+		DiveTriggerDistZ = 42,
+		JumpTriggerDistZ = 34,
 		AutoDiveWindow = 0.48,
 		AutoJumpWindow = 0.42,
 		ClearPower = 60,
