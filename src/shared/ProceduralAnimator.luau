@@ -1,6 +1,8 @@
 --!strict
 -- Smooth procedural Motor6D animation engine + ground-locked 2-bone leg IK
--- foot-planting for connected ~6.8-stud mannequin footballer rigs.
+-- foot-planting with realistic brisk stride cadence, underdamped spring-damper
+-- upper-body clumsiness on direction changes/starts/stops, and heavy PowerShot
+-- follow-through for connected ~6.8-stud mannequin footballer rigs.
 
 local ProceduralAnimator = {}
 ProceduralAnimator.__index = ProceduralAnimator
@@ -133,8 +135,8 @@ local function makeFootState(sideSign: number, initialPos: Vector3): FootState
 		CurrentPos = initialPos,
 		IsStepping = false,
 		StepProgress = 0,
-		StepDuration = 0.16,
-		StepLiftHeight = 0.45,
+		StepDuration = 0.15,
+		StepLiftHeight = 0.40,
 	}
 end
 
@@ -153,7 +155,10 @@ function ProceduralAnimator.new(character: Model)
 	self.SmoothedVel = Vector3.zero
 	self.PrevSmoothedVel = Vector3.zero
 	self.SpringLeanPitch = 0
+	self.SpringLeanPitchVel = 0
 	self.SpringLeanRoll = 0
+	self.SpringLeanRollVel = 0
+	self.ClumsyFlail = 0
 	self.LastStepSide = 1
 	self.LeftFoot = makeFootState(-1, Vector3.new(-0.42, ANKLE_GROUND_Y, 0))
 	self.RightFoot = makeFootState(1, Vector3.new(0.42, ANKLE_GROUND_Y, 0))
@@ -201,17 +206,18 @@ function ProceduralAnimator:_stepFootState(
 	isSprinting: boolean,
 	dt: number
 )
-	local isMoving = speed > 1.2
+	local isMoving = speed > 1.0
+	-- Brisk, realistic foot cadence even at slower walk/sprint speeds (no slow-mo float)
 	local stepDur = if isMoving
-		then math.clamp(0.195 - speed * 0.0020, 0.115, 0.195)
-		else 0.155
+		then math.clamp(0.185 - speed * 0.0022, 0.125, 0.185)
+		else 0.145
 	local leadDist = if isMoving
-		then math.clamp(speed * (stepDur * 0.56), 0.42, 1.52)
+		then math.clamp(speed * (stepDur * 0.52), 0.28, 1.05)
 		else 0.0
 	local liftHeight = if not isMoving
-		then 0.34
-		elseif isSprinting then math.clamp(0.82 + (speed - 24) * 0.024, 0.85, 1.22)
-		else math.clamp(0.42 + speed * 0.018, 0.44, 0.88)
+		then 0.28
+		elseif isSprinting then math.clamp(0.56 + (speed - 16) * 0.024, 0.56, 0.82)
+		else math.clamp(0.30 + speed * 0.016, 0.30, 0.58)
 
 	if foot.IsStepping then
 		foot.StepProgress += dt / math.max(foot.StepDuration, 0.05)
@@ -244,8 +250,8 @@ function ProceduralAnimator:_stepFootState(
 	local behindDist = if isMoving then -offset:Dot(moveDir) else 0
 
 	local triggerDist = if isMoving
-		then math.clamp(0.70 + speed * 0.016, 0.74, 1.36)
-		else 0.38
+		then math.clamp(0.52 + speed * 0.018, 0.54, 1.04)
+		else 0.32
 
 	local wantsStep = (distFromIdeal >= triggerDist) or (isMoving and behindDist >= (triggerDist * 0.88))
 	if not wantsStep then
@@ -257,7 +263,7 @@ function ProceduralAnimator:_stepFootState(
 		elseif isSprinting then 0.56
 		else 0.78
 
-	local emergencyStretch = distFromIdeal >= 1.66
+	local emergencyStretch = distFromIdeal >= 1.56
 	local otherAllows = (not otherFoot.IsStepping) or (otherFoot.StepProgress >= overlapGate) or emergencyStretch
 
 	if otherAllows then
@@ -335,22 +341,33 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	end
 	local localAccel = rootCF:VectorToObjectSpace(rawAccel)
 
-	local speedNorm = clamp01(speed / 30)
+	local speedNorm = clamp01(speed / 22.5)
 	local baseForwardLean = if isGK and speed < 1.2
 		then -10
-		elseif isSprinting then -15
-		else (-2 - speedNorm * 9)
-	local accelPitch = math.clamp(localAccel.Z * 0.14, -10, 10)
-	local targetPitch = math.clamp(baseForwardLean + accelPitch, -24, 10)
-	local targetRoll = math.clamp(-localAccel.X * 0.18, -14, 14)
+		elseif isSprinting then -14
+		else (-2 - speedNorm * 7)
 
-	local springAlpha = 1 - math.exp(-11 * dt)
-	self.SpringLeanPitch += (targetPitch - self.SpringLeanPitch) * springAlpha
-	self.SpringLeanRoll += (targetRoll - self.SpringLeanRoll) * springAlpha
+	-- Strong acceleration/braking/cut impulses create an off-balance lurch
+	local accelPitch = math.clamp(localAccel.Z * 0.26, -16, 16)
+	local targetPitch = math.clamp(baseForwardLean + accelPitch, -28, 16)
+	local targetRoll = math.clamp(-localAccel.X * 0.30, -20, 20)
+
+	-- Underdamped spring-damper: overshoots slightly and settles with natural clumsiness
+	local stiffness = 68
+	local damping = 8.5
+	self.SpringLeanPitchVel += ((targetPitch - self.SpringLeanPitch) * stiffness - self.SpringLeanPitchVel * damping) * dt
+	self.SpringLeanPitch = math.clamp(self.SpringLeanPitch + self.SpringLeanPitchVel * dt, -34, 24)
+
+	self.SpringLeanRollVel += ((targetRoll - self.SpringLeanRoll) * stiffness - self.SpringLeanRollVel * damping) * dt
+	self.SpringLeanRoll = math.clamp(self.SpringLeanRoll + self.SpringLeanRollVel * dt, -26, 26)
+
+	-- Flare arms slightly out for balance on hard starts, stops, and direction cuts
+	local jerkMag = math.clamp((rawAccel.Magnitude - 22) / 55, 0, 1)
+	self.ClumsyFlail += (jerkMag - self.ClumsyFlail) * (1 - math.exp(-10 * dt))
 
 	local leftLocal = rootCF:PointToObjectSpace(self.LeftFoot.CurrentPos)
 	local rightLocal = rootCF:PointToObjectSpace(self.RightFoot.CurrentPos)
-	local strideSwing = math.clamp((rightLocal.Z - leftLocal.Z) / 2.3, -1, 1)
+	local strideSwing = math.clamp((rightLocal.Z - leftLocal.Z) / 2.0, -1, 1)
 	local footSpread = Vector3.new(
 		self.LeftFoot.CurrentPos.X - self.RightFoot.CurrentPos.X,
 		0,
@@ -360,7 +377,7 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	local breathe = if speed < 1.2 then math.sin(timeNow * 2.5) * 0.025 else 0
 	local basePelvisDrop = if isGK then -0.34 else -0.22
 	local strideDip = math.clamp((footSpread - 0.85) * 0.16, 0, 0.34)
-	local flightBounce = if (self.LeftFoot.IsStepping and self.RightFoot.IsStepping) then 0.16 else 0
+	local flightBounce = if (self.LeftFoot.IsStepping and self.RightFoot.IsStepping) then 0.14 else 0
 	local pelvisY = basePelvisDrop - strideDip + flightBounce + breathe
 
 	local hipYaw = strideSwing * (if isSprinting then 9 else 5.5)
@@ -392,18 +409,24 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	local leftHipRot, leftKneeRot = solveLegIK(lowerTorsoCF, leftHipRest, leftTargetWorld, -1)
 	local rightHipRot, rightKneeRot = solveLegIK(lowerTorsoCF, rightHipRest, rightTargetWorld, 1)
 
-	local armSwingDeg = strideSwing * (if isSprinting then 58 else (24 + speedNorm * 28))
-	local armOutDeg = if isGK and speed < 1.2 then 22 else (7 + math.abs(self.SpringLeanRoll) * 0.45)
+	local armSwingDeg = strideSwing * (if isSprinting then 56 else (24 + speedNorm * 28))
+	local armOutDeg = if isGK and speed < 1.2
+		then 22
+		else (7 + math.abs(self.SpringLeanRoll) * 0.65 + self.ClumsyFlail * 22)
 	local elbowBendDeg = if isGK and speed < 1.2
 		then 48
 		elseif speed < 1.2 then 16
-		elseif isSprinting then 84
+		elseif isSprinting then 82
 		else (26 + speedNorm * 44)
 
 	local pose: PoseTable = {
 		RootJoint = rootOffsetCF,
 		Waist = CFrame.Angles(rad(self.SpringLeanPitch * 0.45), rad(torsoCounterYaw), rad(self.SpringLeanRoll * 0.35)),
-		Neck = CFrame.Angles(rad(-self.SpringLeanPitch * 0.85), rad(-torsoCounterYaw * 0.45), rad(-self.SpringLeanRoll * 0.5)),
+		Neck = CFrame.Angles(
+			rad(-self.SpringLeanPitch * 0.65 - self.SpringLeanPitchVel * 0.08),
+			rad(-torsoCounterYaw * 0.45),
+			rad(-self.SpringLeanRoll * 0.35 - self.SpringLeanRollVel * 0.06)
+		),
 		LeftHip = leftHipRot,
 		LeftKnee = leftKneeRot,
 		RightHip = rightHipRot,
@@ -522,42 +545,55 @@ local function buildActionPose(state: string, elapsed: number, animDir: number):
 			{
 				t = 0.0,
 				pose = {
-					RootJoint = CFrame.new(0, -0.22, 0.08) * CFrame.Angles(rad(-10), rad(-28), 0),
-					Waist = CFrame.Angles(rad(-10), rad(-24), 0),
-					Neck = CFrame.Angles(rad(12), rad(26), 0),
-					LeftHip = CFrame.Angles(rad(26), 0, rad(-6)),
-					LeftKnee = CFrame.Angles(rad(-30), 0, 0),
-					RightHip = CFrame.Angles(rad(-78), 0, rad(6)),
-					RightKnee = CFrame.Angles(rad(-96), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(42), 0, rad(-44)),
+					RootJoint = CFrame.new(0, -0.24, 0.10) * CFrame.Angles(rad(-12), rad(-32), rad(-6)),
+					Waist = CFrame.Angles(rad(-12), rad(-26), 0),
+					Neck = CFrame.Angles(rad(14), rad(28), 0),
+					LeftHip = CFrame.Angles(rad(28), 0, rad(-6)),
+					LeftKnee = CFrame.Angles(rad(-32), 0, 0),
+					RightHip = CFrame.Angles(rad(-84), 0, rad(6)),
+					RightKnee = CFrame.Angles(rad(-102), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(46), 0, rad(-48)),
 					LeftElbow = CFrame.Angles(rad(48), 0, 0),
-					RightShoulder = CFrame.Angles(rad(-52), 0, rad(28)),
+					RightShoulder = CFrame.Angles(rad(-56), 0, rad(30)),
 					RightElbow = CFrame.Angles(rad(40), 0, 0),
 				},
 			},
 			{
 				t = 0.11,
 				pose = {
-					RootJoint = CFrame.new(0, 0.04, -0.26) * CFrame.Angles(rad(16), rad(28), 0),
-					Waist = CFrame.Angles(rad(14), rad(26), 0),
-					Neck = CFrame.Angles(rad(-10), rad(-22), 0),
-					LeftHip = CFrame.Angles(rad(-24), 0, rad(-6)),
-					LeftKnee = CFrame.Angles(rad(-12), 0, 0),
-					RightHip = CFrame.Angles(rad(98), 0, rad(4)),
-					RightKnee = CFrame.Angles(rad(-6), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(-54), 0, rad(-38)),
+					RootJoint = CFrame.new(0, 0.14, -0.32) * CFrame.Angles(rad(22), rad(36), rad(10)),
+					Waist = CFrame.Angles(rad(18), rad(30), rad(6)),
+					Neck = CFrame.Angles(rad(-14), rad(-26), 0),
+					LeftHip = CFrame.Angles(rad(-28), 0, rad(-8)),
+					LeftKnee = CFrame.Angles(rad(-14), 0, 0),
+					RightHip = CFrame.Angles(rad(110), rad(12), rad(6)),
+					RightKnee = CFrame.Angles(rad(-4), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(-62), 0, rad(-44)),
 					LeftElbow = CFrame.Angles(rad(52), 0, 0),
-					RightShoulder = CFrame.Angles(rad(62), 0, rad(26)),
-					RightElbow = CFrame.Angles(rad(44), 0, 0),
+					RightShoulder = CFrame.Angles(rad(70), 0, rad(32)),
+					RightElbow = CFrame.Angles(rad(46), 0, 0),
 				},
 			},
 			{
-				t = 0.40,
+				t = 0.28,
 				pose = {
-					RootJoint = CFrame.new(0, -0.14, 0) * CFrame.Angles(rad(6), rad(12), 0),
-					Waist = CFrame.Angles(rad(4), rad(10), 0),
-					RightHip = CFrame.Angles(rad(34), 0, 0),
-					RightKnee = CFrame.Angles(rad(-22), 0, 0),
+					RootJoint = CFrame.new(0, -0.22, -0.18) * CFrame.Angles(rad(10), rad(24), rad(12)),
+					Waist = CFrame.Angles(rad(8), rad(16), rad(8)),
+					LeftHip = CFrame.Angles(rad(14), 0, rad(-8)),
+					LeftKnee = CFrame.Angles(rad(-34), 0, 0),
+					RightHip = CFrame.Angles(rad(44), rad(8), rad(10)),
+					RightKnee = CFrame.Angles(rad(-32), 0, 0),
+					LeftShoulder = CFrame.Angles(rad(-24), 0, rad(-38)),
+					RightShoulder = CFrame.Angles(rad(34), 0, rad(36)),
+				},
+			},
+			{
+				t = 0.46,
+				pose = {
+					RootJoint = CFrame.new(0, -0.14, 0) * CFrame.Angles(rad(4), rad(8), 0),
+					Waist = CFrame.Angles(rad(2), rad(6), 0),
+					RightHip = CFrame.Angles(rad(16), 0, 0),
+					RightKnee = CFrame.Angles(rad(-16), 0, 0),
 				},
 			},
 		}, elapsed)
@@ -1012,6 +1048,11 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 		if delta.Magnitude > 8.0 then
 			self.SmoothedVel = Vector3.zero
 			self.PrevSmoothedVel = Vector3.zero
+			self.SpringLeanPitch = 0
+			self.SpringLeanPitchVel = 0
+			self.SpringLeanRoll = 0
+			self.SpringLeanRollVel = 0
+			self.ClumsyFlail = 0
 			self.FeetNeedReset = true
 		else
 			local rawHorizVel = Vector3.new(delta.X, 0, delta.Z) / stepDt
@@ -1037,6 +1078,11 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 	if self.WasRagdolled then
 		self.WasRagdolled = false
 		self.FeetNeedReset = true
+		self.SpringLeanPitch = 0
+		self.SpringLeanPitchVel = 0
+		self.SpringLeanRoll = 0
+		self.SpringLeanRollVel = 0
+		self.ClumsyFlail = 0
 		for _, name in JOINT_NAMES do
 			self.CurrentPose[name] = ZERO_CF
 		end

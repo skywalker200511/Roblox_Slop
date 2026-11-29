@@ -1,10 +1,10 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Scaled for ~6.8-stud lean athletic footballers with deliberate, readable
--- game pace (time-scaled ball speed + gravity + drag so shots travel slower
--- without losing any range or height), generous high-speed ball trapping up
--- to a power-shot cap, flick-up (V), dribble moves (Z / X), jump (Space),
--- volley & overhead kicks, ground through-ball curve, and mouse-pitch elevation.
+-- Scaled for ~6.8-stud lean athletic footballers with realistic walk/sprint
+-- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag
+-- (shots travel slower without losing range or height), generous high-speed ball
+-- trapping up to a power-shot cap, flick-up (V), dribble moves (Z / X), jump
+-- (Space), volley & overhead kicks, ground through-ball curve, and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -59,14 +59,14 @@ local Config = {
 		CurveShootRollDeg = 5.0,
 	},
 
-	-- Deliberate, weighty arcade player movement (~0.75x previous speed) + vertical jump
+	-- Slower, realistic footballer movement with weighty inertia on starts, stops & cuts
 	Movement = {
-		WalkSpeed = 20,
-		SprintSpeed = 30,
+		WalkSpeed = 14.5,
+		SprintSpeed = 22.5,
 		DribbleSpeedMultiplier = 0.94,
-		Acceleration = 165,
-		Deceleration = 145,
-		TurnResponsiveness = 28,
+		Acceleration = 92,
+		Deceleration = 88,
+		TurnResponsiveness = 18,
 		MaxStamina = 100,
 		StaminaDrainPerSec = 20,
 		StaminaRegenPerSec = 22,

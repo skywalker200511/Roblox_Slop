@@ -1,7 +1,8 @@
 --!strict
 -- Responsive Roblox close third-person + first-person action camera.
 -- Locks cursor cleanly onto the viewport on click/focus when MouseLocked is
--- enabled so mouse look works immediately without needing to hold RMB.
+-- enabled, supports impact camera shake on heavy Power Shots, and caches
+-- character parts & RaycastParams for smooth high-FPS rendering.
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -35,6 +36,10 @@ function CameraController.new()
 	self.CurrentLateralShift = 0
 	self.CurrentRollRad = 0
 	self.ExternalTransparency = 0
+
+	self.ShakeTimeLeft = 0
+	self.ShakeDuration = 0.25
+	self.ShakeIntensity = 0
 
 	self.CachedCharacter = nil :: Model?
 	self.CachedParts = {} :: { BasePart }
@@ -144,6 +149,12 @@ function CameraController:pulseShotLinger(curveSign: number, isPowerShot: boolea
 	self.LingerIsPower = isPowerShot
 end
 
+function CameraController:triggerShake(intensity: number, duration: number)
+	self.ShakeIntensity = math.max(self.ShakeIntensity, intensity)
+	self.ShakeDuration = math.max(duration, 0.05)
+	self.ShakeTimeLeft = self.ShakeDuration
+end
+
 function CameraController:toggleViewMode(): string
 	if self.TargetDistance <= Config.Camera.FirstPersonThreshold then
 		self.TargetDistance = math.clamp(
@@ -177,6 +188,8 @@ function CameraController:resetView()
 	self.CurrentLateralShift = 0
 	self.CurrentRollRad = 0
 	self.ExternalTransparency = 0
+	self.ShakeTimeLeft = 0
+	self.ShakeIntensity = 0
 	self.LastAppliedTransparency = -1
 	self.Initialized = false
 	self:_enforceCursorLock()
@@ -303,6 +316,21 @@ function CameraController:update(dt: number, character: Model?)
 	local baseRot = CFrame.Angles(0, self.Yaw, 0) * CFrame.Angles(self.Pitch, 0, 0)
 	local angledRot = baseRot * CFrame.Angles(0, 0, self.CurrentRollRad)
 
+	local shakeOffset = Vector3.zero
+	local shakeRoll = 0
+	if self.ShakeTimeLeft > 0 then
+		self.ShakeTimeLeft = math.max(0, self.ShakeTimeLeft - dt)
+		local decay = (self.ShakeTimeLeft / self.ShakeDuration) ^ 2
+		local t = now * 52
+		local amp = self.ShakeIntensity * decay
+		shakeOffset = baseRot.RightVector * (math.sin(t) * amp)
+			+ baseRot.UpVector * (math.cos(t * 1.37) * amp * 0.75)
+		shakeRoll = math.sin(t * 1.15) * math.rad(1.8) * decay
+	else
+		self.ShakeIntensity = 0
+	end
+	local finalRot = angledRot * CFrame.Angles(0, 0, shakeRoll)
+
 	local targetFocus = root.Position + Vector3.new(0, if inFirstPerson then cfg.FirstPersonEyeHeight else cfg.FocusHeight, 0)
 	if not self.Initialized then
 		self.SmoothedFocus = targetFocus
@@ -313,7 +341,7 @@ function CameraController:update(dt: number, character: Model?)
 	end
 
 	if inFirstPerson then
-		cam.CFrame = CFrame.new(self.SmoothedFocus) * angledRot
+		cam.CFrame = CFrame.new(self.SmoothedFocus + shakeOffset) * finalRot
 		return
 	end
 
@@ -335,7 +363,7 @@ function CameraController:update(dt: number, character: Model?)
 		finalCamPos = Vector3.new(finalCamPos.X, 1.35, finalCamPos.Z)
 	end
 
-	cam.CFrame = CFrame.new(finalCamPos) * angledRot
+	cam.CFrame = CFrame.new(finalCamPos + shakeOffset) * finalRot
 end
 
 return CameraController

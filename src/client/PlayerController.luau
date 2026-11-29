@@ -1,12 +1,13 @@
 --!strict
--- Agile arcade football player movement with snappy 180-degree pivots,
--- stamina/sprint, zero-lag leading-foot ball possession (clamped cleanly inside
--- pitch lines while allowing walk-ins through the goal mouth), Q/E curve toggles,
--- LMB+RMB Power Shot, Flick-Up (V), lateral/forward Dribble Moves (Z / X),
--- smooth frame-independent Jump (Space) + air Volley / Bicycle Kick shots,
--- power-meter-driven trajectory line color gradient, heavy player transparency
--- while charging/shooting, tackles disabled while in possession, true physical
--- ragdoll on launch/impacts, and smooth recovery.
+-- Weighty arcade football player movement with realistic walk/sprint pace,
+-- subtle clumsiness on sharp direction cuts & start/stops, stamina/sprint,
+-- zero-lag leading-foot ball possession (clamped cleanly inside pitch lines
+-- while allowing walk-ins through the goal mouth), Q/E curve toggles,
+-- LMB+RMB Power Shot with heavy follow-through & camera shake, Flick-Up (V),
+-- lateral/forward Dribble Moves (Z / X), smooth Jump (Space) + air Volley /
+-- Bicycle Kick shots, power-meter-driven trajectory line color gradient,
+-- heavy player transparency while charging/shooting, tackles disabled while
+-- in possession, true physical ragdoll on launch/impacts, and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -155,6 +156,7 @@ function PlayerController.new(remotes: {
 	self.DribbleMoveUntil = 0
 	self.LaunchStartTime = 0
 	self.LastSlideFleckTime = 0
+	self.LastCutFleckTime = 0
 
 	self.CurveMode = "Off"
 	self.IsChargingShot = false
@@ -466,6 +468,7 @@ function PlayerController:_releaseShot()
 		self.VerticalVel = math.max(self.VerticalVel, 14)
 		self:_setAnim("BicycleKick", 0)
 		self.CameraController:pulseShotLinger(0, true)
+		self.CameraController:triggerShake(0.30, 0.22)
 		self.Remotes.Action:FireServer("Shoot", {
 			aimDir = camAimDir,
 			charge = math.max(chargeAlpha, 0.72),
@@ -498,10 +501,12 @@ function PlayerController:_releaseShot()
 
 	if isPower then
 		self.State = "Action"
-		self.StateEndTime = now + 0.38
+		self.StateEndTime = now + 0.46
 		self.ActionCooldownUntil = now + Config.Actions.PowerShot.Cooldown
+		self.CurrentVel = flatAim * 13
+		self.CameraController:triggerShake(0.42, 0.28)
 		self:_setAnim("PowerShot", 0)
-		self:_emitFootVFX("GrassFlecks", 10)
+		self:_emitFootVFX("GrassFlecks", 14)
 	elseif curveSign ~= 0 then
 		self.State = "Action"
 		self.StateEndTime = now + 0.34
@@ -953,10 +958,14 @@ function PlayerController:update(dt: number)
 
 				if curSpeed > 1.0 and turnDot < 0.55 then
 					local cutSeverity = (0.55 - turnDot) / 1.55
-					self.CurrentVel *= math.exp(-(16 + cutSeverity * 24) * dt)
+					self.CurrentVel *= math.exp(-(9.5 + cutSeverity * 14) * dt)
+					if cutSeverity > 0.65 and curSpeed > 12 and (now - self.LastCutFleckTime) >= 0.14 then
+						self.LastCutFleckTime = now
+						self:_emitFootVFX("GrassFlecks", 3)
+					end
 				end
 
-				rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 2.2 else 1.0)
+				rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 1.65 else 1.0)
 			end
 
 			local diff = targetVel - self.CurrentVel
