@@ -4,7 +4,7 @@
 -- 2. Sets up shared RemoteEvents under ReplicatedStorage.Remotes
 -- 3. Spawns connected mannequin footballers (offset cleanly for multiplayer),
 --    32-panel ball, reactive goalkeeper, and practice tackle opponent
--- 4. Drives physics, possession, Normal/Curve/Power Shots, Flick-Up, Dribble Moves,
+-- 4. Drives physics, possession, jump ball drop, Normal/Curve/Power Shots,
 --    tackles (disabled in possession), keeper, opponent, and scoring
 
 local Players = game:GetService("Players")
@@ -200,6 +200,10 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		resetPlay()
 		sendFeedback("KICKOFF RESET", "Info")
 		return
+	elseif actionName == "DropBall" then
+		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else Vector3.zero
+		ballController:dropOnJump(player, carryVel)
+		return
 	end
 
 	local char = player.Character
@@ -307,7 +311,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 	end
 
 	ballController:step(clampedDt, playerList, function(player: Player)
-		-- Broadcast to all clients so friends also see each other's dribble foot taps
 		DribbleTouchRemote:FireAllClients(player.UserId)
 	end, opponentController)
 

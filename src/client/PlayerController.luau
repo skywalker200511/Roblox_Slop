@@ -5,10 +5,10 @@
 -- (clamped cleanly inside pitch lines while allowing walk-ins through the goal
 -- mouth), Q/E curve toggles, LMB+RMB Power Shot with heavy follow-through &
 -- camera shake, off-ball LMB Standing Tackle / Poke (shot meter & tracer only
--- appear when possessing the ball), smooth Jump (Space) + air Volley / Bicycle
--- Kick shots, camera toggle on V, heavy player transparency while charging /
--- shooting, tackles disabled while in possession, true physical ragdoll on
--- launch/impacts, and smooth recovery.
+-- appear when possessing the ball), smooth Jump (Space, drops possession if
+-- holding the ball) + air Volley / Bicycle Kick shots, camera toggle on V,
+-- heavy player transparency while charging/shooting, tackles disabled while
+-- in possession, true physical ragdoll on launch/impacts, and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -565,6 +565,24 @@ function PlayerController:_tryJump(now: number)
 	self.LastJumpTime = now
 	self.VerticalVel = Config.Movement.JumpVelocity or 24
 	self:_emitFootVFX("DustPuff", 5)
+
+	-- Jumping while holding the ball releases possession cleanly onto the turf
+	local ball = Workspace:FindFirstChild("Football") :: BasePart?
+	if self:_hasPossession(ball) then
+		self.LocalReleaseLockUntil = now + 0.65
+		if self.IsChargingShot then
+			self.IsChargingShot = false
+			self.IsPowerShot = false
+			self:_hideTracer()
+		end
+		local flatCarry = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
+		if ball then
+			ball.AssemblyLinearVelocity = flatCarry * 0.80
+		end
+		self.Remotes.Action:FireServer("DropBall", {
+			vel = flatCarry,
+		})
+	end
 end
 
 function PlayerController:_bindInputs()
@@ -642,7 +660,6 @@ function PlayerController:_bindInputs()
 				self.IsPowerShot = false
 				self:_releaseShot()
 			else
-				-- Off-ball LMB performs a standing tackle / poke instead of charging a shot
 				self:_triggerStandingTackle(now)
 			end
 			return
@@ -711,7 +728,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	local targetY = groundY
 	local yFollowRate = 18
 
-	-- Smoothly cushion aerial balls from chest or knee height down to the feet
 	local trapKind = (ball:GetAttribute("TrapKind") :: string?) or ""
 	local trapTime = (ball:GetAttribute("TrapTime") :: number?) or 0
 	local trapElapsed = math.max(0, workspace:GetServerTimeNow() - trapTime)
@@ -842,7 +858,6 @@ function PlayerController:update(dt: number)
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = self:_getMoveInput()
 
-	-- Cancel shot charging immediately if possession is lost
 	if self.IsChargingShot and not hasBall then
 		self.IsChargingShot = false
 		self.IsPowerShot = false

@@ -4,8 +4,9 @@
 -- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag,
 -- height-aware ball trapping (foot, knee/thigh, and chest control) up to a
 -- power-shot cap, flick-up (V), dribble moves (Z / X), jump (Space), volley &
--- overhead kicks, controlled tackle knockback, balanced slower/beatable GK AI,
--- ground through-ball curve, and mouse-pitch elevation.
+-- overhead kicks, controlled tackle knockback, balanced slower/beatable GK AI
+-- (leaves realistic space near posts for well-placed shots), ground
+-- through-ball curve, and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -92,10 +93,10 @@ local Config = {
 		SpinDecayGround = 0.25,
 
 		ClaimRange = 6.0,
-		AerialClaimRange = 5.4, -- Trapping range for bouncing/airborne balls (knee & chest)
-		ClaimMaxHeight = 6.4, -- Height above player's feet (covers up to upper chest, even mid-jump)
-		KneeControlMinHeight = 2.05, -- Above this height -> KneeControl animation
-		ChestControlMinHeight = 3.75, -- Above this height -> ChestControl animation
+		AerialClaimRange = 5.4,
+		ClaimMaxHeight = 6.4,
+		KneeControlMinHeight = 2.05,
+		ChestControlMinHeight = 3.75,
 		ClaimMaxSpeed = 80,
 		FootLeadForward = 2.08,
 		FootSideOffset = 0.45,
@@ -195,7 +196,7 @@ local Config = {
 		StandingTackle = {
 			Range = 8.8,
 			OpponentHitRange = 9.5,
-			PokePower = 14, -- Short, controlled knock so tackler can step onto the ball
+			PokePower = 14,
 			Lift = 0.04,
 			LungeSpeed = 21,
 			ActiveTime = 0.20,
@@ -205,7 +206,7 @@ local Config = {
 		SlideTackle = {
 			Range = 9.2,
 			OpponentHitRange = 10.2,
-			DeflectPower = 20, -- Controlled slide knock without blasting ball across the pitch
+			DeflectPower = 20,
 			Lift = 0.06,
 			SlideSpeed = 36,
 			SlideDuration = 0.44,
@@ -238,21 +239,24 @@ local Config = {
 		ReturnSpeed = 14,
 	},
 
-	-- Slower, less reactive, beatable Goalkeeper AI
+	-- Slower, less reactive, beatable Goalkeeper AI with shorter dive distance
+	-- and capped lateral patrol/dive limits so well-placed corner shots go in.
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		MaxAdvanceZ = -179.5,
+		MaxPatrolX = 8.5, -- Stays near center-to-mid goal instead of hugging posts
+		MaxDiveX = 11.0, -- Leaves genuine space inside both posts (posts at +-19)
 		ShuffleSpeed = 7.5,
-		DiveDistance = 13.5,
-		MaxAutoDiveDistance = 8.2,
+		DiveDistance = 8.5,
+		MaxAutoDiveDistance = 5.5, -- Shorter auto-dive leap so corners stay scoreable
 		DiveDuration = 0.68,
 		JumpDuration = 0.62,
 		LandDuration = 0.40,
 		StandUpDuration = 0.52,
 		ReturnSpeed = 12,
 		SaveReachRadius = 3.4,
-		DiveSaveReachRadius = 4.4,
-		JumpSaveReachRadius = 4.3,
+		DiveSaveReachRadius = 3.9,
+		JumpSaveReachRadius = 3.9,
 		PowerShotReachScale = 0.78,
 		PowerShotSpeedThreshold = 82,
 		StealRadius = 3.6,

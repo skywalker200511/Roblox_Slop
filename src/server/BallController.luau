@@ -2,9 +2,9 @@
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
 -- floaty low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
 -- catch damping, anti-tunneling pitch-line rebounds so the ball never goes out,
--- height-aware Foot / Knee / Chest ball trapping, flick-up & dribble touches,
--- controlled tackle knockback with victim reclaim lockout, responsive volley /
--- bicycle detection, and possession handoff.
+-- height-aware Foot / Knee / Chest ball trapping, jump possession drop, flick-up
+-- & dribble touches, controlled tackle knockback with victim reclaim lockout,
+-- responsive volley / bicycle detection, and possession handoff.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -353,6 +353,25 @@ function BallController:releasePossession(pickupLockSec: number?)
 	end
 end
 
+-- Drops the ball onto the turf when the possessing player jumps, keeping gentle
+-- ground roll momentum and locking out the jumper from reclaiming it mid-air.
+function BallController:dropOnJump(player: Player, carryVel: Vector3?)
+	if self.Owner ~= player then
+		return
+	end
+	self:releasePossession(0.12)
+	self.PlayerPickupLockUntil[player] = os.clock() + 0.65
+
+	local flatCarry = if carryVel then Vector3.new(carryVel.X, 0, carryVel.Z) else Vector3.zero
+	if flatCarry.Magnitude > 28 then
+		flatCarry = flatCarry.Unit * 28
+	end
+	self.Ball.AssemblyLinearVelocity = flatCarry * 0.80
+	self.SpinVec = Vector3.zero
+	self.ActiveShot = false
+	self.Trail.Enabled = false
+end
+
 function BallController:setTrailColor(color: Color3, enabled: boolean)
 	self.Trail.Color = ColorSequence.new(color)
 	self.Trail.Enabled = enabled
@@ -412,7 +431,6 @@ function BallController:dispossess(knockDir: Vector3, power: number, lift: numbe
 	local previousOwner = self.Owner
 	self:releasePossession(0.26)
 	if previousOwner then
-		-- Prevent the tackled player from immediately magnet-reclaiming the gently poked ball
 		self.PlayerPickupLockUntil[previousOwner] = os.clock() + 0.75
 	end
 	local dir = ShotPhysics.flatUnit(knockDir)
@@ -853,12 +871,10 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 			continue
 		end
 
-		-- Don't auto-catch your own rising Flick-Up right away so Flick -> Jump -> Volley still feels effortless
 		if player == self.LastFlicker and now < self.FlickSelfLockUntil and vel.Y > 2.5 then
 			continue
 		end
 
-		-- Measure ball height relative to player's feet so bouncing & mid-jump balls can be trapped cleanly
 		local playerFeetY = root.Position.Y - STANDING_ROOT_Y
 		local relY = pos.Y - playerFeetY
 		local effectiveRange = if relY >= kneeMinY then aerialClaimRange else Config.Ball.ClaimRange
