@@ -1,9 +1,11 @@
 --!strict
 -- Slower, beatable Goalkeeper AI:
--- - Tracks the ball smoothly along the goal line within MaxPatrolX (leaves space near posts)
--- - Shorter dive distance & MaxDiveX cap so well-placed corner shots cleanly beat the keeper
--- - Waits until shots are near goal with realistic reaction delay
--- - Tighter body/glove save hitboxes, catches slow shots, and steals from very close dribblers.
+-- - Walks/jogs across the full goal mouth to intercept and cleanly catch slow
+--   rollers / weak shots (never awkwardly dives past a slow ball from midfield)
+-- - Keeps tighter patrol/dive limits (MaxPatrolX / MaxDiveX / MaxAutoDiveDistance)
+--   on medium & fast shots so well-placed corner shots cleanly beat the keeper
+-- - Waits until fast shots are near goal with realistic reaction delay
+-- - Tighter body/glove save hitboxes and steals from very close dribblers.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -121,9 +123,9 @@ function GoalkeeperController:_catchBall(feedbackText: string)
 	self.StateStart = now
 
 	local curPos = self.Root.Position
-	local maxHoldX = Config.Goalkeeper.MaxDiveX or 11.0
+	local fullGoalClampX = (Config.Goal.Width / 2) - 1.5
 	local holdPos = Vector3.new(
-		math.clamp(curPos.X, -maxHoldX, maxHoldX),
+		math.clamp(curPos.X, -fullGoalClampX, fullGoalClampX),
 		self.HomePos.Y,
 		math.max(curPos.Z, self.HomePos.Z)
 	)
@@ -170,7 +172,7 @@ function GoalkeeperController:triggerLongBall()
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self:_setAnim("GKClear", 0)
 
-	local curPos = Vector3.new(math.clamp(self.Root.Position.X, -10, 10), self.HomePos.Y, self.HomePos.Z)
+	local curPos = Vector3.new(math.clamp(self.Root.Position.X, -14, 14), self.HomePos.Y, self.HomePos.Z)
 	self.Root.CFrame = CFrame.lookAt(curPos, curPos + Vector3.new(0, 0, 20))
 
 	if self.BallController.GKHasBall then
@@ -193,13 +195,13 @@ end
 
 -- Predicts shot arrival using current velocity WITHOUT cheating on Magnus curve spin,
 -- so whipped curve shots can genuinely fool the keeper.
-function GoalkeeperController:_predictShotIntercept(ballPos: Vector3, ballVel: Vector3, keeperZ: number): (Vector3?, number)
-	if ballVel.Z >= -10 or ballPos.Z <= keeperZ or ballPos.Z > (keeperZ + 145) then
+function GoalkeeperController:_predictShotIntercept(ballPos: Vector3, ballVel: Vector3, keeperZ: number, horizonOverride: number?): (Vector3?, number)
+	if ballVel.Z >= -1.2 or ballPos.Z <= keeperZ or ballPos.Z > (keeperZ + 175) then
 		return nil, 999
 	end
 
-	local horizon = 1.20
-	local segs = 12
+	local horizon = horizonOverride or 1.25
+	local segs = 14
 	local points = ShotPhysics.sampleTrajectory(ballPos, ballVel, Vector3.zero, horizon, segs)
 	local dtSeg = horizon / segs
 
@@ -229,8 +231,8 @@ function GoalkeeperController:step(dt: number)
 	end
 	local ballPos = ball.Position
 	local ballVel = ball.AssemblyLinearVelocity
+	local ballSpeed = ballVel.Magnitude
 
-	-- Reset reaction timer on every fresh kick so close-range shots never get instant-read
 	local kickTime = self.BallController.LastKickTime or 0
 	if kickTime ~= self.LastSeenKickTime then
 		self.LastSeenKickTime = kickTime
@@ -309,10 +311,12 @@ function GoalkeeperController:step(dt: number)
 			self.Model:SetAttribute("MoveSpeed", cfg.ReturnSpeed)
 		end
 	else
-		-- Idle: smoothly track the ball's angle within MaxPatrolX so the posts stay open
 		local curPos = root.Position
+		local halfGoal = Config.Goal.Width / 2
 		local maxPatrolX = cfg.MaxPatrolX or 8.5
 		local maxAdvanceZ = cfg.MaxAdvanceZ or -179.5
+		local slowGatherMaxZ = cfg.SlowGatherMaxZ or -168.0
+		local slowGatherCap = cfg.SlowGatherMaxSpeed or 42
 		local goalZ = Config.Goal.AwayGoalZ
 		local distBallToGoalZ = math.max(ballPos.Z - goalZ, 6.0)
 		local boxProgress = math.clamp((ballPos.Z - (goalZ + 58)) / -42, 0, 1)
@@ -321,30 +325,65 @@ function GoalkeeperController:step(dt: number)
 		local angleX = ballPos.X * ((desiredZ - goalZ) / distBallToGoalZ)
 		local closeWeight = math.clamp(1 - (distBallToGoalZ - 14) / 48, 0.25, 0.85)
 		local desiredX = math.clamp(angleX * (1 - closeWeight) + ballPos.X * closeWeight, -maxPatrolX, maxPatrolX)
+		local moveSpeed = cfg.ShuffleSpeed or 7.5
 
-		local isShotIncoming = (self.BallController.Owner == nil)
-			and (not self.BallController.GKHasBall)
+		local isLooseBall = (self.BallController.Owner == nil) and (not self.BallController.GKHasBall) and (not self.BallController.OpponentHasBall)
+		local isSlowBall = isLooseBall and (ballSpeed <= slowGatherCap) and (ballPos.Z > goalZ)
+		local handledSlowGather = false
+
+		-- 1. Slow rollers / weak shots / dying loose balls near the box:
+		-- Walk/jog directly to intercept & catch across the full goal width (never dive past them!)
+		if isSlowBall then
+			local slowRollingTowardGoal = (ballVel.Z < -1.2) and (ballPos.Z < (goalZ + 140))
+			local slowLooseInBox = (ballPos.Z < (goalZ + 28)) and (math.abs(ballPos.X) <= (halfGoal + 5.0)) and (ballSpeed <= 22)
+
+			if slowRollingTowardGoal then
+				local hitPos = self:_predictShotIntercept(ballPos, ballVel, self.HomePos.Z, 4.5)
+				local targetLineX = if hitPos then hitPos.X else ballPos.X
+				if math.abs(targetLineX) <= (halfGoal + 3.0) then
+					local fullGoalX = halfGoal - 0.8
+					desiredX = math.clamp(targetLineX, -fullGoalX, fullGoalX)
+					if ballPos.Z <= (slowGatherMaxZ + 12) then
+						-- Meet the slow roller slightly out in front of the goal line
+						desiredX = math.clamp(ballPos.X, -fullGoalX, fullGoalX)
+						desiredZ = math.clamp(ballPos.Z - 0.5, self.HomePos.Z, slowGatherMaxZ)
+					else
+						desiredZ = self.HomePos.Z
+					end
+					moveSpeed = cfg.SlowGatherSpeed or 13.5
+					handledSlowGather = true
+				end
+			elseif slowLooseInBox then
+				local fullGoalX = halfGoal + 3.0
+				desiredX = math.clamp(ballPos.X, -fullGoalX, fullGoalX)
+				desiredZ = math.clamp(ballPos.Z, self.HomePos.Z, slowGatherMaxZ)
+				moveSpeed = cfg.SlowGatherSpeed or 13.5
+				handledSlowGather = true
+			end
+		end
+
+		-- 2. Medium / Fast incoming shots: keep capped patrol & dive reach so well-placed corners score
+		local isFastShotIncoming = (not handledSlowGather)
+			and isLooseBall
 			and (ballVel.Z < -10)
 			and (ballPos.Z > curPos.Z)
 
-		if isShotIncoming then
+		if isFastShotIncoming then
 			if self.ShotDetectedAt == 0 then
 				self.ShotDetectedAt = now
 			end
 
 			local ballDistFromKeeperZ = ballPos.Z - curPos.Z
-			local hitPos, hitTime = self:_predictShotIntercept(ballPos, ballVel, curPos.Z)
+			local hitPos, hitTime = self:_predictShotIntercept(ballPos, ballVel, curPos.Z, 1.20)
 			if hitPos then
-				local onTargetX = math.abs(hitPos.X) <= (Config.Goal.Width / 2 + 2.2)
+				local onTargetX = math.abs(hitPos.X) <= (halfGoal + 2.2)
 				local onTargetY = hitPos.Y <= (Config.Goal.Height + 1.5) and hitPos.Y >= 0
 
 				if onTargetX and onTargetY then
-					-- Cap strafing inside MaxPatrolX so corners remain open for well-placed shots
 					desiredX = math.clamp(hitPos.X, -maxPatrolX, maxPatrolX)
 
 					local lateralGap = hitPos.X - curPos.X
 					local absGap = math.abs(lateralGap)
-					local ballSpeed = ballVel.Magnitude
 					local baseDelay = cfg.ReactionDelay or 0.36
 					local extraDelay = if ballSpeed >= (cfg.PowerShotSpeedThreshold or 82)
 						then (cfg.FastShotExtraDelay or 0.08)
@@ -374,7 +413,7 @@ function GoalkeeperController:step(dt: number)
 					end
 				end
 			end
-		else
+		elseif not handledSlowGather then
 			self.ShotDetectedAt = 0
 
 			-- Dive out only when an attacker dribbles very close inside the 6-yard area
@@ -393,11 +432,10 @@ function GoalkeeperController:step(dt: number)
 		local targetPos = Vector3.new(desiredX, self.HomePos.Y, desiredZ)
 		local diff = targetPos - curPos
 		local dist = diff.Magnitude
-		local shuffleSpeed = cfg.ShuffleSpeed or 7.5
 		local nextPos = curPos
 		local movedSpeed = 0
 		if dist > 0.16 then
-			local stepDist = math.min(dist, shuffleSpeed * dt)
+			local stepDist = math.min(dist, moveSpeed * dt)
 			nextPos = curPos + diff.Unit * stepDist
 			movedSpeed = stepDist / math.max(dt, 0.001)
 		end
@@ -407,7 +445,7 @@ function GoalkeeperController:step(dt: number)
 		self.Model:SetAttribute("MoveSpeed", movedSpeed)
 	end
 
-	-- Save / Catch / Dribbler-Steal detection (tightened hitboxes)
+	-- Save / Catch / Dribbler-Steal detection
 	if (now - self.LastSaveTime) < 0.45 then
 		return
 	end
@@ -415,12 +453,13 @@ function GoalkeeperController:step(dt: number)
 	local isDiving = (self.State == "DiveLeft" or self.State == "DiveRight" or self.State == "Land")
 	local isJumping = (self.State == "Jump")
 	local isPossessedByAttacker = self.BallController.Owner ~= nil
-	local ballSpeed = ballVel.Magnitude
+	local catchCap = cfg.CatchMaxSpeed or 46
 
 	local reach = if isPossessedByAttacker
 		then (if isDiving then (cfg.DiveStealRadius or 4.5) else (cfg.StealRadius or 3.6))
 		elseif isDiving then cfg.DiveSaveReachRadius
 		elseif isJumping then (cfg.JumpSaveReachRadius or 3.9)
+		elseif ballSpeed <= (cfg.SlowGatherMaxSpeed or 42) then (cfg.SlowGatherReachRadius or 4.2)
 		else cfg.SaveReachRadius
 
 	if not isPossessedByAttacker and ballSpeed >= (cfg.PowerShotSpeedThreshold or 82) then
@@ -441,7 +480,6 @@ function GoalkeeperController:step(dt: number)
 			return
 		end
 
-		local catchCap = cfg.CatchMaxSpeed or 46
 		if ballSpeed <= catchCap then
 			self:_catchBall("GK CATCH!")
 			return

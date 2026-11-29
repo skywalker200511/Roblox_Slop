@@ -2,11 +2,11 @@
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Scaled for ~6.8-stud lean athletic footballers with realistic walk/sprint
 -- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag,
--- height-aware ball trapping (foot, knee/thigh, and chest control) up to a
--- power-shot cap, flick-up (V), dribble moves (Z / X), jump (Space), volley &
--- overhead kicks, controlled tackle knockback, balanced slower/beatable GK AI
--- (leaves realistic space near posts for well-placed shots), ground
--- through-ball curve, and mouse-pitch elevation.
+-- height-aware ball trapping (foot, knee/thigh, and chest control), loose-ball
+-- shot/volley pre-loading with distance-based tracer opacity, controlled tackle
+-- knockback, balanced GK AI (gathers slow rollers across the full goal while
+-- keeping well-placed fast shots near the posts beatable), ground through-ball
+-- curve, and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -120,13 +120,18 @@ local Config = {
 		ChargeExponent = 1.25,
 	},
 
-	-- Shooting, flick-up, dribble move, jump, volley, and controlled-knockback tackle tuning.
+	-- Shooting, loose-ball pre-loading, flick-up, dribble move, jump, volley, and tackle tuning.
 	Actions = {
 		ChargeFillTime = 1.15,
 		GroundAimPitchDeg = -6,
 		MaxAimPitchDeg = 28,
 		MinElevation = 0.0,
 		MaxElevation = 0.46,
+
+		-- Loose-ball shot/volley pre-loading when looking at a nearby loose ball
+		PreloadMaxDistance = 26,
+		PreloadLookDot = 0.68,
+		FirstTimeQueueWindow = 1.15,
 
 		NormalShot = {
 			Range = 8.4,
@@ -239,22 +244,27 @@ local Config = {
 		ReturnSpeed = 14,
 	},
 
-	-- Slower, less reactive, beatable Goalkeeper AI with shorter dive distance
-	-- and capped lateral patrol/dive limits so well-placed corner shots go in.
+	-- Slower, beatable Goalkeeper AI:
+	-- - Walks/jogs across the full goal width to gather slow rollers & weak shots
+	-- - Keeps tighter patrol/dive limits on fast/well-placed shots so corners stay scoreable
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		MaxAdvanceZ = -179.5,
-		MaxPatrolX = 8.5, -- Stays near center-to-mid goal instead of hugging posts
-		MaxDiveX = 11.0, -- Leaves genuine space inside both posts (posts at +-19)
+		SlowGatherMaxZ = -168.0, -- Can step out to gather dying/slow rollers in the box
+		SlowGatherMaxSpeed = 42, -- Shots/rollers at or below this speed are walked over & caught
+		SlowGatherSpeed = 13.5, -- Jog speed to intercept slow rollers cleanly across the full goal
+		MaxPatrolX = 8.5,
+		MaxDiveX = 11.0,
 		ShuffleSpeed = 7.5,
 		DiveDistance = 8.5,
-		MaxAutoDiveDistance = 5.5, -- Shorter auto-dive leap so corners stay scoreable
+		MaxAutoDiveDistance = 5.5,
 		DiveDuration = 0.68,
 		JumpDuration = 0.62,
 		LandDuration = 0.40,
 		StandUpDuration = 0.52,
 		ReturnSpeed = 12,
 		SaveReachRadius = 3.4,
+		SlowGatherReachRadius = 4.2,
 		DiveSaveReachRadius = 3.9,
 		JumpSaveReachRadius = 3.9,
 		PowerShotReachScale = 0.78,

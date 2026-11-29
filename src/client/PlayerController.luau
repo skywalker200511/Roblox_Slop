@@ -4,11 +4,13 @@
 -- zero-lag leading-foot ball possession with smooth Chest & Knee cushion drops
 -- (clamped cleanly inside pitch lines while allowing walk-ins through the goal
 -- mouth), Q/E curve toggles, LMB+RMB Power Shot with heavy follow-through &
--- camera shake, off-ball LMB Standing Tackle / Poke (shot meter & tracer only
--- appear when possessing the ball), smooth Jump (Space, drops possession if
--- holding the ball) + air Volley / Bicycle Kick shots, camera toggle on V,
--- heavy player transparency while charging/shooting, tackles disabled while
--- in possession, true physical ragdoll on launch/impacts, and smooth recovery.
+-- camera shake, loose-ball shot/volley pre-loading when looking at a nearby
+-- loose ball (with distance-fading trajectory line & first-time strike/volley
+-- on release), off-ball LMB Standing Tackle / Poke when not looking at a nearby
+-- loose ball, smooth Jump (Space, drops possession if holding the ball), camera
+-- toggle on V, heavy player transparency while charging/shooting, tackles
+-- disabled while in possession, true physical ragdoll on launch/impacts, and
+-- smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -24,6 +26,13 @@ local PlayerController = {}
 PlayerController.__index = PlayerController
 
 local STANDING_GROUND_Y = 3.625
+
+type PendingFirstTimeShot = {
+	ChargeAlpha: number,
+	CurveSign: number,
+	IsPower: boolean,
+	ExpiresAt: number,
+}
 
 local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: number, dt: number): Vector3
 	local curYaw = math.atan2(currentDir.X, currentDir.Z)
@@ -159,6 +168,8 @@ function PlayerController.new(remotes: {
 
 	self.CurveMode = "Off"
 	self.IsChargingShot = false
+	self.IsPreloadingLoose = false
+	self.PendingFirstTimeShot = nil :: PendingFirstTimeShot?
 	self.IsPowerShot = false
 	self.LmbDown = false
 	self.RmbDown = false
@@ -213,6 +224,8 @@ function PlayerController:resetLocalState()
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.State = "Free"
 	self.IsChargingShot = false
+	self.IsPreloadingLoose = false
+	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
 	self.LmbDown = false
 	self.RmbDown = false
@@ -281,7 +294,8 @@ function PlayerController:_updateTracer(
 	velocity: Vector3,
 	spin: Vector3,
 	chargeAlpha: number,
-	isPowerShot: boolean
+	isPowerShot: boolean,
+	visibilityAlpha: number?
 )
 	self.TracerVisible = true
 	local segs = self.TracerSegments
@@ -293,18 +307,26 @@ function PlayerController:_updateTracer(
 		#segs
 	)
 
+	local segCount = #segs
 	local thick = Config.Tracer.Thickness
+	local startTrans = Config.Tracer.StartTransparency
+	local endTrans = Config.Tracer.EndTransparency
+	local vis = math.clamp(if visibilityAlpha ~= nil then visibilityAlpha else 1.0, 0.05, 1.0)
 	local lineColor = computeChargeTrajectoryColor(chargeAlpha, isPowerShot)
 
-	for i = 1, #segs do
+	for i = 1, segCount do
 		local p0 = points[i]
 		local p1 = points[i + 1]
 		local delta = p1 - p0
 		local len = delta.Magnitude
 		local seg = segs[i]
 		if len > 0.04 then
+			local frac = (i - 1) / math.max(segCount - 1, 1)
+			local fadeT = math.clamp((frac - 0.35) / 0.65, 0, 1)
+			local baseTrans = startTrans + (endTrans - startTrans) * (fadeT * fadeT)
 			local mid = (p0 + p1) * 0.5
 			seg.Color = lineColor
+			seg.Transparency = 1 - (1 - baseTrans) * vis
 			seg.Size = Vector3.new(len + 0.14, thick, thick)
 			seg.CFrame = CFrame.lookAt(mid, p1) * CFrame.Angles(0, math.rad(90), 0)
 		else
@@ -318,7 +340,6 @@ function PlayerController:_setAnim(animState: string, animDir: number?)
 	if not char then
 		return
 	end
-	-- Never let a finishing action's Idle reset overwrite an active Goal celebration
 	if animState == "Idle" and char:GetAttribute("AnimState") == "Celebrate" then
 		return
 	end
@@ -369,6 +390,59 @@ function PlayerController:_hasPossession(ball: BasePart?): boolean
 	return ball:GetAttribute("OwnerUserId") == Players.LocalPlayer.UserId
 end
 
+function PlayerController:_isBallLoose(ball: BasePart?): boolean
+	if not ball then
+		return false
+	end
+	if (ball:GetAttribute("OwnerUserId") :: number?) ~= 0 then
+		return false
+	end
+	if ball:GetAttribute("PossessedByOpponent") == true or ball:GetAttribute("PossessedByGK") == true then
+		return false
+	end
+	return true
+end
+
+function PlayerController:_isLookingAtBall(ball: BasePart): boolean
+	local minDot = Config.Actions.PreloadLookDot or 0.68
+	local cam = Workspace.CurrentCamera
+	if cam then
+		local toBall3D = ball.Position - cam.CFrame.Position
+		if toBall3D.Magnitude > 0.5 then
+			if cam.CFrame.LookVector:Dot(toBall3D.Unit) >= minDot then
+				return true
+			end
+		end
+	end
+
+	if self.Root then
+		local flatToBall = Vector3.new(ball.Position.X - self.Root.Position.X, 0, ball.Position.Z - self.Root.Position.Z)
+		if flatToBall.Magnitude <= 4.2 then
+			return true
+		end
+		local camFwd = self.CameraController:getPlanarForward()
+		if camFwd:Dot(flatToBall.Unit) >= minDot then
+			return true
+		end
+	end
+	return false
+end
+
+function PlayerController:_canPreloadLooseBall(ball: BasePart?, maxDistOverride: number?): (boolean, number)
+	if not self.Root or not ball or not self:_isBallLoose(ball) then
+		return false, 999
+	end
+	local flatDist = Vector3.new(ball.Position.X - self.Root.Position.X, 0, ball.Position.Z - self.Root.Position.Z).Magnitude
+	local maxDist = maxDistOverride or (Config.Actions.PreloadMaxDistance or 26)
+	if flatDist > maxDist then
+		return false, flatDist
+	end
+	if not self:_isLookingAtBall(ball) then
+		return false, flatDist
+	end
+	return true, flatDist
+end
+
 function PlayerController:_getAerialOption(ball: BasePart?): string?
 	if not self.Root or not ball or self:_hasPossession(ball) then
 		return nil
@@ -411,6 +485,8 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 	end
 
 	self.IsChargingShot = false
+	self.IsPreloadingLoose = false
+	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
 	self:_hideTracer()
 	self.State = "Launched"
@@ -447,6 +523,8 @@ function PlayerController:_triggerStandingTackle(now: number)
 	local tackleDir = if moveDir.Magnitude > 0.1 then moveDir else self.CameraController:getPlanarForward()
 	self.FacingDir = tackleDir
 	self.IsChargingShot = false
+	self.IsPreloadingLoose = false
+	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
 	self:_hideTracer()
 	self.State = "Action"
@@ -458,27 +536,13 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self.Remotes.Action:FireServer("StandingTackle", { aimDir = tackleDir })
 end
 
-function PlayerController:_releaseShot()
-	self:_hideTracer()
-
-	local isPower = self.IsPowerShot
-	self.IsChargingShot = false
-	self.IsPowerShot = false
-
-	if not self.Root or self.State ~= "Free" then
-		return
-	end
-	local now = os.clock()
-	if now < self.ActionCooldownUntil then
-		return
+function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, curveSign: number, isPower: boolean, now: number): boolean
+	if not self.Root then
+		return false
 	end
 
-	local ball = Workspace:FindFirstChild("Football") :: BasePart?
-	local chargeAlpha = self:_getChargeAlpha(now)
 	local camAimDir = self.CameraController:getAimDirection()
 	local flatAim = ShotPhysics.flatUnit(camAimDir)
-	local curveSign = self:_getCurveSign()
-
 	self.FacingDir = flatAim
 
 	local aerial = self:_getAerialOption(ball)
@@ -497,7 +561,7 @@ function PlayerController:_releaseShot()
 			isPowerShot = false,
 		})
 		self:_setCurveMode("Off")
-		return
+		return true
 	elseif aerial == "Volley" then
 		self.State = "Action"
 		self.StateEndTime = now + Config.Actions.Volley.RecoveryTime
@@ -513,14 +577,23 @@ function PlayerController:_releaseShot()
 			isPowerShot = false,
 		})
 		self:_setCurveMode("Off")
-		return
+		return true
 	end
 
-	if not self:_hasPossession(ball) then
-		return
+	local hasBall = self:_hasPossession(ball)
+	local maxRange = if isPower
+		then Config.Actions.PowerShot.Range
+		elseif curveSign ~= 0 then Config.Actions.CurveShot.Range
+		else Config.Actions.NormalShot.Range
+	local dist3D = (ball.Position - self.Root.Position).Magnitude
+
+	if not hasBall and (not self:_isBallLoose(ball) or dist3D > maxRange) then
+		return false
 	end
 
-	local launchOrigin = ShotPhysics.computeLaunchOrigin(self.Root.Position, camAimDir)
+	local launchOrigin = if hasBall
+		then ShotPhysics.computeLaunchOrigin(self.Root.Position, camAimDir)
+		else ball.Position
 	self.LocalReleaseLockUntil = now + 0.34
 	self.CameraController:pulseShotLinger(curveSign, isPower)
 
@@ -555,6 +628,52 @@ function PlayerController:_releaseShot()
 	if self.CurveMode ~= "Off" then
 		self:_setCurveMode("Off")
 	end
+	return true
+end
+
+function PlayerController:_releaseShot()
+	self:_hideTracer()
+
+	local isPower = self.IsPowerShot
+	local wasPreloading = self.IsPreloadingLoose
+	self.IsChargingShot = false
+	self.IsPreloadingLoose = false
+	self.IsPowerShot = false
+
+	if not self.Root or self.State ~= "Free" then
+		return
+	end
+	local now = os.clock()
+	if now < self.ActionCooldownUntil then
+		return
+	end
+
+	local ball = Workspace:FindFirstChild("Football") :: BasePart?
+	if not ball then
+		return
+	end
+
+	local chargeAlpha = self:_getChargeAlpha(now)
+	local curveSign = self:_getCurveSign()
+
+	if self:_executeStrike(ball, chargeAlpha, curveSign, isPower, now) then
+		self.PendingFirstTimeShot = nil
+		return
+	end
+
+	-- If released while pre-loading a loose ball slightly before reaching it,
+	-- queue a first-time strike/volley that fires the instant the player gets in range!
+	if wasPreloading and self:_isBallLoose(ball) then
+		local canPreload = self:_canPreloadLooseBall(ball, (Config.Actions.PreloadMaxDistance or 26) + 2)
+		if canPreload then
+			self.PendingFirstTimeShot = {
+				ChargeAlpha = chargeAlpha,
+				CurveSign = curveSign,
+				IsPower = isPower,
+				ExpiresAt = now + (Config.Actions.FirstTimeQueueWindow or 1.15),
+			}
+		end
+	end
 end
 
 function PlayerController:_tryJump(now: number)
@@ -575,9 +694,11 @@ function PlayerController:_tryJump(now: number)
 		self.LocalReleaseLockUntil = now + 0.65
 		if self.IsChargingShot then
 			self.IsChargingShot = false
+			self.IsPreloadingLoose = false
 			self.IsPowerShot = false
 			self:_hideTracer()
 		end
+		self.PendingFirstTimeShot = nil
 		local flatCarry = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
 		if ball then
 			ball.AssemblyLinearVelocity = flatCarry * 0.80
@@ -651,17 +772,28 @@ function PlayerController:_bindInputs()
 			if now < self.ActionCooldownUntil then
 				return
 			end
+			local isPowerChord = self.RmbDown or ((now - self.LastRmbDownTime) <= 0.16)
 			if hasBall then
-				local isPowerChord = self.RmbDown or ((now - self.LastRmbDownTime) <= 0.16)
 				self.IsChargingShot = true
+				self.IsPreloadingLoose = false
+				self.PendingFirstTimeShot = nil
 				self.IsPowerShot = isPowerChord
 				self.ChargeStartTime = now
-			elseif self:_getAerialOption(ball) ~= nil then
-				self.ChargeStartTime = now
-				self.IsPowerShot = false
-				self:_releaseShot()
 			else
-				self:_triggerStandingTackle(now)
+				local canPreload = self:_canPreloadLooseBall(ball)
+				if canPreload then
+					self.IsChargingShot = true
+					self.IsPreloadingLoose = true
+					self.PendingFirstTimeShot = nil
+					self.IsPowerShot = isPowerChord
+					self.ChargeStartTime = now
+				elseif self:_getAerialOption(ball) ~= nil then
+					self.ChargeStartTime = now
+					self.IsPowerShot = false
+					self:_releaseShot()
+				else
+					self:_triggerStandingTackle(now)
+				end
 			end
 			return
 		end
@@ -684,6 +816,8 @@ function PlayerController:_bindInputs()
 			self.FacingDir = slideDir
 			self.SlideDir = slideDir
 			self.IsChargingShot = false
+			self.IsPreloadingLoose = false
+			self.PendingFirstTimeShot = nil
 			self.IsPowerShot = false
 			self:_hideTracer()
 			self.State = "Slide"
@@ -859,10 +993,43 @@ function PlayerController:update(dt: number)
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = self:_getMoveInput()
 
-	if self.IsChargingShot and not hasBall then
-		self.IsChargingShot = false
-		self.IsPowerShot = false
-		self:_hideTracer()
+	-- Manage active charge state (possession vs. loose-ball pre-load)
+	local preloadFlatDist = 999
+	if self.IsChargingShot then
+		if self.IsPreloadingLoose then
+			if hasBall then
+				-- Seamlessly carry over pre-loaded charge once the player reaches the ball
+				self.IsPreloadingLoose = false
+			else
+				local canKeep, dist = self:_canPreloadLooseBall(ball, (Config.Actions.PreloadMaxDistance or 26) + 2.5)
+				preloadFlatDist = dist
+				if not canKeep then
+					self.IsChargingShot = false
+					self.IsPreloadingLoose = false
+					self.IsPowerShot = false
+					self:_hideTracer()
+				end
+			end
+		elseif not hasBall then
+			self.IsChargingShot = false
+			self.IsPowerShot = false
+			self:_hideTracer()
+		end
+	end
+
+	-- Fire queued first-time shot/volley the moment the player enters strike/volley range
+	local pending = self.PendingFirstTimeShot
+	if pending then
+		if now >= pending.ExpiresAt or self.State ~= "Free" or not ball then
+			self.PendingFirstTimeShot = nil
+		elseif not hasBall and not self:_isBallLoose(ball) then
+			self.PendingFirstTimeShot = nil
+		elseif now >= self.ActionCooldownUntil then
+			if self:_executeStrike(ball, pending.ChargeAlpha, pending.CurveSign, pending.IsPower, now) then
+				self.PendingFirstTimeShot = nil
+				hasBall = false
+			end
+		end
 	end
 
 	if self.State == "Action" then
@@ -958,7 +1125,7 @@ function PlayerController:update(dt: number)
 		if hasBall then
 			targetSpeed *= Config.Movement.DribbleSpeedMultiplier
 		end
-		if self.IsChargingShot then
+		if self.IsChargingShot and not self.IsPreloadingLoose then
 			targetSpeed *= 0.76
 		end
 
@@ -1090,15 +1257,30 @@ function PlayerController:update(dt: number)
 			self.PossessionRing.Transparency = 1
 		end
 
-		if self.IsChargingShot and hasBall and self.State == "Free" then
+		if self.IsChargingShot and self.State == "Free" and (hasBall or self.IsPreloadingLoose) then
 			local camAim = self.CameraController:getAimDirection()
-			local launchOrigin = ShotPhysics.computeLaunchOrigin(root.Position, camAim)
-			local shotKind = if self.IsPowerShot
-				then "PowerShot"
+			local launchOrigin = if hasBall
+				then ShotPhysics.computeLaunchOrigin(root.Position, camAim)
+				else ball.Position
+
+			local isAirBall = (not hasBall) and (ball.Position.Y >= Config.Actions.Volley.MinBallY)
+			local shotKind = if aerialOption == "BicycleKick"
+				then "BicycleKick"
+				elseif aerialOption == "Volley" or isAirBall then "Volley"
+				elseif self.IsPowerShot then "PowerShot"
 				elseif curveSign ~= 0 then "CurveShot"
 				else "NormalShot"
+
+			local visAlpha = 1.0
+			if self.IsPreloadingLoose then
+				local strikeRange = if isAirBall then Config.Actions.Volley.Range else Config.Actions.NormalShot.Range
+				local maxDist = Config.Actions.PreloadMaxDistance or 26
+				local proxT = math.clamp((maxDist - preloadFlatDist) / math.max(maxDist - strikeRange, 1), 0, 1)
+				visAlpha = 0.14 + 0.86 * (proxT * proxT)
+			end
+
 			local vel, spin = ShotPhysics.computeShot(camAim, chargeAlpha, shotKind, curveSign)
-			self:_updateTracer(launchOrigin, vel, spin, chargeAlpha, self.IsPowerShot)
+			self:_updateTracer(launchOrigin, vel, spin, chargeAlpha, self.IsPowerShot, visAlpha)
 		else
 			self:_hideTracer()
 		end
