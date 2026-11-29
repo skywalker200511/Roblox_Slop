@@ -5,7 +5,7 @@
 -- - Center Event Banner (GOAL!, POWER SHOT!, SAVE!, TACKLE HIT!, etc.)
 -- - Persistent Curve Direction badge (Curve: Off | Curve: Left | Curve: Right)
 -- - Bottom Stamina + Shot / Power Shot meter + Possession / Aerial indicator
--- - Off-screen Ball Locator & toggleable Control Guide from InputConfig
+-- - Off-screen Ball Locator & dynamically sized toggleable Control Guide from InputConfig
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -219,10 +219,18 @@ function HUDController.new()
 	addCorner(ballFinder, 14)
 	addStroke(ballFinder, Color3.fromRGB(242, 198, 56), 0.30)
 
+	local rowCount = 0
+	for _, actionKey in InputConfig.DisplayOrder do
+		if (InputConfig.Bindings :: any)[actionKey] then
+			rowCount += 1
+		end
+	end
+	local guideHeight = 38 + rowCount * 22
+
 	local guidePanel = Instance.new("Frame")
 	guidePanel.Name = "ControlGuide"
-	guidePanel.Size = UDim2.new(0, 266, 0, 412)
-	guidePanel.Position = UDim2.new(1, -280, 0, 74)
+	guidePanel.Size = UDim2.new(0, 272, 0, guideHeight)
+	guidePanel.Position = UDim2.new(1, -286, 0, 74)
 	guidePanel.BackgroundColor3 = Color3.fromRGB(16, 22, 34)
 	guidePanel.BackgroundTransparency = 0.20
 	guidePanel.BorderSizePixel = 0
@@ -265,7 +273,7 @@ function HUDController.new()
 		row.Parent = listFrame
 
 		local keyPill = Instance.new("TextLabel")
-		keyPill.Size = UDim2.new(0, 96, 1, 0)
+		keyPill.Size = UDim2.new(0, 102, 1, 0)
 		keyPill.BackgroundColor3 = Color3.fromRGB(34, 46, 66)
 		keyPill.Font = Enum.Font.GothamBold
 		keyPill.TextSize = 11
@@ -275,8 +283,8 @@ function HUDController.new()
 		addCorner(keyPill, 5)
 
 		local desc = Instance.new("TextLabel")
-		desc.Size = UDim2.new(1, -102, 1, 0)
-		desc.Position = UDim2.new(0, 102, 0, 0)
+		desc.Size = UDim2.new(1, -108, 1, 0)
+		desc.Position = UDim2.new(0, 108, 0, 0)
 		desc.BackgroundTransparency = 1
 		desc.Font = Enum.Font.GothamMedium
 		desc.TextSize = 11

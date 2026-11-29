@@ -4,11 +4,11 @@
 -- zero-lag leading-foot ball possession with smooth Chest & Knee cushion drops
 -- (clamped cleanly inside pitch lines while allowing walk-ins through the goal
 -- mouth), Q/E curve toggles, LMB+RMB Power Shot with heavy follow-through &
--- camera shake, Flick-Up (V), lateral/forward Dribble Moves (Z / X), smooth
--- Jump (Space) + air Volley / Bicycle Kick shots, power-meter-driven trajectory
--- line color gradient, heavy player transparency while charging/shooting,
--- tackles disabled while in possession, true physical ragdoll on launch/impacts,
--- and smooth recovery.
+-- camera shake, off-ball LMB Standing Tackle / Poke (shot meter & tracer only
+-- appear when possessing the ball), smooth Jump (Space) + air Volley / Bicycle
+-- Kick shots, camera toggle on V, heavy player transparency while charging /
+-- shooting, tackles disabled while in possession, true physical ragdoll on
+-- launch/impacts, and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -153,8 +153,6 @@ function PlayerController.new(remotes: {
 	self.StateEndTime = 0
 	self.ActionCooldownUntil = 0
 	self.SlideDir = Vector3.new(0, 0, -1)
-	self.DribbleMoveVel = Vector3.zero
-	self.DribbleMoveUntil = 0
 	self.LaunchStartTime = 0
 	self.LastSlideFleckTime = 0
 	self.LastCutFleckTime = 0
@@ -212,8 +210,6 @@ function PlayerController:resetLocalState()
 	self.CurrentVel = Vector3.zero
 	self.VerticalVel = 0
 	self.JumpHeightOffset = 0
-	self.DribbleMoveVel = Vector3.zero
-	self.DribbleMoveUntil = 0
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.State = "Free"
 	self.IsChargingShot = false
@@ -438,6 +434,26 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 	RagdollUtil.setRagdoll(self.Character, true, launchVel, tumbleSpin)
 end
 
+function PlayerController:_triggerStandingTackle(now: number)
+	if not self.Root then
+		return
+	end
+	local cfg = Config.Actions.StandingTackle
+	local moveDir = self:_getMoveInput()
+	local tackleDir = if moveDir.Magnitude > 0.1 then moveDir else self.CameraController:getPlanarForward()
+	self.FacingDir = tackleDir
+	self.IsChargingShot = false
+	self.IsPowerShot = false
+	self:_hideTracer()
+	self.State = "Action"
+	self.StateEndTime = now + cfg.ActiveTime + cfg.RecoveryTime
+	self.ActionCooldownUntil = self.StateEndTime
+	self.CurrentVel = tackleDir * cfg.LungeSpeed
+	self:_setAnim("StandingTackle", 0)
+	self:_emitFootVFX("GrassFlecks", 8)
+	self.Remotes.Action:FireServer("StandingTackle", { aimDir = tackleDir })
+end
+
 function PlayerController:_releaseShot()
 	self:_hideTracer()
 
@@ -496,6 +512,10 @@ function PlayerController:_releaseShot()
 		return
 	end
 
+	if not self:_hasPossession(ball) then
+		return
+	end
+
 	local launchOrigin = ShotPhysics.computeLaunchOrigin(self.Root.Position, camAimDir)
 	self.LocalReleaseLockUntil = now + 0.34
 	self.CameraController:pulseShotLinger(curveSign, isPower)
@@ -531,30 +551,6 @@ function PlayerController:_releaseShot()
 	if self.CurveMode ~= "Off" then
 		self:_setCurveMode("Off")
 	end
-end
-
-function PlayerController:_triggerDribbleMove(sideSign: number, now: number)
-	if not self.Root or not self.Humanoid then
-		return
-	end
-	local cfg = Config.Actions.DribbleMove
-	local fwd = ShotPhysics.flatUnit(self.CameraController:getPlanarForward())
-	local right = Vector3.new(-fwd.Z, 0, fwd.X)
-	local burstDir = (fwd * cfg.ForwardBurstSpeed + right * (sideSign * cfg.SideBurstSpeed))
-	local moveUnit = if burstDir.Magnitude > 0.01 then burstDir.Unit else fwd
-
-	self.FacingDir = rotateYawToward(self.FacingDir, moveUnit, 100, 0.25)
-	self.CurrentVel = moveUnit * math.max(cfg.SideBurstSpeed * 0.85, 18)
-	self.DribbleMoveVel = moveUnit * cfg.SideBurstSpeed
-	self.DribbleMoveUntil = now + cfg.Duration
-	self.ActionCooldownUntil = now + cfg.Cooldown
-	self.DribblePhase += 1.6
-
-	self:_emitFootVFX("GrassFlecks", 7)
-	self.Remotes.Action:FireServer("DribbleMove", {
-		aimDir = fwd,
-		sideSign = sideSign,
-	})
 end
 
 function PlayerController:_tryJump(now: number)
@@ -600,15 +596,6 @@ function PlayerController:_bindInputs()
 			self:resetLocalState()
 			self.Remotes.Action:FireServer("ResetPlay", {})
 			return
-		elseif InputConfig.matchesInput("GKDiveLeft", input) then
-			self.Remotes.Action:FireServer("GKDiveLeft", {})
-			return
-		elseif InputConfig.matchesInput("GKDiveRight", input) then
-			self.Remotes.Action:FireServer("GKDiveRight", {})
-			return
-		elseif InputConfig.matchesInput("GKLongBall", input) then
-			self.Remotes.Action:FireServer("GKLongBall", {})
-			return
 		end
 
 		if not self.Root or not self.Humanoid then
@@ -645,60 +632,27 @@ function PlayerController:_bindInputs()
 			if now < self.ActionCooldownUntil then
 				return
 			end
-			local isPowerChord = self.RmbDown or ((now - self.LastRmbDownTime) <= 0.16)
-			if self:_getAerialOption(ball) ~= nil then
+			if hasBall then
+				local isPowerChord = self.RmbDown or ((now - self.LastRmbDownTime) <= 0.16)
+				self.IsChargingShot = true
+				self.IsPowerShot = isPowerChord
+				self.ChargeStartTime = now
+			elseif self:_getAerialOption(ball) ~= nil then
 				self.ChargeStartTime = now
 				self.IsPowerShot = false
 				self:_releaseShot()
 			else
-				self.IsChargingShot = true
-				self.IsPowerShot = isPowerChord
-				self.ChargeStartTime = now
+				-- Off-ball LMB performs a standing tackle / poke instead of charging a shot
+				self:_triggerStandingTackle(now)
 			end
 			return
-		end
-
-		if InputConfig.matchesInput("FlickUp", input) then
-			if now < self.ActionCooldownUntil then
-				return
-			end
-			local aimDir = self.CameraController:getPlanarForward()
-			self.FacingDir = aimDir
-			self.LocalReleaseLockUntil = now + 0.35
-			self.State = "Action"
-			self.StateEndTime = now + 0.34
-			self.ActionCooldownUntil = now + Config.Actions.FlickUp.Cooldown
-			self:_setAnim("FlickUp", 0)
-			self:_emitFootVFX("GrassFlecks", 6)
-			self.Remotes.Action:FireServer("FlickUp", { aimDir = aimDir })
-			return
-		end
-
-		if hasBall and now >= self.ActionCooldownUntil then
-			if InputConfig.matchesInput("DribbleLeft", input) then
-				self:_triggerDribbleMove(-1, now)
-				return
-			elseif InputConfig.matchesInput("DribbleRight", input) then
-				self:_triggerDribbleMove(1, now)
-				return
-			end
 		end
 
 		if InputConfig.matchesInput("StandingTackle", input) then
 			if hasBall or now < self.ActionCooldownUntil then
 				return
 			end
-			local cfg = Config.Actions.StandingTackle
-			local moveDir = self:_getMoveInput()
-			local tackleDir = if moveDir.Magnitude > 0.1 then moveDir else self.CameraController:getPlanarForward()
-			self.FacingDir = tackleDir
-			self.State = "Action"
-			self.StateEndTime = now + cfg.ActiveTime + cfg.RecoveryTime
-			self.ActionCooldownUntil = self.StateEndTime
-			self.CurrentVel = tackleDir * cfg.LungeSpeed
-			self:_setAnim("StandingTackle", 0)
-			self:_emitFootVFX("GrassFlecks", 8)
-			self.Remotes.Action:FireServer("StandingTackle", { aimDir = tackleDir })
+			self:_triggerStandingTackle(now)
 			return
 		end
 
@@ -888,6 +842,13 @@ function PlayerController:update(dt: number)
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = self:_getMoveInput()
 
+	-- Cancel shot charging immediately if possession is lost
+	if self.IsChargingShot and not hasBall then
+		self.IsChargingShot = false
+		self.IsPowerShot = false
+		self:_hideTracer()
+	end
+
 	if self.State == "Action" then
 		if now >= self.StateEndTime then
 			self.State = "Free"
@@ -977,72 +938,59 @@ function PlayerController:update(dt: number)
 			self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + Config.Movement.StaminaRegenPerSec * dt)
 		end
 
-		if now < self.DribbleMoveUntil then
-			local remainBurst = math.max(0, (self.DribbleMoveUntil - now) / math.max(Config.Actions.DribbleMove.Duration, 0.05))
-			local burstVel = self.DribbleMoveVel * (0.45 + 0.55 * remainBurst)
-			self.CurrentVel = burstVel
-			local desiredFace = rotateYawToward(self.FacingDir, burstVel.Unit, 36, dt)
-			self.FacingDir = desiredFace
-			local nextY = self:_stepVerticalMotion(dt)
-			local nx, nz = clampRootXZToPitch(root.Position.X + burstVel.X * dt, root.Position.Z + burstVel.Z * dt)
-			local finalPos = Vector3.new(nx, nextY, nz)
-			root.CFrame = CFrame.lookAt(finalPos, finalPos + desiredFace)
-			root.AssemblyLinearVelocity = Vector3.new(burstVel.X, self.VerticalVel, burstVel.Z)
-		else
-			local targetSpeed = if isSprinting then Config.Movement.SprintSpeed else Config.Movement.WalkSpeed
-			if hasBall then
-				targetSpeed *= Config.Movement.DribbleSpeedMultiplier
-			end
-			if self.IsChargingShot then
-				targetSpeed *= 0.76
-			end
-
-			local targetVel = moveDir * targetSpeed
-			local rate = Config.Movement.Deceleration
-
-			if moveDir.Magnitude > 0.1 then
-				local curSpeed = self.CurrentVel.Magnitude
-				local turnDot = if curSpeed > 1.0 then self.CurrentVel.Unit:Dot(moveDir) else 1.0
-
-				if curSpeed > 1.0 and turnDot < 0.55 then
-					local cutSeverity = (0.55 - turnDot) / 1.55
-					self.CurrentVel *= math.exp(-(9.5 + cutSeverity * 14) * dt)
-					if cutSeverity > 0.65 and curSpeed > 12 and (now - self.LastCutFleckTime) >= 0.14 then
-						self.LastCutFleckTime = now
-						self:_emitFootVFX("GrassFlecks", 3)
-					end
-				end
-
-				rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 1.65 else 1.0)
-			end
-
-			local diff = targetVel - self.CurrentVel
-			local maxStep = rate * dt
-			if diff.Magnitude <= maxStep then
-				self.CurrentVel = targetVel
-			else
-				self.CurrentVel += diff.Unit * maxStep
-			end
-
-			local desiredFace = self.FacingDir
-			if self.CurrentVel.Magnitude > 0.3 then
-				local faceGoal = if self.IsChargingShot
-					then self.CameraController:getPlanarForward()
-					elseif moveDir.Magnitude > 0.1 then moveDir
-					else self.CurrentVel.Unit
-				desiredFace = rotateYawToward(self.FacingDir, faceGoal, Config.Movement.TurnResponsiveness, dt)
-				self.FacingDir = desiredFace
-			elseif self.IsChargingShot or hasBall then
-				desiredFace = rotateYawToward(self.FacingDir, self.CameraController:getPlanarForward(), 20, dt)
-				self.FacingDir = desiredFace
-			end
-
-			local nextY = self:_stepVerticalMotion(dt)
-			local nx, nz = clampRootXZToPitch(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
-			local finalPos = Vector3.new(nx, nextY, nz)
-			root.CFrame = CFrame.lookAt(finalPos, finalPos + desiredFace)
-			root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
+		local targetSpeed = if isSprinting then Config.Movement.SprintSpeed else Config.Movement.WalkSpeed
+		if hasBall then
+			targetSpeed *= Config.Movement.DribbleSpeedMultiplier
 		end
+		if self.IsChargingShot then
+			targetSpeed *= 0.76
+		end
+
+		local targetVel = moveDir * targetSpeed
+		local rate = Config.Movement.Deceleration
+
+		if moveDir.Magnitude > 0.1 then
+			local curSpeed = self.CurrentVel.Magnitude
+			local turnDot = if curSpeed > 1.0 then self.CurrentVel.Unit:Dot(moveDir) else 1.0
+
+			if curSpeed > 1.0 and turnDot < 0.55 then
+				local cutSeverity = (0.55 - turnDot) / 1.55
+				self.CurrentVel *= math.exp(-(9.5 + cutSeverity * 14) * dt)
+				if cutSeverity > 0.65 and curSpeed > 12 and (now - self.LastCutFleckTime) >= 0.14 then
+					self.LastCutFleckTime = now
+					self:_emitFootVFX("GrassFlecks", 3)
+				end
+			end
+
+			rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 1.65 else 1.0)
+		end
+
+		local diff = targetVel - self.CurrentVel
+		local maxStep = rate * dt
+		if diff.Magnitude <= maxStep then
+			self.CurrentVel = targetVel
+		else
+			self.CurrentVel += diff.Unit * maxStep
+		end
+
+		local desiredFace = self.FacingDir
+		if self.CurrentVel.Magnitude > 0.3 then
+			local faceGoal = if self.IsChargingShot
+				then self.CameraController:getPlanarForward()
+				elseif moveDir.Magnitude > 0.1 then moveDir
+				else self.CurrentVel.Unit
+			desiredFace = rotateYawToward(self.FacingDir, faceGoal, Config.Movement.TurnResponsiveness, dt)
+			self.FacingDir = desiredFace
+		elseif self.IsChargingShot or hasBall then
+			desiredFace = rotateYawToward(self.FacingDir, self.CameraController:getPlanarForward(), 20, dt)
+			self.FacingDir = desiredFace
+		end
+
+		local nextY = self:_stepVerticalMotion(dt)
+		local nx, nz = clampRootXZToPitch(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
+		local finalPos = Vector3.new(nx, nextY, nz)
+		root.CFrame = CFrame.lookAt(finalPos, finalPos + desiredFace)
+		root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
 	else
 		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
 		if self.State == "Action" then
@@ -1126,12 +1074,9 @@ function PlayerController:update(dt: number)
 			self.PossessionRing.Transparency = 1
 		end
 
-		if self.IsChargingShot and self.State == "Free" then
+		if self.IsChargingShot and hasBall and self.State == "Free" then
 			local camAim = self.CameraController:getAimDirection()
-			local launchOrigin = if hasBall
-				then ShotPhysics.computeLaunchOrigin(root.Position, camAim)
-				else ball.Position
-
+			local launchOrigin = ShotPhysics.computeLaunchOrigin(root.Position, camAim)
 			local shotKind = if self.IsPowerShot
 				then "PowerShot"
 				elseif curveSign ~= 0 then "CurveShot"
