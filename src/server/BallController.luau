@@ -5,7 +5,7 @@
 -- height-aware Foot / Knee / Chest ball trapping, latency-compensated in-stride
 -- knock-on push touches & speed-scaled flick-ups, dribble touches, controlled
 -- tackle knockback with victim reclaim lockout, responsive volley / bicycle
--- detection, and possession handoff.
+-- detection, last-touch player attribution, and possession handoff.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -101,7 +101,11 @@ local function build32PanelSurface(ball: Part)
 	end
 end
 
-function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImpactLaunch: (Player, Vector3) -> ())
+function BallController.new(
+	onShotFeedback: (string, string?) -> (),
+	onPlayerImpactLaunch: (Player, Vector3) -> (),
+	onPlayerTouch: ((Player) -> ())?
+)
 	local self = setmetatable({}, BallController)
 
 	pcall(function()
@@ -202,6 +206,7 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	self.SpinVec = Vector3.zero
 
 	self.Owner = nil :: Player?
+	self.LastTouchPlayer = nil :: Player?
 	self.OpponentHasBall = false
 	self.GKHasBall = false
 	self.PickupLockUntil = 0
@@ -219,6 +224,7 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	self.LastShotType = ""
 	self.OnShotFeedback = onShotFeedback
 	self.OnPlayerImpactLaunch = onPlayerImpactLaunch
+	self.OnPlayerTouch = onPlayerTouch
 
 	ball.Touched:Connect(function(hit: BasePart)
 		if not self.ActiveShot or self.PostHitReported then
@@ -233,6 +239,16 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	end)
 
 	return self
+end
+
+function BallController:recordPlayerTouch(player: Player?)
+	if not player then
+		return
+	end
+	self.LastTouchPlayer = player
+	if self.OnPlayerTouch then
+		self.OnPlayerTouch(player)
+	end
 end
 
 function BallController:_syncGlideForce(enabled: boolean)
@@ -255,6 +271,7 @@ function BallController:setOwner(player: Player?, trapKind: string?)
 		self.Ball:SetAttribute("PossessedByGK", false)
 		self.Ball:SetAttribute("TrapKind", trapKind or "Foot")
 		self.Ball:SetAttribute("TrapTime", nowServer)
+		self:recordPlayerTouch(player)
 	else
 		self.Ball:SetAttribute("TrapKind", "")
 		self.Ball:SetAttribute("TrapTime", 0)
@@ -374,6 +391,7 @@ function BallController:reset(position: Vector3?)
 	self.LastKickWasGK = false
 	self.LastShotType = ""
 	self.LastKickTime = 0
+	self.LastTouchPlayer = nil
 	self.LastFlicker = nil
 	self.FlickStartedAt = 0
 	self.FlickSelfLockUntil = 0
@@ -511,7 +529,6 @@ function BallController:performShot(
 	local knockOnMax = Config.Actions.KnockOnMaxCharge or 0.16
 	local isKnockOn = isOwner and (not isPowerShot) and (chargeAlpha <= knockOnMax)
 
-	-- Latency-compensate quick in-stride knock-on pushes so the ball never lags behind while sprinting
 	if isKnockOn and launchPos then
 		local netLag = 0
 		if pressTime then
@@ -538,6 +555,7 @@ function BallController:performShot(
 		else Color3.fromRGB(246, 248, 252)
 
 	local kickType = if isKnockOn then "KnockOn" else shotKind
+	self:recordPlayerTouch(player)
 	self:applyKick(
 		vel,
 		spin,
@@ -557,10 +575,6 @@ function BallController:performShot(
 	return true, kickType
 end
 
--- Latency-compensated speed-scaled Flick-Up:
--- Uses the exact same ShotPhysics.computeFlickUp formula as the client's instant
--- local prediction, then fast-forwards by (nowServer - pressTime) + ServerLeadBuffer
--- so ownership transfer never snaps the ball behind a sprinting player.
 function BallController:performFlickUp(
 	player: Player,
 	root: BasePart,
@@ -594,7 +608,6 @@ function BallController:performFlickUp(
 		launchPos = Vector3.new(ballPos.X, math.max(ballPos.Y, Config.Ball.Radius + 0.42), ballPos.Z)
 	end
 
-	-- Fast-forward by uplink latency + interpolation buffer so client & server line up seamlessly
 	local netLag = 0
 	if pressTime then
 		netLag = math.clamp(workspace:GetServerTimeNow() - pressTime, 0, 0.25)
@@ -612,6 +625,7 @@ function BallController:performFlickUp(
 	end
 
 	local now = os.clock()
+	self:recordPlayerTouch(player)
 	self:applyKick(velocity, spin, Color3.fromRGB(142, 224, 255), "FlickUp", false, 8, launchPos)
 	self.LastFlicker = player
 	self.FlickStartedAt = now - netLag
@@ -674,13 +688,21 @@ function BallController:evaluateAerialKick(player: Player, root: BasePart): (str
 	return nil, false
 end
 
-function BallController:performAerialKick(root: BasePart, cameraAimDir: Vector3, chargeAlpha: number, kickKind: string): boolean
+function BallController:performAerialKick(
+	root: BasePart,
+	cameraAimDir: Vector3,
+	chargeAlpha: number,
+	kickKind: string,
+	player: Player?
+): boolean
 	if self.GKHasBall then
 		return false
 	end
 	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, kickKind, 0)
 	local errorRad = ShotPhysics.computeErrorAngleRad(chargeAlpha, kickKind, 0)
 	vel = ShotPhysics.applyShotError(vel, errorRad)
+
+	self:recordPlayerTouch(player)
 
 	if kickKind == "BicycleKick" then
 		self:applyKick(vel, spin, Color3.fromRGB(240, 128, 56), "BicycleKick", false, 14)
@@ -707,6 +729,8 @@ function BallController:performStandingTackle(player: Player, root: BasePart, ai
 		return false
 	end
 
+	self:recordPlayerTouch(player)
+
 	local dir = ShotPhysics.flatUnit(aimDir)
 	if self.Owner ~= nil or self.OpponentHasBall then
 		self:dispossess(dir, cfg.PokePower, cfg.Lift, "TACKLE WON!", "Info")
@@ -727,6 +751,8 @@ function BallController:performSlideTackleTouch(player: Player, root: BasePart, 
 	if dist > cfg.Range or self.Ball.Position.Y > 4.6 then
 		return false
 	end
+
+	self:recordPlayerTouch(player)
 
 	local dir = ShotPhysics.flatUnit(slideDir)
 	if self.Owner ~= nil or self.OpponentHasBall then
@@ -962,8 +988,6 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 		local playerFeetY = root.Position.Y - STANDING_ROOT_Y
 		local relY = pos.Y - playerFeetY
 
-		-- Keep the player's own flick-up free while rising and peaking; only allow re-gathering
-		-- once the ball is genuinely falling into chest/knee/foot control height or hits turf.
 		if player == self.LastFlicker and now < self.FlickSelfLockUntil then
 			local flickAge = now - self.FlickStartedAt
 			local airborne = pos.Y > (Config.Ball.Radius + 0.45)

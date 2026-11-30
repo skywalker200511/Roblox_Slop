@@ -5,11 +5,14 @@
 -- - Task 2: Traditional numbered lockers (1–11 per side), hanging numbered jerseys,
 --   sculpted football boots, benches, folded kits/towels, warm cubby lighting, and
 --   sideline tactical boards, ball racks & hydration coolers via LobbyPropsBuilder
+-- - Task 3: Circular center table with 4 angled 360-degree live Player Info
+--   consoles via LobbyCenterTable
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local LobbyCenterTable = require(script.Parent.LobbyCenterTable)
 local LobbyPropsBuilder = require(script.Parent.LobbyPropsBuilder)
 
 local LobbyBuilder = {}
@@ -21,6 +24,7 @@ export type LobbyRefs = {
 	WallHeight: number,
 	DomeHeight: number,
 	CenterTablePos: Vector3,
+	CenterTable: any,
 	TVMountCF: CFrame,
 	DoorMountCF: CFrame,
 	RedLockerIndices: { number },
@@ -695,6 +699,10 @@ function LobbyBuilder.build(): LobbyRefs
 	-- Task 2: Populate numbered lockers (1–11), jerseys, boots, benches, and sideline props
 	LobbyPropsBuilder.build(root, center, radius, segments, redIndices, blueIndices)
 
+	-- Task 3: Circular center table with 4 angled 360-degree live Player Info consoles
+	local centerTablePos = center + Vector3.new(0, 0.18, 0)
+	local centerTable = LobbyCenterTable.build(root, centerTablePos)
+
 	local featureFrontZ = center.Z - radius + 3.4
 	local tvMountCF = CFrame.lookAt(
 		Vector3.new(center.X, center.Y + 17.5, featureFrontZ),
@@ -711,7 +719,8 @@ function LobbyBuilder.build(): LobbyRefs
 		Radius = radius,
 		WallHeight = wallH,
 		DomeHeight = domeH,
-		CenterTablePos = center + Vector3.new(0, 0.18, 0),
+		CenterTablePos = centerTablePos,
+		CenterTable = centerTable,
 		TVMountCF = tvMountCF,
 		DoorMountCF = doorMountCF,
 		RedLockerIndices = redIndices,

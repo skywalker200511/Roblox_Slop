@@ -1,14 +1,15 @@
 --!strict
 -- Server entry point:
--- 1. Clears legacy scene objects & builds the football stadium + circular domed dressing room lobby
+-- 1. Clears legacy scene objects & builds the football stadium + circular domed
+--    dressing room lobby (shell, numbered lockers/props, circular center player-info table)
 -- 2. Sets up shared RemoteEvents under ReplicatedStorage.Remotes
 -- 3. Spawns connected mannequin footballers (offset cleanly for multiplayer,
---    with NoCollisionConstraint between HumanoidRootPart and Football so
---    flicked/aerial balls never clip or bounce backward off the root box),
+--    with NoCollisionConstraint between HumanoidRootPart and Football),
 --    32-panel ball, reactive goalkeeper, and practice tackle opponent
--- 4. Drives physics, possession, latency-compensated in-stride knock-ons &
---    speed-scaled flick-ups, Normal/Curve/Power Shots, tackles (disabled in
---    possession), keeper, opponent, and Goal-only celebration notifications
+-- 4. Drives physics, possession, live player stats (team/lobby status, goals,
+--    touches) synced to the center table, latency-compensated in-stride knock-ons
+--    & speed-scaled flick-ups, Normal/Curve/Power Shots, tackles, keeper,
+--    opponent, and Goal-only celebration notifications
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -50,7 +51,37 @@ local LaunchPlayerRemote = makeRemote("LaunchPlayer")
 local ResetCameraRemote = makeRemote("ResetCamera")
 
 local pitchRefs = PitchBuilder.build()
-local _lobbyRefs = LobbyBuilder.build()
+local lobbyRefs = LobbyBuilder.build()
+
+type PlayerStats = {
+	Team: string, -- "Red" | "Blue" | "Lobby"
+	Goals: number,
+	Touches: number,
+}
+
+local playerStats: { [Player]: PlayerStats } = {}
+
+local function ensurePlayerStats(player: Player): PlayerStats
+	local stats = playerStats[player]
+	if not stats then
+		stats = {
+			Team = "Blue",
+			Goals = 0,
+			Touches = 0,
+		}
+		playerStats[player] = stats
+		player:SetAttribute("TeamSide", stats.Team)
+		player:SetAttribute("Goals", stats.Goals)
+		player:SetAttribute("Touches", stats.Touches)
+	end
+	return stats
+end
+
+local function recordPlayerTouch(player: Player)
+	local stats = ensurePlayerStats(player)
+	stats.Touches += 1
+	player:SetAttribute("Touches", stats.Touches)
+end
 
 local function noOpFeedback(_text: string, _style: string?) end
 
@@ -62,7 +93,7 @@ local function triggerPlayerLaunch(player: Player, impulseDir: Vector3)
 	LaunchPlayerRemote:FireClient(player, impulseDir)
 end
 
-local ballController = BallController.new(noOpFeedback, triggerPlayerLaunch)
+local ballController = BallController.new(noOpFeedback, triggerPlayerLaunch, recordPlayerTouch)
 local gkController = GoalkeeperController.new(ballController, noOpFeedback)
 local opponentController = OpponentController.new(noOpFeedback)
 
@@ -94,13 +125,45 @@ local function resetPlay()
 	end
 end
 
-local goalManager = GoalManager.new(
+local goalManager: any = nil
+
+local function refreshCenterTable()
+	if not lobbyRefs.CenterTable then
+		return
+	end
+	local entries = {}
+	for _, player in Players:GetPlayers() do
+		local stats = ensurePlayerStats(player)
+		table.insert(entries, {
+			Name = if player.DisplayName ~= "" then player.DisplayName else player.Name,
+			Team = stats.Team,
+			Goals = stats.Goals,
+			Touches = stats.Touches,
+		})
+	end
+	local homeScore = if goalManager then goalManager.HomeScore else 0
+	local awayScore = if goalManager then goalManager.AwayScore else 0
+	local timerText = if goalManager then goalManager:formatTimer() else "00:00"
+	lobbyRefs.CenterTable:update(entries, homeScore, awayScore, timerText)
+end
+
+goalManager = GoalManager.new(
 	pitchRefs,
 	ballController,
 	gkController,
 	function(scoringSide: string, homeScore: number, awayScore: number)
+		if scoringSide == "Home" and ballController.LastTouchPlayer then
+			local scorer = ballController.LastTouchPlayer
+			if scorer.Parent then
+				local stats = ensurePlayerStats(scorer)
+				stats.Goals += 1
+				scorer:SetAttribute("Goals", stats.Goals)
+			end
+		end
+
 		ScoreUpdateRemote:FireAllClients(homeScore, awayScore, goalManager:formatTimer())
 		sendGoalFeedback(if scoringSide == "Home" then "GOAL!" else "OWN GOAL!")
+		refreshCenterTable()
 
 		for _, player in Players:GetPlayers() do
 			local char = player.Character
@@ -118,6 +181,8 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 	if player.Character then
 		player.Character:Destroy()
 	end
+
+	ensurePlayerStats(player)
 
 	local idx = slotIndex or #Players:GetPlayers()
 	local spawnCF = getKickoffSpawnCF(idx)
@@ -139,6 +204,7 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 
 	ScoreUpdateRemote:FireClient(player, goalManager.HomeScore, goalManager.AwayScore, goalManager:formatTimer())
 	ResetCameraRemote:FireClient(player)
+	refreshCenterTable()
 end
 
 Players.PlayerAdded:Connect(function(player: Player)
@@ -149,12 +215,18 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	if ballController.Owner == player then
 		ballController:releasePossession(0.1)
 	end
+	if ballController.LastTouchPlayer == player then
+		ballController.LastTouchPlayer = nil
+	end
 	activeSlides[player] = nil
+	playerStats[player] = nil
+	task.defer(refreshCenterTable)
 end)
 
 for idx, player in Players:GetPlayers() do
 	task.spawn(spawnFootballer, player, idx)
 end
+refreshCenterTable()
 
 StateSyncRemote.OnServerEvent:Connect(function(player: Player, stateData: any)
 	if typeof(stateData) ~= "table" then
@@ -226,7 +298,7 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	if actionName == "Shoot" then
 		local aerialKind = ballController:evaluateAerialKick(player, root)
 		if aerialKind then
-			ballController:performAerialKick(root, aimDir, charge, aerialKind)
+			ballController:performAerialKick(root, aimDir, charge, aerialKind, player)
 			return
 		end
 
@@ -315,5 +387,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 	if (now - lastTimerBroadcast) >= 0.5 then
 		lastTimerBroadcast = now
 		ScoreUpdateRemote:FireAllClients(goalManager.HomeScore, goalManager.AwayScore, goalManager:formatTimer())
+		refreshCenterTable()
 	end
 end)
