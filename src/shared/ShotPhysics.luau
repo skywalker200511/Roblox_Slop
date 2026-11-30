@@ -1,9 +1,9 @@
 --!strict
--- Shared deterministic shot launch, mouse-pitch-controlled elevation,
--- deterministic speed-scaled FlickUp calculation, latency-compensated
--- free-ball advancement, strong ground-pass curve via boosted ground Magnus +
--- low ground spin decay, slightly upward-biased ShotError, and gliding flight
--- integrator.
+-- Shared deterministic shot launch, quick-tap grounded knock-on push scaling,
+-- mouse-pitch-controlled elevation, deterministic speed-scaled FlickUp
+-- calculation, latency-compensated free-ball advancement, strong ground-pass
+-- curve via boosted ground Magnus + low ground spin decay, slightly upward-
+-- biased ShotError, and gliding flight integrator.
 
 local Workspace = game:GetService("Workspace")
 local Config = require(script.Parent.Config)
@@ -47,6 +47,32 @@ local function computeMouseElevation(aimUnit: Vector3, fallbackBaseLift: number)
 	return base + (maxElev - base) * upAlpha
 end
 
+-- Keeps quick LMB taps strictly grounded (like a knock-on / push touch),
+-- then smoothly blends in mouse-pitch loft as you hold for a pass or shot.
+local function applyTapGroundClamp(elev: number, chargeAlpha: number): number
+	local tapMax = (Config.Actions.KnockOnMaxCharge or 0.16) - 0.02
+	if chargeAlpha <= tapMax then
+		return 0
+	end
+	local blendSpan = 0.16
+	local liftFactor = math.clamp((chargeAlpha - tapMax) / blendSpan, 0, 1)
+	return elev * liftFactor
+end
+
+-- Adds a speed-scaled forward carry bonus on quick knock-on taps so running
+-- players push the ball cleanly ahead into space to sprint onto it.
+local function computeKnockOnCarryBonus(chargeAlpha: number, playerSpeed: number?): number
+	local spd = playerSpeed or 0
+	if spd <= 1.2 or chargeAlpha >= 0.26 then
+		return 0
+	end
+	local carryMult = Config.Actions.KnockOnCarryMultiplier or 0.58
+	local maxCarry = (Config.Movement.SprintSpeed or 17.2) + 1.5
+	local clampedSpd = math.min(spd, maxCarry)
+	local fade = 1 - math.clamp(chargeAlpha / 0.26, 0, 1)
+	return clampedSpd * carryMult * fade
+end
+
 function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string, moveSpeed: number?): number
 	local errCfg = Config.ShotError
 	if not errCfg or not errCfg.Enabled then
@@ -54,6 +80,13 @@ function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string,
 	end
 
 	local t = math.clamp(chargeAlpha, 0, 1)
+	local knockOnMax = Config.Actions.KnockOnMaxCharge or 0.16
+
+	-- Keep quick knock-on push touches dead-accurate along your aim even while sprinting
+	if (shotKind == "NormalShot" or shotKind == "CurveShot") and t <= knockOnMax then
+		return math.rad(errCfg.NormalMinDeg * 0.5)
+	end
+
 	local shaped = math.pow(t, errCfg.ChargeExponent)
 	local deg = 0
 
@@ -101,7 +134,7 @@ function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector
 	end
 
 	local deviatedDir = (CFrame.fromAxisAngle(Vector3.yAxis, yawOffset) * CFrame.fromAxisAngle(rightAxis, pitchOffset)):VectorToWorldSpace(dir)
-	local minY = if math.abs(dir.Y) < 0.015 then -0.02 else 0.03
+	local minY = if math.abs(dir.Y) < 0.015 then 0.0 else 0.03
 	if deviatedDir.Y < minY then
 		deviatedDir = Vector3.new(deviatedDir.X, minY, deviatedDir.Z).Unit
 	end
@@ -109,12 +142,14 @@ function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector
 	return deviatedDir.Unit * speed
 end
 
--- Computes launch velocity and spin vector where power sets speed and mouse pitch sets elevation.
+-- Computes launch velocity and spin vector where power sets speed (with quick
+-- low-charge taps acting as grounded knock-on pushes) and mouse pitch sets elevation.
 function ShotPhysics.computeShot(
 	cameraAimDir: Vector3,
 	chargeAlpha: number,
 	shotKind: string,
-	curveSign: number
+	curveSign: number,
+	playerSpeed: number?
 ): (Vector3, Vector3)
 	local t = math.clamp(chargeAlpha, 0, 1)
 	local aimUnit = if cameraAimDir.Magnitude > 0.001 then cameraAimDir.Unit else Vector3.new(0, 0, -1)
@@ -138,15 +173,16 @@ function ShotPhysics.computeShot(
 		return launchDir * power, Vector3.zero
 	elseif shotKind == "CurveShot" and curveSign ~= 0 then
 		local cfg = Config.Actions.CurveShot
-		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
-		local elev = computeMouseElevation(aimUnit, cfg.BaseLift)
+		local shaped = math.pow(t, 1.15)
+		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * shaped + computeKnockOnCarryBonus(t, playerSpeed)
+		local elev = applyTapGroundClamp(computeMouseElevation(aimUnit, cfg.BaseLift), t)
 
 		local sign = if curveSign > 0 then 1 else -1
 		local rightVec = Vector3.new(-flatAim.Z, 0, flatAim.X)
 		local startFlat = ShotPhysics.flatUnit(flatAim - rightVec * (sign * cfg.CounterAimOffset))
 		local launchDir = (startFlat + Vector3.new(0, elev, 0)).Unit
 
-		local spinY = -sign * (cfg.SpinAmount * (0.85 + 0.28 * t))
+		local spinY = -sign * (cfg.SpinAmount * (0.65 + 0.48 * t))
 		return launchDir * power, Vector3.new(0, spinY, 0)
 	elseif shotKind == "BicycleKick" then
 		local cfg = Config.Actions.BicycleKick
@@ -163,8 +199,9 @@ function ShotPhysics.computeShot(
 		return launchDir * power, rightAxis * 10
 	else
 		local cfg = Config.Actions.NormalShot
-		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
-		local elev = computeMouseElevation(aimUnit, cfg.BaseLift)
+		local shaped = math.pow(t, 1.15)
+		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * shaped + computeKnockOnCarryBonus(t, playerSpeed)
+		local elev = applyTapGroundClamp(computeMouseElevation(aimUnit, cfg.BaseLift), t)
 		local launchDir = (flatAim + Vector3.new(0, elev, 0)).Unit
 		return launchDir * power, Vector3.zero
 	end
@@ -225,7 +262,7 @@ function ShotPhysics.stepAero(vel: Vector3, spin: Vector3, isGrounded: boolean, 
 end
 
 -- Integrates a free ball forward by `duration` seconds using the exact gliding gravity
--- and aero model (used for server latency compensation on Flick-Ups).
+-- and aero model (used for server latency compensation on Flick-Ups & Knock-Ons).
 function ShotPhysics.advanceFreeBall(
 	origin: Vector3,
 	initialVelocity: Vector3,

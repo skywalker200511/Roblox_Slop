@@ -4,9 +4,10 @@
 -- game pace (slower walk/sprint, gentler turning & acceleration, slightly slower
 -- on-ball dribbling), time-scaled ball speed + gravity + drag, height-aware ball
 -- trapping (foot, knee/thigh, and chest control), natural vertical off-ball jumps,
--- latency-compensated speed-scaled on-ball flick-ups (Space) with stronger forward
--- carry, loose-ball shot/volley pre-loading with W ball-homing, controlled tackle
--- knockback, balanced GK AI, ground through-ball curve, and mouse-pitch elevation.
+-- in-stride LMB tap knock-on push touches, latency-compensated speed-scaled
+-- on-ball flick-ups (Space), loose-ball shot/volley pre-loading with W
+-- ball-homing, controlled tackle knockback, balanced GK AI, ground through-ball
+-- curve, and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -125,8 +126,8 @@ local Config = {
 		ChargeExponent = 1.25,
 	},
 
-	-- Shooting, loose-ball pre-loading, speed-scaled flick-up (Space in possession),
-	-- dribble move, volley, and tackle tuning.
+	-- Shooting, quick-tap knock-on push touches, loose-ball pre-loading,
+	-- speed-scaled flick-up (Space in possession), dribble move, volley, and tackle tuning.
 	Actions = {
 		ChargeFillTime = 1.15,
 		GroundAimPitchDeg = -6,
@@ -134,13 +135,20 @@ local Config = {
 		MinElevation = 0.0,
 		MaxElevation = 0.46,
 
+		-- Quick LMB tap while in possession pushes the ball ahead in stride (knock-on)
+		KnockOnMaxCharge = 0.16,
+		KnockOnCarryMultiplier = 0.58,
+		KnockOnSelfLock = 0.45,
+		KnockOnCooldown = 0.30,
+		KnockOnServerLeadBuffer = 0.055,
+
 		PreloadMaxDistance = 26,
 		PreloadLookDot = 0.68,
 		FirstTimeQueueWindow = 1.15,
 
 		NormalShot = {
 			Range = 8.4,
-			MinPower = 55,
+			MinPower = 22,
 			MaxPower = 86,
 			BaseLift = 0.14,
 			Cooldown = 0.36,
@@ -148,7 +156,7 @@ local Config = {
 
 		CurveShot = {
 			Range = 8.6,
-			MinPower = 50,
+			MinPower = 26,
 			MaxPower = 78,
 			BaseLift = 0.15,
 			SpinAmount = 19,

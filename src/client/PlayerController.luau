@@ -3,15 +3,16 @@
 -- deliberate turning & acceleration, subtle clumsiness on sharp direction cuts,
 -- stamina/sprint, zero-lag leading-foot ball possession with smooth Chest & Knee
 -- cushion drops (clamped cleanly inside pitch lines while allowing walk-ins
--- through the goal mouth), Q/E curve toggles, LMB+RMB Power Shot with heavy
--- follow-through & camera shake, loose-ball shot/volley pre-loading when looking
--- at a nearby loose ball (with distance-fading trajectory line, W ball-homing
--- while loading a shot, and first-time strike/volley on release), off-ball LMB
--- Standing Tackle / Poke when not looking at a nearby loose ball, Space =
--- instant-predicted speed-scaled Flick-Up when in possession (no jumping while
--- holding the ball) and natural vertical Jump when off the ball, camera toggle
--- on V, heavy player transparency while charging/shooting, tackles disabled
--- while in possession, true physical ragdoll on launch/impacts, and recovery.
+-- through the goal mouth), quick LMB tap in-stride knock-on push touches,
+-- Q/E curve toggles, LMB+RMB Power Shot with heavy follow-through & camera
+-- shake, loose-ball shot/volley pre-loading when looking at a nearby loose ball
+-- (with distance-fading trajectory line, W ball-homing while loading a shot,
+-- and first-time strike/volley on release), off-ball LMB Standing Tackle / Poke
+-- when not looking at a nearby loose ball, Space = instant-predicted speed-
+-- scaled Flick-Up when in possession (no jumping while holding the ball) and
+-- natural vertical Jump when off the ball, camera toggle on V, heavy player
+-- transparency while charging/shooting, tackles disabled while in possession,
+-- true physical ragdoll on launch/impacts, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -158,7 +159,8 @@ function PlayerController.new(remotes: {
 	self.LastJumpFoot = 1
 	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 9.8
 	self.ActiveJumpAnim = nil :: string?
-	self.FlickAnimEndTime = 0
+	self.FreeAnimName = nil :: string?
+	self.FreeAnimEndTime = 0
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.Stamina = Config.Movement.MaxStamina
 	self.ExhaustedUntil = 0
@@ -228,7 +230,8 @@ function PlayerController:resetLocalState()
 	self.JumpHeightOffset = 0
 	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 9.8
 	self.ActiveJumpAnim = nil
-	self.FlickAnimEndTime = 0
+	self.FreeAnimName = nil
+	self.FreeAnimEndTime = 0
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.State = "Free"
 	self.IsChargingShot = false
@@ -464,7 +467,6 @@ function PlayerController:_getBallHomingMoveDir(ball: BasePart): Vector3
 	local flatToBall = Vector3.new(ball.Position.X - root.Position.X, 0, ball.Position.Z - root.Position.Z)
 	local rawDist = flatToBall.Magnitude
 
-	-- Lead a rolling or airborne loose ball slightly so W intercepts its path instead of trailing behind
 	local interceptSpeed = math.max(self.CurrentVel.Magnitude, Config.Movement.WalkSpeed)
 	local leadTime = math.clamp(rawDist / math.max(interceptSpeed, 1), 0, 0.45)
 	local ballVel = ball.AssemblyLinearVelocity
@@ -473,7 +475,6 @@ function PlayerController:_getBallHomingMoveDir(ball: BasePart): Vector3
 
 	local toTarget = Vector3.new(targetX - root.Position.X, 0, targetZ - root.Position.Z)
 	if toTarget.Magnitude < 1.1 then
-		-- Hold position right at/under the ball so you don't overshoot a volley
 		return Vector3.zero
 	end
 
@@ -540,7 +541,8 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
 	self.ActiveJumpAnim = nil
-	self.FlickAnimEndTime = 0
+	self.FreeAnimName = nil
+	self.FreeAnimEndTime = 0
 	self:_hideTracer()
 	self.State = "Launched"
 	self.LaunchStartTime = os.clock()
@@ -580,7 +582,8 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
 	self.ActiveJumpAnim = nil
-	self.FlickAnimEndTime = 0
+	self.FreeAnimName = nil
+	self.FreeAnimEndTime = 0
 	self:_hideTracer()
 	self.State = "Action"
 	self.StateEndTime = now + cfg.ActiveTime + cfg.RecoveryTime
@@ -603,7 +606,8 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 	local aerial = self:_getAerialOption(ball)
 	if aerial == "BicycleKick" then
 		self.ActiveJumpAnim = nil
-		self.FlickAnimEndTime = 0
+		self.FreeAnimName = nil
+		self.FreeAnimEndTime = 0
 		self.State = "Action"
 		self.StateEndTime = now + Config.Actions.BicycleKick.RecoveryTime
 		self.ActionCooldownUntil = self.StateEndTime
@@ -621,7 +625,8 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		return true
 	elseif aerial == "Volley" then
 		self.ActiveJumpAnim = nil
-		self.FlickAnimEndTime = 0
+		self.FreeAnimName = nil
+		self.FreeAnimEndTime = 0
 		self.State = "Action"
 		self.StateEndTime = now + Config.Actions.Volley.RecoveryTime
 		self.ActionCooldownUntil = self.StateEndTime
@@ -650,11 +655,79 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		return false
 	end
 
-	local launchOrigin = if hasBall
-		then ShotPhysics.computeLaunchOrigin(self.Root.Position, camAimDir)
-		else ball.Position
+	local flatCarry = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
+	local playerSpeed = flatCarry.Magnitude
+	local knockOnMax = Config.Actions.KnockOnMaxCharge or 0.16
+	local isKnockOn = hasBall and (not isPower) and (chargeAlpha <= knockOnMax)
+
+	local launchOrigin: Vector3
+	if isKnockOn then
+		local leadForward = Config.Ball.FootLeadForward + 0.55 + math.min(playerSpeed * 0.08, 1.25)
+		local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
+		local limitZ = (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.1
+		launchOrigin = Vector3.new(
+			math.clamp(self.Root.Position.X + flatAim.X * leadForward, -limitX, limitX),
+			Config.Ball.Radius + 0.06,
+			math.clamp(self.Root.Position.Z + flatAim.Z * leadForward, -limitZ, limitZ)
+		)
+	elseif hasBall then
+		launchOrigin = ShotPhysics.computeLaunchOrigin(self.Root.Position, camAimDir)
+	else
+		launchOrigin = ball.Position
+	end
+
 	self.ActiveJumpAnim = nil
-	self.FlickAnimEndTime = 0
+
+	if isKnockOn then
+		-- Quick LMB tap while in possession: push ball ahead in full stride without braking
+		local shotKind = if curveSign ~= 0 then "CurveShot" else "NormalShot"
+		local predVel, predSpin = ShotPhysics.computeShot(camAimDir, chargeAlpha, shotKind, curveSign, playerSpeed)
+
+		self.LocalReleaseLockUntil = now + (Config.Actions.KnockOnSelfLock or 0.45)
+		self.ActionCooldownUntil = now + (Config.Actions.KnockOnCooldown or 0.30)
+		local animName = if curveSign ~= 0 then "CurveShot" else "NormalShot"
+		self.FreeAnimName = animName
+		self.FreeAnimEndTime = now + 0.22
+		self:_setAnim(animName, curveSign)
+		self:_emitFootVFX("GrassFlecks", 4)
+
+		-- Zero-latency local prediction while client still owns the ball
+		local glideForce = ball:FindFirstChild("GlideGravityLift")
+		if glideForce and glideForce:IsA("VectorForce") then
+			glideForce.Force = Vector3.new(
+				0,
+				ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale),
+				0
+			)
+			glideForce.Enabled = true
+		end
+		ball.CFrame = CFrame.new(launchOrigin) * ball.CFrame.Rotation
+		ball.AssemblyLinearVelocity = predVel
+		local predFlat = Vector3.new(predVel.X, 0, predVel.Z)
+		local predSpeed = predFlat.Magnitude
+		local rollAng = if predSpeed > 0.5
+			then Vector3.yAxis:Cross(predFlat / predSpeed) * (predSpeed / Config.Ball.Radius)
+			else Vector3.zero
+		ball.AssemblyAngularVelocity = rollAng + Vector3.new(0, predSpin.Y * 0.75, 0)
+
+		self.Remotes.Action:FireServer("Shoot", {
+			aimDir = camAimDir,
+			charge = chargeAlpha,
+			curveSign = curveSign,
+			isPowerShot = false,
+			launchOrigin = launchOrigin,
+			vel = flatCarry,
+			pressTime = workspace:GetServerTimeNow(),
+		})
+
+		if self.CurveMode ~= "Off" then
+			self:_setCurveMode("Off")
+		end
+		return true
+	end
+
+	self.FreeAnimName = nil
+	self.FreeAnimEndTime = 0
 	self.LocalReleaseLockUntil = now + 0.34
 	self.CameraController:pulseShotLinger(curveSign, isPower)
 
@@ -684,6 +757,8 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		curveSign = curveSign,
 		isPowerShot = isPower,
 		launchOrigin = launchOrigin,
+		vel = flatCarry,
+		pressTime = workspace:GetServerTimeNow(),
 	})
 
 	if self.CurveMode ~= "Off" then
@@ -771,11 +846,11 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 
 	self.LocalReleaseLockUntil = now + 0.85
 	self.ActionCooldownUntil = now + (cfg.Cooldown or 0.50)
-	self.FlickAnimEndTime = now + 0.34
+	self.FreeAnimName = "FlickUp"
+	self.FreeAnimEndTime = now + 0.34
 	self:_setAnim("FlickUp", 0)
 	self:_emitFootVFX("GrassFlecks", 6)
 
-	-- Zero-latency local prediction while client still owns the ball
 	if ball then
 		local glideForce = ball:FindFirstChild("GlideGravityLift")
 		if glideForce and glideForce:IsA("VectorForce") then
@@ -816,7 +891,8 @@ function PlayerController:_tryJump(now: number)
 	local isMovingJump = preJumpSpeed > 2.8
 
 	self.LastJumpTime = now
-	self.FlickAnimEndTime = 0
+	self.FreeAnimName = nil
+	self.FreeAnimEndTime = 0
 	self:_emitFootVFX("DustPuff", 6)
 
 	if isMovingJump then
@@ -956,7 +1032,8 @@ function PlayerController:_bindInputs()
 			self.PendingFirstTimeShot = nil
 			self.IsPowerShot = false
 			self.ActiveJumpAnim = nil
-			self.FlickAnimEndTime = 0
+			self.FreeAnimName = nil
+			self.FreeAnimEndTime = 0
 			self:_hideTracer()
 			self.State = "Slide"
 			self.StateEndTime = now + cfg.SlideDuration
@@ -1142,9 +1219,11 @@ function PlayerController:update(dt: number)
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = self:_getMoveInput()
 
-	if self.FlickAnimEndTime > 0 and now >= self.FlickAnimEndTime then
-		self.FlickAnimEndTime = 0
-		if char:GetAttribute("AnimState") == "FlickUp" then
+	if self.FreeAnimEndTime > 0 and now >= self.FreeAnimEndTime then
+		local expected = self.FreeAnimName
+		self.FreeAnimName = nil
+		self.FreeAnimEndTime = 0
+		if expected and char:GetAttribute("AnimState") == expected then
 			self:_setAnim("Idle", 0)
 		end
 	end
@@ -1466,7 +1545,7 @@ function PlayerController:update(dt: number)
 				visAlpha = 0.14 + 0.86 * (proxT * proxT)
 			end
 
-			local vel, spin = ShotPhysics.computeShot(camAim, chargeAlpha, shotKind, curveSign)
+			local vel, spin = ShotPhysics.computeShot(camAim, chargeAlpha, shotKind, curveSign, self.CurrentVel.Magnitude)
 			self:_updateTracer(launchOrigin, vel, spin, chargeAlpha, self.IsPowerShot, visAlpha)
 		else
 			self:_hideTracer()

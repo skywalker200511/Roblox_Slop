@@ -6,9 +6,9 @@
 --    with NoCollisionConstraint between HumanoidRootPart and Football so
 --    flicked/aerial balls never clip or bounce backward off the root box),
 --    32-panel ball, reactive goalkeeper, and practice tackle opponent
--- 4. Drives physics, possession, latency-compensated speed-scaled flick-ups,
---    Normal/Curve/Power Shots, tackles (disabled in possession), keeper,
---    opponent, and Goal-only celebration notifications
+-- 4. Drives physics, possession, latency-compensated in-stride knock-ons &
+--    speed-scaled flick-ups, Normal/Curve/Power Shots, tackles (disabled in
+--    possession), keeper, opponent, and Goal-only celebration notifications
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -231,7 +231,9 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		local curveSign = if typeof(data.curveSign) == "number" then math.clamp(math.round(data.curveSign), -1, 1) else 0
 		local isPowerShot = data.isPowerShot == true
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
-		ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin)
+		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
+		local pressTime = if typeof(data.pressTime) == "number" then data.pressTime else nil
+		ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin, carryVel, pressTime)
 	elseif actionName == "FlickUp" then
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil

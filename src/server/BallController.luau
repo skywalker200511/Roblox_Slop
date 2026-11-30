@@ -2,9 +2,10 @@
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
 -- floaty low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
 -- catch damping, anti-tunneling pitch-line rebounds so the ball never goes out,
--- height-aware Foot / Knee / Chest ball trapping, latency-compensated speed-scaled
--- flick-ups, dribble touches, controlled tackle knockback with victim reclaim
--- lockout, responsive volley / bicycle detection, and possession handoff.
+-- height-aware Foot / Knee / Chest ball trapping, latency-compensated in-stride
+-- knock-on push touches & speed-scaled flick-ups, dribble touches, controlled
+-- tackle knockback with victim reclaim lockout, responsive volley / bicycle
+-- detection, and possession handoff.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -408,9 +409,10 @@ function BallController:applyKick(
 	shotType: string,
 	isGK: boolean?,
 	burstCount: number?,
-	originPos: Vector3?
+	originPos: Vector3?,
+	showTrail: boolean?
 )
-	self:releasePossession(0.32)
+	self:releasePossession(if shotType == "KnockOn" then 0.22 else 0.32)
 	local ball = self.Ball
 	if originPos then
 		ball.CFrame = CFrame.new(originPos) * ball.CFrame.Rotation
@@ -431,12 +433,12 @@ function BallController:applyKick(
 	end
 
 	self.LastKickTime = os.clock()
-	self.ActiveShot = not isGK and shotType ~= "FlickUp" and shotType ~= "Poke"
+	self.ActiveShot = not isGK and shotType ~= "FlickUp" and shotType ~= "Poke" and shotType ~= "KnockOn"
 	self.ShotReported = false
 	self.PostHitReported = false
 	self.LastKickWasGK = if isGK then true else false
 	self.LastShotType = shotType
-	self:setTrailColor(trailColor, true)
+	self:setTrailColor(trailColor, if showTrail ~= nil then showTrail else true)
 	self.KickBurst:Emit(burstCount or 9)
 end
 
@@ -466,7 +468,9 @@ function BallController:performShot(
 	chargeAlpha: number,
 	curveSign: number,
 	isPowerShot: boolean,
-	clientOrigin: Vector3?
+	clientOrigin: Vector3?,
+	carryVel: Vector3?,
+	pressTime: number?
 ): (boolean, string)
 	if self.GKHasBall then
 		return false, "GKHasBall"
@@ -494,20 +498,63 @@ function BallController:performShot(
 		elseif isCurve then "CurveShot"
 		else "NormalShot"
 
-	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, shotKind, curveSign)
-
 	local char = player.Character
-	local moveSpeed = if char then ((char:GetAttribute("MoveSpeed") :: number?) or 0) else 0
+	local attrSpeed = if char then ((char:GetAttribute("MoveSpeed") :: number?) or 0) else 0
+	local carrySpeed = if carryVel then Vector3.new(carryVel.X, 0, carryVel.Z).Magnitude else attrSpeed
+	local moveSpeed = math.min(carrySpeed, (Config.Movement.SprintSpeed or 17.2) + 1.5)
+
+	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, shotKind, curveSign, moveSpeed)
+
 	local errorRad = ShotPhysics.computeErrorAngleRad(chargeAlpha, shotKind, moveSpeed)
 	vel = ShotPhysics.applyShotError(vel, errorRad)
+
+	local knockOnMax = Config.Actions.KnockOnMaxCharge or 0.16
+	local isKnockOn = isOwner and (not isPowerShot) and (chargeAlpha <= knockOnMax)
+
+	-- Latency-compensate quick in-stride knock-on pushes so the ball never lags behind while sprinting
+	if isKnockOn and launchPos then
+		local netLag = 0
+		if pressTime then
+			netLag = math.clamp(workspace:GetServerTimeNow() - pressTime, 0, 0.25)
+		end
+		local leadDt = netLag + (Config.Actions.KnockOnServerLeadBuffer or 0.055)
+		if leadDt > 0.005 then
+			local advPos, advVel, advSpin = ShotPhysics.advanceFreeBall(launchPos, vel, spin, leadDt)
+			local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
+			local limitZ = (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.1
+			launchPos = Vector3.new(
+				math.clamp(advPos.X, -limitX, limitX),
+				math.max(advPos.Y, Config.Ball.Radius + 0.04),
+				math.clamp(advPos.Z, -limitZ, limitZ)
+			)
+			vel = advVel
+			spin = advSpin
+		end
+	end
 
 	local trailCol = if isPowerShot
 		then Color3.fromRGB(245, 162, 52)
 		elseif isCurve then Color3.fromRGB(92, 192, 245)
 		else Color3.fromRGB(246, 248, 252)
 
-	self:applyKick(vel, spin, trailCol, shotKind, false, if isPowerShot then 16 else 9, launchPos)
-	return true, shotKind
+	local kickType = if isKnockOn then "KnockOn" else shotKind
+	self:applyKick(
+		vel,
+		spin,
+		trailCol,
+		kickType,
+		false,
+		if isPowerShot then 16 elseif isKnockOn then 5 else 9,
+		launchPos,
+		not isKnockOn
+	)
+
+	if isKnockOn then
+		local selfLock = Config.Actions.KnockOnSelfLock or 0.45
+		self.PlayerPickupLockUntil[player] = os.clock() + selfLock
+	end
+
+	return true, kickType
 end
 
 -- Latency-compensated speed-scaled Flick-Up:
@@ -552,7 +599,7 @@ function BallController:performFlickUp(
 	if pressTime then
 		netLag = math.clamp(workspace:GetServerTimeNow() - pressTime, 0, 0.25)
 	end
-	local leadDt = netLag + (cfg.ServerLeadBuffer or 0.045)
+	local leadDt = netLag + (cfg.ServerLeadBuffer or 0.065)
 	if leadDt > 0.005 then
 		launchPos, velocity, spin = ShotPhysics.advanceFreeBall(launchPos, velocity, spin, leadDt)
 		local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
