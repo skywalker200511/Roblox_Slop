@@ -1,7 +1,8 @@
 --!strict
 -- Client bootstrap:
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
--- - Initializes centered mouse-look CameraController, HUDController, PlayerController, NetSimulator
+-- - Initializes centered mouse-look CameraController, HUDController,
+--   PlayerController, NetSimulator, and live LobbyTVController
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote
 --   friends), Goalkeeper, and OpponentDummy, plus dynamic goal-net cloth physics
 
@@ -13,6 +14,7 @@ local Workspace = game:GetService("Workspace")
 
 local CameraController = require(script.CameraController)
 local HUDController = require(script.HUDController)
+local LobbyTVController = require(script.LobbyTVController)
 local NetSimulator = require(script.NetSimulator)
 local PlayerController = require(script.PlayerController)
 local ProceduralAnimator = require(ReplicatedStorage.Shared.ProceduralAnimator)
@@ -54,6 +56,7 @@ local remotes = {
 local cameraController = CameraController.new()
 local hudController = HUDController.new()
 local netSimulator = NetSimulator.new()
+local lobbyTVController = LobbyTVController.new()
 local playerController = PlayerController.new({
 	Action = remotes.Action,
 	StateSync = remotes.StateSync,
@@ -115,14 +118,12 @@ Players.PlayerRemoving:Connect(function(player: Player)
 end)
 
 local function syncTrackedRigs()
-	-- Remove stale / destroyed rig animators
 	for model in rigAnimators do
 		if not model.Parent then
 			rigAnimators[model] = nil
 		end
 	end
 
-	-- Ensure every connected player's character has an active animator
 	for _, player in Players:GetPlayers() do
 		local char = player.Character
 		if char and char.Parent then
@@ -130,7 +131,6 @@ local function syncTrackedRigs()
 		end
 	end
 
-	-- Ensure NPC rigs (Goalkeeper & OpponentDummy) are animated
 	local gk = Workspace:FindFirstChild("Goalkeeper")
 	if gk and gk:IsA("Model") then
 		ensureAnimator(gk)
@@ -198,6 +198,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	cameraController:update(clampedDt, localPlayer.Character)
 	netSimulator:update(clampedDt, ball)
 	hudController:updateFrame(ball, localPlayer.Character)
+	lobbyTVController:update(clampedDt)
 
 	for model, animator in rigAnimators do
 		if model.Parent then

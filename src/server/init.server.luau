@@ -1,15 +1,14 @@
 --!strict
 -- Server entry point:
 -- 1. Clears legacy scene objects & builds the football stadium + circular domed
---    dressing room lobby (shell, numbered lockers/props, circular center player-info table)
+--    dressing room lobby (shell, numbered lockers/props, center info table, huge live TV)
 -- 2. Sets up shared RemoteEvents under ReplicatedStorage.Remotes
 -- 3. Spawns connected mannequin footballers (offset cleanly for multiplayer,
 --    with NoCollisionConstraint between HumanoidRootPart and Football),
 --    32-panel ball, reactive goalkeeper, and practice tackle opponent
--- 4. Drives physics, possession, live player stats (team/lobby status, goals,
---    touches) synced to the center table, latency-compensated in-stride knock-ons
---    & speed-scaled flick-ups, Normal/Curve/Power Shots, tackles, keeper,
---    opponent, and Goal-only celebration notifications
+-- 4. Drives physics, possession, live player stats & ongoing match broadcast TV
+--    feed, latency-compensated in-stride knock-ons & speed-scaled flick-ups,
+--    Normal/Curve/Power Shots, tackles, keeper, opponent, and Goal-only banners
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -127,24 +126,47 @@ end
 
 local goalManager: any = nil
 
-local function refreshCenterTable()
-	if not lobbyRefs.CenterTable then
-		return
-	end
+local function refreshLobbyDisplays()
 	local entries = {}
+	local redOnPitch: { string } = {}
+	local blueOnPitch: { string } = {}
+	local lobbyCount = 0
+
 	for _, player in Players:GetPlayers() do
 		local stats = ensurePlayerStats(player)
+		local displayName = if player.DisplayName ~= "" then player.DisplayName else player.Name
 		table.insert(entries, {
-			Name = if player.DisplayName ~= "" then player.DisplayName else player.Name,
+			Name = displayName,
 			Team = stats.Team,
 			Goals = stats.Goals,
 			Touches = stats.Touches,
 		})
+
+		local char = player.Character
+		local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+		local isOnPitch = (root ~= nil) and (root.Position.Y < 60) and (stats.Team ~= "Lobby")
+
+		if isOnPitch then
+			if stats.Team == "Red" then
+				table.insert(redOnPitch, displayName)
+			else
+				table.insert(blueOnPitch, displayName)
+			end
+		else
+			lobbyCount += 1
+		end
 	end
+
 	local homeScore = if goalManager then goalManager.HomeScore else 0
 	local awayScore = if goalManager then goalManager.AwayScore else 0
 	local timerText = if goalManager then goalManager:formatTimer() else "00:00"
-	lobbyRefs.CenterTable:update(entries, homeScore, awayScore, timerText)
+
+	if lobbyRefs.CenterTable then
+		lobbyRefs.CenterTable:update(entries, homeScore, awayScore, timerText)
+	end
+	if lobbyRefs.MatchTV then
+		lobbyRefs.MatchTV:update(homeScore, awayScore, timerText, redOnPitch, blueOnPitch, lobbyCount)
+	end
 end
 
 goalManager = GoalManager.new(
@@ -161,9 +183,13 @@ goalManager = GoalManager.new(
 			end
 		end
 
+		local goalBannerText = if scoringSide == "Home" then "GOAL!" else "OWN GOAL!"
 		ScoreUpdateRemote:FireAllClients(homeScore, awayScore, goalManager:formatTimer())
-		sendGoalFeedback(if scoringSide == "Home" then "GOAL!" else "OWN GOAL!")
-		refreshCenterTable()
+		sendGoalFeedback(goalBannerText)
+		if lobbyRefs.MatchTV then
+			lobbyRefs.MatchTV:triggerGoalBanner(goalBannerText)
+		end
+		refreshLobbyDisplays()
 
 		for _, player in Players:GetPlayers() do
 			local char = player.Character
@@ -204,7 +230,7 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 
 	ScoreUpdateRemote:FireClient(player, goalManager.HomeScore, goalManager.AwayScore, goalManager:formatTimer())
 	ResetCameraRemote:FireClient(player)
-	refreshCenterTable()
+	refreshLobbyDisplays()
 end
 
 Players.PlayerAdded:Connect(function(player: Player)
@@ -220,13 +246,13 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	end
 	activeSlides[player] = nil
 	playerStats[player] = nil
-	task.defer(refreshCenterTable)
+	task.defer(refreshLobbyDisplays)
 end)
 
 for idx, player in Players:GetPlayers() do
 	task.spawn(spawnFootballer, player, idx)
 end
-refreshCenterTable()
+refreshLobbyDisplays()
 
 StateSyncRemote.OnServerEvent:Connect(function(player: Player, stateData: any)
 	if typeof(stateData) ~= "table" then
@@ -387,6 +413,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 	if (now - lastTimerBroadcast) >= 0.5 then
 		lastTimerBroadcast = now
 		ScoreUpdateRemote:FireAllClients(goalManager.HomeScore, goalManager.AwayScore, goalManager:formatTimer())
-		refreshCenterTable()
+		refreshLobbyDisplays()
 	end
 end)

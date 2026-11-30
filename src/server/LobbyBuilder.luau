@@ -7,12 +7,15 @@
 --   sideline tactical boards, ball racks & hydration coolers via LobbyPropsBuilder
 -- - Task 3: Circular center table with 4 angled 360-degree live Player Info
 --   consoles via LobbyCenterTable
+-- - Task 4: Huge match-end broadcast TV screen with live ongoing match feed via
+--   LobbyMatchTV (mounted above the reserved Task 5 ENTER doorway)
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local LobbyCenterTable = require(script.Parent.LobbyCenterTable)
+local LobbyMatchTV = require(script.Parent.LobbyMatchTV)
 local LobbyPropsBuilder = require(script.Parent.LobbyPropsBuilder)
 
 local LobbyBuilder = {}
@@ -25,6 +28,7 @@ export type LobbyRefs = {
 	DomeHeight: number,
 	CenterTablePos: Vector3,
 	CenterTable: any,
+	MatchTV: any,
 	TVMountCF: CFrame,
 	DoorMountCF: CFrame,
 	RedLockerIndices: { number },
@@ -703,11 +707,14 @@ function LobbyBuilder.build(): LobbyRefs
 	local centerTablePos = center + Vector3.new(0, 0.18, 0)
 	local centerTable = LobbyCenterTable.build(root, centerTablePos)
 
+	-- Task 4: Huge match-end broadcast TV screen mounted above the Task 5 ENTER doorway
 	local featureFrontZ = center.Z - radius + 3.4
 	local tvMountCF = CFrame.lookAt(
-		Vector3.new(center.X, center.Y + 17.5, featureFrontZ),
-		Vector3.new(center.X, center.Y + 17.5, center.Z)
+		Vector3.new(center.X, center.Y + 17.4, featureFrontZ),
+		Vector3.new(center.X, center.Y + 17.4, center.Z)
 	)
+	local matchTV = LobbyMatchTV.build(root, tvMountCF)
+
 	local doorMountCF = CFrame.lookAt(
 		Vector3.new(center.X, center.Y + 4.8, featureFrontZ),
 		Vector3.new(center.X, center.Y + 4.8, center.Z)
@@ -721,6 +728,7 @@ function LobbyBuilder.build(): LobbyRefs
 		DomeHeight = domeH,
 		CenterTablePos = centerTablePos,
 		CenterTable = centerTable,
+		MatchTV = matchTV,
 		TVMountCF = tvMountCF,
 		DoorMountCF = doorMountCF,
 		RedLockerIndices = redIndices,
