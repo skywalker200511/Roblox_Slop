@@ -1,11 +1,11 @@
 --!strict
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
--- floaty low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
+-- crisp low-friction ground passes with true forward rolling spin, floaty
+-- low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
 -- catch damping, anti-tunneling pitch-line rebounds so the ball never goes out,
--- height-aware Foot / Knee / Chest ball trapping, clean speed-scaled flick-ups
--- with authoritative ownership handoff and descent-gated re-gather, dribble
--- touches, controlled tackle knockback with victim reclaim lockout, responsive
--- volley / bicycle detection, and possession handoff.
+-- height-aware Foot / Knee / Chest ball trapping, latency-compensated speed-scaled
+-- flick-ups, dribble touches, controlled tackle knockback with victim reclaim
+-- lockout, responsive volley / bicycle detection, and possession handoff.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -123,7 +123,8 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	ball.Material = Enum.Material.Leather
 	ball.TopSurface = Enum.SurfaceType.Smooth
 	ball.BottomSurface = Enum.SurfaceType.Smooth
-	ball.CustomPhysicalProperties = PhysicalProperties.new(0.14, 0.36, 0.64, 1.0, 0.82)
+	-- Low surface friction so turf contact doesn't double-drag ground passes beyond Config.Ball.GroundDrag
+	ball.CustomPhysicalProperties = PhysicalProperties.new(0.14, 0.15, 0.64, 0.5, 0.82)
 	ball.CollisionGroup = "Ball"
 	ball:SetAttribute("OwnerUserId", 0)
 	ball:SetAttribute("IsPossessed", false)
@@ -411,7 +412,6 @@ function BallController:applyKick(
 	burstCount: number?,
 	originPos: Vector3?
 )
-	-- Always reclaim server network ownership and re-enable GlideForce BEFORE setting CFrame/velocity
 	self:releasePossession(0.32)
 	local ball = self.Ball
 	if originPos then
@@ -419,12 +419,21 @@ function BallController:applyKick(
 	end
 	ball.AssemblyLinearVelocity = velocity
 	self.SpinVec = spin
-	if spin.Magnitude > 0.5 then
+
+	-- Match natural zero-slip forward rolling angular velocity on ground/normal/curve kicks
+	-- (previous flatDir:Cross(yAxis) applied backspin that braked ground passes on turf!)
+	local hasHorizontalSpin = (math.abs(spin.X) > 0.1) or (math.abs(spin.Z) > 0.1)
+	if hasHorizontalSpin then
 		ball.AssemblyAngularVelocity = spin * 0.75
 	else
-		local flatDir = ShotPhysics.flatUnit(velocity)
-		ball.AssemblyAngularVelocity = flatDir:Cross(Vector3.yAxis) * 12
+		local flatVel = Vector3.new(velocity.X, 0, velocity.Z)
+		local flatSpeed = flatVel.Magnitude
+		local rollAng = if flatSpeed > 0.5
+			then Vector3.yAxis:Cross(flatVel / flatSpeed) * (flatSpeed / Config.Ball.Radius)
+			else Vector3.zero
+		ball.AssemblyAngularVelocity = rollAng + Vector3.new(0, spin.Y * 0.75, 0)
 	end
+
 	self.LastKickTime = os.clock()
 	self.ActiveShot = not isGK and shotType ~= "FlickUp" and shotType ~= "Poke"
 	self.ShotReported = false
@@ -505,17 +514,17 @@ function BallController:performShot(
 	return true, shotKind
 end
 
--- Speed-scaled Flick-Up:
--- - Launches cleanly from the client's validated forward origin AFTER server takes ownership
--- - Stationary: pops high with slight forward drift (mostly up and down)
--- - Running: launches forward faster than the player's current speed so the
---   player flicks it ahead into space and sprints onto it to gather or volley.
+-- Latency-compensated speed-scaled Flick-Up:
+-- Uses the exact same ShotPhysics.computeFlickUp formula as the client's instant
+-- local prediction, then fast-forwards by (nowServer - pressTime) + ServerLeadBuffer
+-- so ownership transfer never snaps the ball behind a sprinting player.
 function BallController:performFlickUp(
 	player: Player,
 	root: BasePart,
 	facingDir: Vector3,
 	carryVel: Vector3?,
-	clientOrigin: Vector3?
+	clientOrigin: Vector3?,
+	pressTime: number?
 ): (boolean, string?)
 	if self.GKHasBall then
 		return false, nil
@@ -533,30 +542,7 @@ function BallController:performFlickUp(
 		return false, "Ball must be low/on the ground"
 	end
 
-	local rawVel = carryVel or root.AssemblyLinearVelocity
-	local flatCarry = Vector3.new(rawVel.X, 0, rawVel.Z)
-	local maxCarry = (Config.Movement.SprintSpeed or 19.5) + 1.5
-	local playerSpeed = math.min(flatCarry.Magnitude, maxCarry)
-
-	local dir = ShotPhysics.flatUnit(facingDir)
-	if playerSpeed > 1.2 then
-		dir = ShotPhysics.flatUnit(flatCarry:Lerp(dir * playerSpeed, 0.25))
-	end
-
-	local standFwd = cfg.StandingForwardVelocity or 2.4
-	local moveMult = cfg.MovingForwardMultiplier or 1.20
-	local moveBonus = cfg.MovingForwardBonus or 2.6
-	local maxFwd = cfg.MaxForwardVelocity or 25.5
-
-	local speedBlend = math.clamp(playerSpeed / 4.0, 0, 1)
-	local runningFwd = playerSpeed * moveMult + moveBonus
-	local forwardSpeed = math.clamp(standFwd + speedBlend * (runningFwd - standFwd), standFwd, maxFwd)
-
-	local sprintNorm = math.clamp(playerSpeed / math.max(Config.Movement.SprintSpeed or 19.5, 1), 0, 1)
-	local upwardSpeed = (cfg.StandingUpwardVelocity or 14.2) + sprintNorm * (cfg.RunningUpwardBonus or 1.6)
-
-	local rightAxis = dir:Cross(Vector3.yAxis)
-	local velocity = dir * forwardSpeed + Vector3.new(0, upwardSpeed, 0)
+	local velocity, spin, dir = ShotPhysics.computeFlickUp(facingDir, carryVel or root.AssemblyLinearVelocity)
 
 	local launchPos: Vector3
 	if isOwner then
@@ -565,10 +551,27 @@ function BallController:performFlickUp(
 		launchPos = Vector3.new(ballPos.X, math.max(ballPos.Y, Config.Ball.Radius + 0.42), ballPos.Z)
 	end
 
+	-- Fast-forward by uplink latency + interpolation buffer so client & server line up seamlessly
+	local netLag = 0
+	if pressTime then
+		netLag = math.clamp(workspace:GetServerTimeNow() - pressTime, 0, 0.25)
+	end
+	local leadDt = netLag + (cfg.ServerLeadBuffer or 0.045)
+	if leadDt > 0.005 then
+		launchPos, velocity, spin = ShotPhysics.advanceFreeBall(launchPos, velocity, spin, leadDt)
+		local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
+		local limitZ = (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.1
+		launchPos = Vector3.new(
+			math.clamp(launchPos.X, -limitX, limitX),
+			math.max(launchPos.Y, Config.Ball.Radius + 0.12),
+			math.clamp(launchPos.Z, -limitZ, limitZ)
+		)
+	end
+
 	local now = os.clock()
-	self:applyKick(velocity, -rightAxis * cfg.Backspin, Color3.fromRGB(142, 224, 255), "FlickUp", false, 8, launchPos)
+	self:applyKick(velocity, spin, Color3.fromRGB(142, 224, 255), "FlickUp", false, 8, launchPos)
 	self.LastFlicker = player
-	self.FlickStartedAt = now
+	self.FlickStartedAt = now - netLag
 	self.FlickSelfLockUntil = now + 2.2
 	return true, nil
 end

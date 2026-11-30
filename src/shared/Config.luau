@@ -1,11 +1,12 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Scaled for ~6.8-stud lean athletic footballers with realistic walk/sprint
--- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag,
--- height-aware ball trapping (foot, knee/thigh, and chest control), natural
--- vertical off-ball jumps, speed-scaled on-ball flick-ups (Space), loose-ball
--- shot/volley pre-loading, controlled tackle knockback, balanced GK AI, ground
--- through-ball curve, and mouse-pitch elevation.
+-- speeds, weighty acceleration/pivots, crisp long-rolling ground passes,
+-- time-scaled aerial ball flight, height-aware ball trapping (foot, knee/thigh,
+-- and chest control), natural vertical off-ball jumps, latency-compensated
+-- speed-scaled on-ball flick-ups (Space), loose-ball shot/volley pre-loading,
+-- controlled tackle knockback, balanced GK AI, ground through-ball curve, and
+-- mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -82,19 +83,19 @@ local Config = {
 		JumpAirControlAccel = 14,
 	},
 
-	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay)
-	-- + height-aware Foot / Knee / Chest control up to a realistic speed cap.
+	-- Time-scaled ball physics + crisp low-drag ground passes & ground curve
 	Ball = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
 		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
 		GravityScale = 0.08,
 		AirDrag = 0.044,
-		GroundDrag = 0.48,
+		GroundDrag = 0.20, -- Low turf drag so ground passes travel smoothly across the pitch
+		GroundPassSpeedMultiplier = 1.18, -- Extra zip on grounded passes (aimed low)
 		MagnusStrength = 0.50,
 		GroundMagnusMultiplier = 1.75,
 		SpinDecayAir = 0.16,
-		SpinDecayGround = 0.25,
+		SpinDecayGround = 0.22,
 
 		ClaimRange = 6.0,
 		AerialClaimRange = 5.4,
@@ -139,16 +140,16 @@ local Config = {
 
 		NormalShot = {
 			Range = 8.4,
-			MinPower = 55,
-			MaxPower = 86,
+			MinPower = 62,
+			MaxPower = 92,
 			BaseLift = 0.14,
 			Cooldown = 0.36,
 		},
 
 		CurveShot = {
 			Range = 8.6,
-			MinPower = 50,
-			MaxPower = 78,
+			MinPower = 56,
+			MaxPower = 84,
 			BaseLift = 0.15,
 			SpinAmount = 19,
 			CounterAimOffset = 0.12,
@@ -165,17 +166,17 @@ local Config = {
 			Cooldown = 0.50,
 		},
 
-		-- Speed-scaled flick-up: mostly straight up & slightly forward when standing;
-		-- pops high and ahead faster than the player when running so you run onto it.
+		-- Speed-scaled flick-up with latency compensation so it never lags behind on handoff
 		FlickUp = {
 			Range = 7.4,
 			MaxGroundBallY = 3.4,
-			StandingUpwardVelocity = 14.2,
-			RunningUpwardBonus = 1.6,
+			StandingUpwardVelocity = 13.8,
+			RunningUpwardBonus = 1.8,
 			StandingForwardVelocity = 2.4,
-			MovingForwardMultiplier = 1.20,
-			MovingForwardBonus = 2.6,
-			MaxForwardVelocity = 25.5,
+			MovingForwardMultiplier = 1.24,
+			MovingForwardBonus = 3.2,
+			MaxForwardVelocity = 27.0,
+			ServerLeadBuffer = 0.045,
 			Backspin = 6,
 			Cooldown = 0.50,
 		},
@@ -254,9 +255,7 @@ local Config = {
 		ReturnSpeed = 14,
 	},
 
-	-- Slower, beatable Goalkeeper AI:
-	-- - Full-height swept body block stops central shots (even Power Shots) from phasing through
-	-- - Keeps tighter dive reach & corner space so well-placed corner shots stay scoreable
+	-- Slower, beatable Goalkeeper AI
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		MaxAdvanceZ = -179.5,
@@ -273,19 +272,19 @@ local Config = {
 		LandDuration = 0.40,
 		StandUpDuration = 0.52,
 		ReturnSpeed = 12,
-		BodyBlockRadius = 3.2, -- Full-height feet-to-head body/glove block (never shrunk by PowerShotReachScale)
+		BodyBlockRadius = 3.2,
 		SaveReachRadius = 3.4,
 		SlowGatherReachRadius = 4.2,
 		DiveSaveReachRadius = 3.9,
 		JumpSaveReachRadius = 3.9,
-		PowerShotReachScale = 0.78, -- Applies only to outstretched dive fingertips, not central body blocks
+		PowerShotReachScale = 0.78,
 		PowerShotSpeedThreshold = 82,
 		StealRadius = 3.6,
 		DiveStealRadius = 4.5,
 		CatchMaxSpeed = 46,
 		HoldDuration = 1.45,
 		ReactionDelay = 0.36,
-		CenterJumpReactionDelay = 0.18, -- Quick reflex hop for central shots straight over the keeper's head
+		CenterJumpReactionDelay = 0.18,
 		FastShotExtraDelay = 0.08,
 		DiveTriggerDistZ = 42,
 		JumpTriggerDistZ = 38,

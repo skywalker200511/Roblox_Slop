@@ -6,8 +6,9 @@
 --    with NoCollisionConstraint between HumanoidRootPart and Football so
 --    flicked/aerial balls never clip or bounce backward off the root box),
 --    32-panel ball, reactive goalkeeper, and practice tackle opponent
--- 4. Drives physics, possession, speed-scaled flick-ups, Normal/Curve/Power Shots,
---    tackles (disabled in possession), keeper, opponent, and Goal-only celebration notifications
+-- 4. Drives physics, possession, latency-compensated speed-scaled flick-ups,
+--    Normal/Curve/Power Shots, tackles (disabled in possession), keeper,
+--    opponent, and Goal-only celebration notifications
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -127,7 +128,6 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 		pcall(function()
 			root:SetNetworkOwner(player)
 		end)
-		-- Prevent the invisible HumanoidRootPart collider from deflecting flicked/aerial balls backward
 		local noBallHit = Instance.new("NoCollisionConstraint")
 		noBallHit.Name = "NoBallRootCollision"
 		noBallHit.Part0 = root
@@ -235,7 +235,8 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	elseif actionName == "FlickUp" then
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
-		ballController:performFlickUp(player, root, aimDir, carryVel, launchOrigin)
+		local pressTime = if typeof(data.pressTime) == "number" then data.pressTime else nil
+		ballController:performFlickUp(player, root, aimDir, carryVel, launchOrigin, pressTime)
 	elseif actionName == "DribbleMove" then
 		if ballController.Owner == player then
 			local sideSign = if typeof(data.sideSign) == "number" then math.clamp(data.sideSign, -1, 1) else 1

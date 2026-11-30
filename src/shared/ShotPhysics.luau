@@ -1,6 +1,7 @@
 --!strict
--- Shared deterministic shot launch, mouse-pitch-controlled elevation (independent
--- of power bar charge), strong ground-pass curve via boosted ground Magnus + low
+-- Shared deterministic shot launch, ground-pass speed boost, mouse-pitch-controlled
+-- elevation, deterministic speed-scaled FlickUp calculation, latency-compensated
+-- free-ball advancement, strong ground-pass curve via boosted ground Magnus + low
 -- ground spin decay, slightly upward-biased ShotError, and gliding flight integrator.
 
 local Workspace = game:GetService("Workspace")
@@ -18,10 +19,11 @@ end
 
 function ShotPhysics.computeLaunchOrigin(rootPos: Vector3, cameraAimDir: Vector3): Vector3
 	local flatAim = ShotPhysics.flatUnit(cameraAimDir)
+	local lead = Config.Ball.FootLeadForward + 0.55
 	return Vector3.new(
-		rootPos.X + flatAim.X * Config.Ball.FootLeadForward,
-		Config.Ball.Radius + 0.05,
-		rootPos.Z + flatAim.Z * Config.Ball.FootLeadForward
+		rootPos.X + flatAim.X * lead,
+		Config.Ball.Radius + 0.06,
+		rootPos.Z + flatAim.Z * lead
 	)
 end
 
@@ -42,6 +44,18 @@ local function computeMouseElevation(aimUnit: Vector3, fallbackBaseLift: number)
 	local upAlpha = math.clamp((pitchDeg - lowDeg) / span, 0, 1)
 	local base = math.max(minElev, fallbackBaseLift * 0.45)
 	return base + (maxElev - base) * upAlpha
+end
+
+-- Gives low/grounded passes extra zip so they cover real distance cleanly across the pitch
+local function computeGroundPassMultiplier(elev: number): number
+	local boost = Config.Ball.GroundPassSpeedMultiplier or 1.18
+	if elev <= 0.04 then
+		return boost
+	elseif elev >= 0.14 then
+		return 1.0
+	end
+	local t = (elev - 0.04) / 0.10
+	return boost + (1.0 - boost) * t
 end
 
 function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string, moveSpeed: number?): number
@@ -65,8 +79,8 @@ function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string,
 	end
 
 	local spd = moveSpeed or 0
-	if spd > 28 then
-		local sprintFactor = math.clamp((spd - 28) / 12, 0, 1)
+	if spd > 16 then
+		local sprintFactor = math.clamp((spd - 16) / 6, 0, 1)
 		deg += errCfg.SprintPenaltyDeg * sprintFactor
 	end
 
@@ -98,7 +112,8 @@ function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector
 	end
 
 	local deviatedDir = (CFrame.fromAxisAngle(Vector3.yAxis, yawOffset) * CFrame.fromAxisAngle(rightAxis, pitchOffset)):VectorToWorldSpace(dir)
-	local minY = if math.abs(dir.Y) < 0.015 then -0.02 else 0.03
+	-- Keep grounded passes parallel to turf instead of slamming downward into grass
+	local minY = if math.abs(dir.Y) < 0.015 then 0.0 else 0.03
 	if deviatedDir.Y < minY then
 		deviatedDir = Vector3.new(deviatedDir.X, minY, deviatedDir.Z).Unit
 	end
@@ -135,8 +150,8 @@ function ShotPhysics.computeShot(
 		return launchDir * power, Vector3.zero
 	elseif shotKind == "CurveShot" and curveSign ~= 0 then
 		local cfg = Config.Actions.CurveShot
-		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
 		local elev = computeMouseElevation(aimUnit, cfg.BaseLift)
+		local power = (cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t) * computeGroundPassMultiplier(elev)
 
 		local sign = if curveSign > 0 then 1 else -1
 		local rightVec = Vector3.new(-flatAim.Z, 0, flatAim.X)
@@ -160,11 +175,43 @@ function ShotPhysics.computeShot(
 		return launchDir * power, rightAxis * 10
 	else
 		local cfg = Config.Actions.NormalShot
-		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
 		local elev = computeMouseElevation(aimUnit, cfg.BaseLift)
+		local power = (cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t) * computeGroundPassMultiplier(elev)
 		local launchDir = (flatAim + Vector3.new(0, elev, 0)).Unit
 		return launchDir * power, Vector3.zero
 	end
+end
+
+-- Deterministic speed-scaled Flick-Up calculation shared identically by client
+-- instant prediction and server authoritative execution.
+function ShotPhysics.computeFlickUp(facingDir: Vector3, carryVel: Vector3?): (Vector3, Vector3, Vector3)
+	local cfg = Config.Actions.FlickUp
+	local rawVel = carryVel or Vector3.zero
+	local flatCarry = Vector3.new(rawVel.X, 0, rawVel.Z)
+	local maxCarry = (Config.Movement.SprintSpeed or 19.5) + 1.5
+	local playerSpeed = math.min(flatCarry.Magnitude, maxCarry)
+
+	local dir = ShotPhysics.flatUnit(facingDir)
+	if playerSpeed > 1.2 then
+		dir = ShotPhysics.flatUnit(flatCarry:Lerp(dir * playerSpeed, 0.25))
+	end
+
+	local standFwd = cfg.StandingForwardVelocity or 2.4
+	local moveMult = cfg.MovingForwardMultiplier or 1.24
+	local moveBonus = cfg.MovingForwardBonus or 3.2
+	local maxFwd = cfg.MaxForwardVelocity or 27.0
+
+	local speedBlend = math.clamp(playerSpeed / 4.0, 0, 1)
+	local runningFwd = playerSpeed * moveMult + moveBonus
+	local forwardSpeed = math.clamp(standFwd + speedBlend * (runningFwd - standFwd), standFwd, maxFwd)
+
+	local sprintNorm = math.clamp(playerSpeed / math.max(Config.Movement.SprintSpeed or 19.5, 1), 0, 1)
+	local upwardSpeed = (cfg.StandingUpwardVelocity or 13.8) + sprintNorm * (cfg.RunningUpwardBonus or 1.8)
+
+	local rightAxis = dir:Cross(Vector3.yAxis)
+	local velocity = dir * forwardSpeed + Vector3.new(0, upwardSpeed, 0)
+	local spin = -rightAxis * (cfg.Backspin or 6)
+	return velocity, spin, dir
 end
 
 -- Applies Magnus curve (both aerial and boosted ground-pass whip), aerodynamic drag, and spin decay.
@@ -176,14 +223,56 @@ function ShotPhysics.stepAero(vel: Vector3, spin: Vector3, isGrounded: boolean, 
 	end
 
 	local drag = if isGrounded then Config.Ball.GroundDrag else Config.Ball.AirDrag
-	local horizDamp = math.exp(-drag * dt)
-	local vertDamp = if isGrounded then 1 else math.exp(-0.04 * dt)
-	vel = Vector3.new(vel.X * horizDamp, vel.Y * vertDamp, vel.Z * horizDamp)
+	local damping = math.exp(-drag * dt)
+	vel = Vector3.new(
+		vel.X * damping,
+		vel.Y * (if isGrounded then 1 else math.exp(-0.04 * dt)),
+		vel.Z * damping
+	)
 
 	local spinDecay = if isGrounded then Config.Ball.SpinDecayGround else Config.Ball.SpinDecayAir
 	spin *= math.exp(-spinDecay * dt)
 
 	return vel, spin
+end
+
+-- Integrates a free ball forward by `duration` seconds using the exact gliding gravity
+-- and aero model (used for server latency compensation on Flick-Ups).
+function ShotPhysics.advanceFreeBall(
+	origin: Vector3,
+	initialVelocity: Vector3,
+	initialSpin: Vector3,
+	duration: number
+): (Vector3, Vector3, Vector3)
+	if duration <= 0.001 then
+		return origin, initialVelocity, initialSpin
+	end
+
+	local steps = math.max(1, math.ceil(duration / (1 / 60)))
+	local dt = duration / steps
+	local effGravity = Workspace.Gravity * Config.Ball.GravityScale
+	local floorY = Config.Ball.Radius + 0.02
+
+	local pos = origin
+	local vel = initialVelocity
+	local spin = initialSpin
+
+	for _ = 1, steps do
+		local isGrounded = pos.Y <= (floorY + 0.12) and math.abs(vel.Y) < 2.2
+		vel, spin = ShotPhysics.stepAero(vel, spin, isGrounded, dt)
+		if not isGrounded then
+			vel -= Vector3.new(0, effGravity * dt, 0)
+		end
+		pos += vel * dt
+		if pos.Y < floorY then
+			pos = Vector3.new(pos.X, floorY, pos.Z)
+			if vel.Y < 0 then
+				vel = Vector3.new(vel.X, -vel.Y * 0.56, vel.Z)
+			end
+		end
+	end
+
+	return pos, vel, spin
 end
 
 function ShotPhysics.sampleTrajectory(
@@ -193,39 +282,34 @@ function ShotPhysics.sampleTrajectory(
 	duration: number,
 	segments: number
 ): { Vector3 }
-	local points: { Vector3 } = table.create(segments + 1)
+	local pts: { Vector3 } = table.create(segments + 1)
+	pts[1] = origin
+
+	local dt = duration / math.max(segments, 1)
+	local effGravity = Workspace.Gravity * Config.Ball.GravityScale
+	local floorY = Config.Ball.Radius + 0.02
+
 	local pos = origin
 	local vel = initialVelocity
 	local spin = initialSpin
 
-	local effectiveGravity = Workspace.Gravity * Config.Ball.GravityScale
-	local radius = Config.Ball.Radius
-	local subStepsPerSeg = 3
-	local dt = duration / math.max(segments * subStepsPerSeg, 1)
-
-	points[1] = pos
-	for seg = 1, segments do
-		for _ = 1, subStepsPerSeg do
-			local isGrounded = pos.Y <= (radius + 0.12) and math.abs(vel.Y) < 2.0
-			vel, spin = ShotPhysics.stepAero(vel, spin, isGrounded, dt)
-			if not isGrounded then
-				vel += Vector3.new(0, -effectiveGravity * dt, 0)
-			end
-			pos += vel * dt
-
-			if pos.Y < radius then
-				pos = Vector3.new(pos.X, radius, pos.Z)
-				if vel.Y < -2.5 then
-					vel = Vector3.new(vel.X * 0.92, -vel.Y * 0.62, vel.Z * 0.92)
-				else
-					vel = Vector3.new(vel.X, 0, vel.Z)
-				end
+	for i = 1, segments do
+		local isGrounded = pos.Y <= (floorY + 0.12) and math.abs(vel.Y) < 2.2
+		vel, spin = ShotPhysics.stepAero(vel, spin, isGrounded, dt)
+		if not isGrounded then
+			vel -= Vector3.new(0, effGravity * dt, 0)
+		end
+		pos += vel * dt
+		if pos.Y < floorY then
+			pos = Vector3.new(pos.X, floorY, pos.Z)
+			if vel.Y < 0 then
+				vel = Vector3.new(vel.X, -vel.Y * 0.56, vel.Z)
 			end
 		end
-		points[seg + 1] = pos
+		pts[i + 1] = pos
 	end
 
-	return points
+	return pts
 end
 
 return ShotPhysics

@@ -7,11 +7,11 @@
 -- camera shake, loose-ball shot/volley pre-loading when looking at a nearby
 -- loose ball (with distance-fading trajectory line & first-time strike/volley
 -- on release), off-ball LMB Standing Tackle / Poke when not looking at a nearby
--- loose ball, Space = speed-scaled Flick-Up when in possession (no jumping
--- while holding the ball) and natural vertical Jump when off the ball, camera
--- toggle on V, heavy player transparency while charging/shooting, tackles
--- disabled while in possession, true physical ragdoll on launch/impacts, and
--- smooth recovery.
+-- loose ball, Space = instant-predicted speed-scaled Flick-Up when in possession
+-- (no jumping while holding the ball) and natural vertical Jump when off the
+-- ball, camera toggle on V, heavy player transparency while charging/shooting,
+-- tackles disabled while in possession, true physical ragdoll on launch/impacts,
+-- and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -693,9 +693,9 @@ function PlayerController:_releaseShot()
 end
 
 -- In-stride speed-scaled Flick-Up (Space while in possession, no jump):
--- Sends the client's up-to-date forward launchOrigin to the server and avoids
--- client-side upward velocity while GlideForce is disabled so the ball never
--- glitches, snaps backward, or gets re-controlled early.
+-- Immediately predicts the exact ShotPhysics.computeFlickUp launch on the
+-- client-owned ball (with GlideGravityLift enabled locally) and sends pressTime
+-- so the server fast-forwards cleanly without any snap-back or lag behind.
 function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	if not self.Root or now < self.ActionCooldownUntil then
 		return
@@ -708,8 +708,7 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	local cfg = Config.Actions.FlickUp
 	local flatCarry = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
 	local playerSpeed = flatCarry.Magnitude
-	local faceFlat = ShotPhysics.flatUnit(self.FacingDir)
-	local flickDir = if playerSpeed > 1.2 then ShotPhysics.flatUnit(flatCarry:Lerp(faceFlat * playerSpeed, 0.25)) else faceFlat
+	local flickVel, flickSpin, flickDir = ShotPhysics.computeFlickUp(self.FacingDir, flatCarry)
 
 	self.FacingDir = flickDir
 	self.IsChargingShot = false
@@ -718,7 +717,7 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	self.PendingFirstTimeShot = nil
 	self:_hideTracer()
 
-	local leadForward = Config.Ball.FootLeadForward + 0.45 + math.min(playerSpeed * 0.08, 1.35)
+	local leadForward = Config.Ball.FootLeadForward + 0.50 + math.min(playerSpeed * 0.09, 1.50)
 	local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
 	local limitZ = (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.1
 	local launchOrigin = Vector3.new(
@@ -733,15 +732,27 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	self:_setAnim("FlickUp", 0)
 	self:_emitFootVFX("GrassFlecks", 6)
 
-	-- Keep ball smoothly gliding horizontally for the ~1-2 frames until server ownership fires the flick
+	-- Zero-latency local prediction while client still owns the ball
 	if ball then
-		ball.AssemblyLinearVelocity = Vector3.new(flatCarry.X, 0, flatCarry.Z)
+		local glideForce = ball:FindFirstChild("GlideGravityLift")
+		if glideForce and glideForce:IsA("VectorForce") then
+			glideForce.Force = Vector3.new(
+				0,
+				ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale),
+				0
+			)
+			glideForce.Enabled = true
+		end
+		ball.CFrame = CFrame.new(launchOrigin) * ball.CFrame.Rotation
+		ball.AssemblyLinearVelocity = flickVel
+		ball.AssemblyAngularVelocity = flickSpin * 0.75
 	end
 
 	self.Remotes.Action:FireServer("FlickUp", {
 		aimDir = flickDir,
 		vel = flatCarry,
 		launchOrigin = launchOrigin,
+		pressTime = workspace:GetServerTimeNow(),
 	})
 end
 
