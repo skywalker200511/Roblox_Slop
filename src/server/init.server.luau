@@ -4,9 +4,8 @@
 -- 2. Sets up shared RemoteEvents under ReplicatedStorage.Remotes
 -- 3. Spawns connected mannequin footballers (offset cleanly for multiplayer),
 --    32-panel ball, reactive goalkeeper, and practice tackle opponent
--- 4. Drives physics, possession, jump-flick release & landing check,
---    Normal/Curve/Power Shots, tackles (disabled in possession), keeper,
---    opponent, and Goal-only celebration notifications
+-- 4. Drives physics, possession, speed-scaled flick-ups, Normal/Curve/Power Shots,
+--    tackles (disabled in possession), keeper, opponent, and Goal-only celebration notifications
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -201,17 +200,6 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		goalManager.GoalLock = false
 		resetPlay()
 		return
-	elseif actionName == "DropBall" then
-		local char = player.Character
-		local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else Vector3.zero
-		local facing = if typeof(data.facing) == "Vector3" and data.facing.Magnitude > 0.01 then data.facing.Unit else nil
-		if root then
-			ballController:flickOnJump(player, root, carryVel, facing)
-		elseif ballController.Owner == player then
-			ballController:releasePossession(0.12)
-		end
-		return
 	end
 
 	local char = player.Character
@@ -237,7 +225,8 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
 		ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin)
 	elseif actionName == "FlickUp" then
-		ballController:performFlickUp(player, root, aimDir)
+		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
+		ballController:performFlickUp(player, root, aimDir, carryVel)
 	elseif actionName == "DribbleMove" then
 		if ballController.Owner == player then
 			local sideSign = if typeof(data.sideSign) == "number" then math.clamp(data.sideSign, -1, 1) else 1

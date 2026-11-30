@@ -3,9 +3,8 @@
 -- Scaled for ~6.8-stud lean athletic footballers with realistic walk/sprint
 -- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag,
 -- height-aware ball trapping (foot, knee/thigh, and chest control), natural
--- vertical one-footed running & two-footed stationary jumps, jump-flick
--- release with trajectory-aligned landing retention, loose-ball shot/volley
--- pre-loading, controlled tackle knockback, balanced GK AI, ground
+-- vertical off-ball jumps, speed-scaled on-ball flick-ups (Space), loose-ball
+-- shot/volley pre-loading, controlled tackle knockback, balanced GK AI, ground
 -- through-ball curve, and mouse-pitch elevation.
 
 local Config = {
@@ -61,7 +60,7 @@ local Config = {
 		CurveShootRollDeg = 5.0,
 	},
 
-	-- Toned-down sprint speed & vertical, athletic jump arc (converts forward speed into vertical lift)
+	-- Toned-down sprint speed & vertical, athletic off-ball jump arc
 	Movement = {
 		WalkSpeed = 14.0,
 		SprintSpeed = 19.5,
@@ -73,19 +72,14 @@ local Config = {
 		StaminaDrainPerSec = 20,
 		StaminaRegenPerSec = 22,
 		StaminaExhaustCooldown = 1.0,
-		JumpVelocity = 20.5, -- Crisp vertical pop on running one-footed jump (~3.3 studs high)
-		StandingJumpVelocity = 21.5, -- Slightly higher two-footed vertical leap when stationary (~3.6 studs high)
-		JumpGravity = 64, -- Snappy athletic hangtime (~0.64-0.67s)
+		JumpVelocity = 20.5,
+		StandingJumpVelocity = 21.5,
+		JumpGravity = 64,
 		JumpCooldown = 0.38,
-		JumpHorizontalCarry = 0.56, -- Converts part of forward momentum into vertical lift
+		JumpHorizontalCarry = 0.56,
 		JumpMaxHorizontalSpeed = 11.2,
 		JumpStandingMaxAirSpeed = 4.5,
 		JumpAirControlAccel = 14,
-		JumpFlickUpward = 6.0,
-		JumpFlickForwardFactor = 0.56,
-		JumpFlickMinForward = 3.8,
-		JumpFlickMaxForward = 11.2,
-		JumpLandingAlignMaxDist = 3.8,
 	},
 
 	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay)
@@ -130,7 +124,8 @@ local Config = {
 		ChargeExponent = 1.25,
 	},
 
-	-- Shooting, loose-ball pre-loading, flick-up, dribble move, jump, volley, and tackle tuning.
+	-- Shooting, loose-ball pre-loading, speed-scaled flick-up (Space in possession),
+	-- dribble move, volley, and tackle tuning.
 	Actions = {
 		ChargeFillTime = 1.15,
 		GroundAimPitchDeg = -6,
@@ -170,13 +165,19 @@ local Config = {
 			Cooldown = 0.50,
 		},
 
+		-- Speed-scaled flick-up: mostly straight up & slightly forward when standing;
+		-- pops high and ahead faster than the player when running so you run onto it.
 		FlickUp = {
 			Range = 7.4,
 			MaxGroundBallY = 3.4,
-			UpwardVelocity = 11.2,
-			ForwardVelocity = 9.0,
+			StandingUpwardVelocity = 12.6,
+			RunningUpwardBonus = 1.4,
+			StandingForwardVelocity = 1.8,
+			MovingForwardMultiplier = 1.18,
+			MovingForwardBonus = 2.8,
+			MaxForwardVelocity = 26.5,
 			Backspin = 6,
-			Cooldown = 0.55,
+			Cooldown = 0.50,
 		},
 
 		DribbleMove = {
@@ -253,9 +254,7 @@ local Config = {
 		ReturnSpeed = 14,
 	},
 
-	-- Slower, beatable Goalkeeper AI:
-	-- - Walks/jogs across the full goal width to gather slow rollers & weak shots
-	-- - Keeps tighter patrol/dive limits on fast/well-placed shots so corners stay scoreable
+	-- Slower, beatable Goalkeeper AI
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		MaxAdvanceZ = -179.5,

@@ -7,11 +7,11 @@
 -- camera shake, loose-ball shot/volley pre-loading when looking at a nearby
 -- loose ball (with distance-fading trajectory line & first-time strike/volley
 -- on release), off-ball LMB Standing Tackle / Poke when not looking at a nearby
--- loose ball, natural vertical Jump (Space: one-footed knee-drive leap in
--- motion, two-footed vertical jump when stationary; converts horizontal speed
--- into lift & flicks ball forward/up out of possession in air), camera toggle
--- on V, heavy player transparency while charging/shooting, tackles disabled
--- while in possession, true physical ragdoll on launch/impacts, and recovery.
+-- loose ball, Space = speed-scaled Flick-Up when in possession (no jumping
+-- while holding the ball) and natural vertical Jump when off the ball, camera
+-- toggle on V, heavy player transparency while charging/shooting, tackles
+-- disabled while in possession, true physical ragdoll on launch/impacts, and
+-- smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -158,6 +158,7 @@ function PlayerController.new(remotes: {
 	self.LastJumpFoot = 1
 	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 11.2
 	self.ActiveJumpAnim = nil :: string?
+	self.FlickAnimEndTime = 0
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.Stamina = Config.Movement.MaxStamina
 	self.ExhaustedUntil = 0
@@ -227,6 +228,7 @@ function PlayerController:resetLocalState()
 	self.JumpHeightOffset = 0
 	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 11.2
 	self.ActiveJumpAnim = nil
+	self.FlickAnimEndTime = 0
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.State = "Free"
 	self.IsChargingShot = false
@@ -495,6 +497,7 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
 	self.ActiveJumpAnim = nil
+	self.FlickAnimEndTime = 0
 	self:_hideTracer()
 	self.State = "Launched"
 	self.LaunchStartTime = os.clock()
@@ -534,6 +537,7 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
 	self.ActiveJumpAnim = nil
+	self.FlickAnimEndTime = 0
 	self:_hideTracer()
 	self.State = "Action"
 	self.StateEndTime = now + cfg.ActiveTime + cfg.RecoveryTime
@@ -556,6 +560,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 	local aerial = self:_getAerialOption(ball)
 	if aerial == "BicycleKick" then
 		self.ActiveJumpAnim = nil
+		self.FlickAnimEndTime = 0
 		self.State = "Action"
 		self.StateEndTime = now + Config.Actions.BicycleKick.RecoveryTime
 		self.ActionCooldownUntil = self.StateEndTime
@@ -573,6 +578,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		return true
 	elseif aerial == "Volley" then
 		self.ActiveJumpAnim = nil
+		self.FlickAnimEndTime = 0
 		self.State = "Action"
 		self.StateEndTime = now + Config.Actions.Volley.RecoveryTime
 		self.ActionCooldownUntil = self.StateEndTime
@@ -605,6 +611,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		then ShotPhysics.computeLaunchOrigin(self.Root.Position, camAimDir)
 		else ball.Position
 	self.ActiveJumpAnim = nil
+	self.FlickAnimEndTime = 0
 	self.LocalReleaseLockUntil = now + 0.34
 	self.CameraController:pulseShotLinger(curveSign, isPower)
 
@@ -685,6 +692,56 @@ function PlayerController:_releaseShot()
 	end
 end
 
+-- In-stride speed-scaled Flick-Up (Space while in possession, no jump):
+-- Keeps full movement control so you can immediately sprint onto the flicked ball.
+function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
+	if not self.Root or now < self.ActionCooldownUntil then
+		return
+	end
+	local onGround = (self.JumpHeightOffset <= 0.05) and (math.abs(self.VerticalVel) < 0.5)
+	if not onGround then
+		return
+	end
+
+	local cfg = Config.Actions.FlickUp
+	local flatCarry = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
+	local playerSpeed = flatCarry.Magnitude
+	local faceFlat = ShotPhysics.flatUnit(self.FacingDir)
+	local flickDir = if playerSpeed > 1.2 then ShotPhysics.flatUnit(flatCarry:Lerp(faceFlat * playerSpeed, 0.25)) else faceFlat
+
+	self.FacingDir = flickDir
+	self.IsChargingShot = false
+	self.IsPreloadingLoose = false
+	self.IsPowerShot = false
+	self.PendingFirstTimeShot = nil
+	self:_hideTracer()
+
+	self.LocalReleaseLockUntil = now + 0.45
+	self.ActionCooldownUntil = now + (cfg.Cooldown or 0.50)
+	self.FlickAnimEndTime = now + 0.34
+	self:_setAnim("FlickUp", 0)
+	self:_emitFootVFX("GrassFlecks", 6)
+
+	if ball then
+		local standFwd = cfg.StandingForwardVelocity or 1.8
+		local moveMult = cfg.MovingForwardMultiplier or 1.18
+		local moveBonus = cfg.MovingForwardBonus or 2.8
+		local maxFwd = cfg.MaxForwardVelocity or 26.5
+		local speedBlend = math.clamp(playerSpeed / 4.0, 0, 1)
+		local runningFwd = playerSpeed * moveMult + moveBonus
+		local fwdSpeed = math.clamp(standFwd + speedBlend * (runningFwd - standFwd), standFwd, maxFwd)
+		local sprintNorm = math.clamp(playerSpeed / math.max(Config.Movement.SprintSpeed or 19.5, 1), 0, 1)
+		local upSpeed = (cfg.StandingUpwardVelocity or 12.6) + sprintNorm * (cfg.RunningUpwardBonus or 1.4)
+		ball.AssemblyLinearVelocity = flickDir * fwdSpeed + Vector3.new(0, upSpeed, 0)
+	end
+
+	self.Remotes.Action:FireServer("FlickUp", {
+		aimDir = flickDir,
+		vel = flatCarry,
+	})
+end
+
+-- Off-ball vertical athletic jump (one-footed in motion, two-footed when stationary)
 function PlayerController:_tryJump(now: number)
 	if not self.Root then
 		return
@@ -701,10 +758,10 @@ function PlayerController:_tryJump(now: number)
 	local isMovingJump = preJumpSpeed > 3.2
 
 	self.LastJumpTime = now
+	self.FlickAnimEndTime = 0
 	self:_emitFootVFX("DustPuff", 6)
 
 	if isMovingJump then
-		-- One-footed running leap: convert part of forward momentum into vertical lift
 		local carryFactor = mCfg.JumpHorizontalCarry or 0.56
 		local maxAirSpeed = mCfg.JumpMaxHorizontalSpeed or 11.2
 		local launchHorizSpeed = math.min(preJumpSpeed * carryFactor, maxAirSpeed)
@@ -716,40 +773,12 @@ function PlayerController:_tryJump(now: number)
 		self.ActiveJumpAnim = "JumpRun"
 		self:_setAnim("JumpRun", self.LastJumpFoot)
 	else
-		-- Stationary two-footed vertical jump
 		self.CurrentVel = preJumpVel * 0.45
 		self.AirMaxSpeed = mCfg.JumpStandingMaxAirSpeed or 4.5
 		self.VerticalVel = mCfg.StandingJumpVelocity or 21.5
 
 		self.ActiveJumpAnim = "JumpStand"
 		self:_setAnim("JumpStand", 0)
-	end
-
-	-- Jumping while holding the ball flicks it forward/up without mid-air possession;
-	-- possession is only regained when landing properly aligned with the ball trajectory.
-	local ball = Workspace:FindFirstChild("Football") :: BasePart?
-	if self:_hasPossession(ball) then
-		self.LocalReleaseLockUntil = now + 0.14
-		if self.IsChargingShot then
-			self.IsChargingShot = false
-			self.IsPreloadingLoose = false
-			self.IsPowerShot = false
-			self:_hideTracer()
-		end
-		self.PendingFirstTimeShot = nil
-		local faceFlat = ShotPhysics.flatUnit(self.FacingDir)
-		local flickDir = if preJumpSpeed > 1.2 then ShotPhysics.flatUnit(preJumpVel:Lerp(faceFlat, 0.35)) else faceFlat
-		local fwdSpeed = if preJumpSpeed > 1.2
-			then math.clamp(preJumpSpeed * (mCfg.JumpFlickForwardFactor or 0.56), mCfg.JumpFlickMinForward or 3.8, mCfg.JumpFlickMaxForward or 11.2)
-			else (mCfg.JumpFlickMinForward or 3.8)
-		local upSpeed = mCfg.JumpFlickUpward or 6.0
-		if ball then
-			ball.AssemblyLinearVelocity = flickDir * fwdSpeed + Vector3.new(0, upSpeed, 0)
-		end
-		self.Remotes.Action:FireServer("DropBall", {
-			vel = preJumpVel,
-			facing = faceFlat,
-		})
 	end
 end
 
@@ -790,7 +819,12 @@ function PlayerController:_bindInputs()
 
 		if InputConfig.matchesInput("Jump", input) then
 			if self.State == "Free" then
-				self:_tryJump(now)
+				local ball = Workspace:FindFirstChild("Football") :: BasePart?
+				if self:_hasPossession(ball) then
+					self:_tryFlickUp(now, ball)
+				else
+					self:_tryJump(now)
+				end
 			end
 			return
 		end
@@ -864,6 +898,7 @@ function PlayerController:_bindInputs()
 			self.PendingFirstTimeShot = nil
 			self.IsPowerShot = false
 			self.ActiveJumpAnim = nil
+			self.FlickAnimEndTime = 0
 			self:_hideTracer()
 			self.State = "Slide"
 			self.StateEndTime = now + cfg.SlideDuration
@@ -1049,6 +1084,14 @@ function PlayerController:update(dt: number)
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = self:_getMoveInput()
 
+	-- Return FlickUp animation cleanly to Idle while preserving running movement
+	if self.FlickAnimEndTime > 0 and now >= self.FlickAnimEndTime then
+		self.FlickAnimEndTime = 0
+		if char:GetAttribute("AnimState") == "FlickUp" then
+			self:_setAnim("Idle", 0)
+		end
+	end
+
 	local preloadFlatDist = 999
 	if self.IsChargingShot then
 		if self.IsPreloadingLoose then
@@ -1176,7 +1219,6 @@ function PlayerController:update(dt: number)
 		end
 
 		if isAirborne then
-			-- Subtle air adjustment without regaining ground sprint speed mid-jump
 			local airAccel = Config.Movement.JumpAirControlAccel or 14
 			if moveDir.Magnitude > 0.1 then
 				local targetAirVel = moveDir * self.AirMaxSpeed
