@@ -4,8 +4,9 @@
 -- 2. Sets up shared RemoteEvents under ReplicatedStorage.Remotes
 -- 3. Spawns connected mannequin footballers (offset cleanly for multiplayer),
 --    32-panel ball, reactive goalkeeper, and practice tackle opponent
--- 4. Drives physics, possession, jump ball drop, Normal/Curve/Power Shots,
---    tackles (disabled in possession), keeper, opponent, and Goal-only celebration notifications
+-- 4. Drives physics, possession, jump-flick release & landing check,
+--    Normal/Curve/Power Shots, tackles (disabled in possession), keeper,
+--    opponent, and Goal-only celebration notifications
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -47,7 +48,6 @@ local ResetCameraRemote = makeRemote("ResetCamera")
 
 local pitchRefs = PitchBuilder.build()
 
--- Only Goal notifications are shown on screen; all other gameplay callouts are suppressed
 local function noOpFeedback(_text: string, _style: string?) end
 
 local function sendGoalFeedback(text: string)
@@ -202,8 +202,15 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		resetPlay()
 		return
 	elseif actionName == "DropBall" then
+		local char = player.Character
+		local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else Vector3.zero
-		ballController:dropOnJump(player, carryVel)
+		local facing = if typeof(data.facing) == "Vector3" and data.facing.Magnitude > 0.01 then data.facing.Unit else nil
+		if root then
+			ballController:flickOnJump(player, root, carryVel, facing)
+		else
+			ballController:dropOnJump(player, carryVel)
+		end
 		return
 	end
 

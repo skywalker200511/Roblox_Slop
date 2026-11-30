@@ -2,11 +2,10 @@
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Scaled for ~6.8-stud lean athletic footballers with realistic walk/sprint
 -- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag,
--- height-aware ball trapping (foot, knee/thigh, and chest control), loose-ball
--- shot/volley pre-loading with distance-based tracer opacity, controlled tackle
--- knockback, balanced GK AI (gathers slow rollers across the full goal while
--- keeping well-placed fast shots near the posts beatable), ground through-ball
--- curve, and mouse-pitch elevation.
+-- height-aware ball trapping (foot, knee/thigh, and chest control), jump-flick
+-- release with trajectory-aligned landing retention, toned-down sprint & jump
+-- feel, loose-ball shot/volley pre-loading, controlled tackle knockback,
+-- balanced GK AI, ground through-ball curve, and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -61,21 +60,26 @@ local Config = {
 		CurveShootRollDeg = 5.0,
 	},
 
-	-- Slower, realistic footballer movement with weighty inertia on starts, stops & cuts
+	-- Toned-down sprint speed & compact, controlled jump arc
 	Movement = {
-		WalkSpeed = 14.5,
-		SprintSpeed = 22.5,
+		WalkSpeed = 14.0,
+		SprintSpeed = 19.5,
 		DribbleSpeedMultiplier = 0.94,
-		Acceleration = 92,
-		Deceleration = 88,
+		Acceleration = 86,
+		Deceleration = 84,
 		TurnResponsiveness = 18,
 		MaxStamina = 100,
 		StaminaDrainPerSec = 20,
 		StaminaRegenPerSec = 22,
 		StaminaExhaustCooldown = 1.0,
-		JumpVelocity = 24,
-		JumpGravity = 56,
-		JumpCooldown = 0.35,
+		JumpVelocity = 16.5,
+		JumpGravity = 58,
+		JumpCooldown = 0.38,
+		JumpFlickUpward = 6.2,
+		JumpFlickForwardFactor = 0.72,
+		JumpFlickMinForward = 5.0,
+		JumpFlickMaxForward = 15.0,
+		JumpLandingAlignMaxDist = 3.8,
 	},
 
 	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay)
@@ -128,7 +132,6 @@ local Config = {
 		MinElevation = 0.0,
 		MaxElevation = 0.46,
 
-		-- Loose-ball shot/volley pre-loading when looking at a nearby loose ball
 		PreloadMaxDistance = 26,
 		PreloadLookDot = 0.68,
 		FirstTimeQueueWindow = 1.15,
@@ -250,9 +253,9 @@ local Config = {
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		MaxAdvanceZ = -179.5,
-		SlowGatherMaxZ = -168.0, -- Can step out to gather dying/slow rollers in the box
-		SlowGatherMaxSpeed = 42, -- Shots/rollers at or below this speed are walked over & caught
-		SlowGatherSpeed = 13.5, -- Jog speed to intercept slow rollers cleanly across the full goal
+		SlowGatherMaxZ = -168.0,
+		SlowGatherMaxSpeed = 42,
+		SlowGatherSpeed = 13.5,
 		MaxPatrolX = 8.5,
 		MaxDiveX = 11.0,
 		ShuffleSpeed = 7.5,

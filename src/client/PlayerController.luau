@@ -7,10 +7,10 @@
 -- camera shake, loose-ball shot/volley pre-loading when looking at a nearby
 -- loose ball (with distance-fading trajectory line & first-time strike/volley
 -- on release), off-ball LMB Standing Tackle / Poke when not looking at a nearby
--- loose ball, smooth Jump (Space, drops possession if holding the ball), camera
--- toggle on V, heavy player transparency while charging/shooting, tackles
--- disabled while in possession, true physical ragdoll on launch/impacts, and
--- smooth recovery.
+-- loose ball, smooth Jump (Space: flicks ball forward/up out of possession in
+-- air, regains on landing if aligned with trajectory), camera toggle on V,
+-- heavy player transparency while charging/shooting, tackles disabled while
+-- in possession, true physical ragdoll on launch/impacts, and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -661,8 +661,6 @@ function PlayerController:_releaseShot()
 		return
 	end
 
-	-- If released while pre-loading a loose ball slightly before reaching it,
-	-- queue a first-time strike/volley that fires the instant the player gets in range!
 	if wasPreloading and self:_isBallLoose(ball) then
 		local canPreload = self:_canPreloadLooseBall(ball, (Config.Actions.PreloadMaxDistance or 26) + 2)
 		if canPreload then
@@ -681,17 +679,19 @@ function PlayerController:_tryJump(now: number)
 		return
 	end
 	local onGround = (self.JumpHeightOffset <= 0.05) and (math.abs(self.VerticalVel) < 0.5)
-	local jumpCd = Config.Movement.JumpCooldown or 0.35
+	local jumpCd = Config.Movement.JumpCooldown or 0.38
 	if not onGround or (now - self.LastJumpTime) < jumpCd then
 		return
 	end
 	self.LastJumpTime = now
-	self.VerticalVel = Config.Movement.JumpVelocity or 24
+	self.VerticalVel = Config.Movement.JumpVelocity or 16.5
 	self:_emitFootVFX("DustPuff", 5)
 
+	-- Jumping while holding the ball flicks it forward/up without mid-air possession;
+	-- possession is only regained when landing properly aligned with the ball trajectory.
 	local ball = Workspace:FindFirstChild("Football") :: BasePart?
 	if self:_hasPossession(ball) then
-		self.LocalReleaseLockUntil = now + 0.65
+		self.LocalReleaseLockUntil = now + 0.14
 		if self.IsChargingShot then
 			self.IsChargingShot = false
 			self.IsPreloadingLoose = false
@@ -700,11 +700,18 @@ function PlayerController:_tryJump(now: number)
 		end
 		self.PendingFirstTimeShot = nil
 		local flatCarry = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
+		local faceFlat = ShotPhysics.flatUnit(self.FacingDir)
+		local flickDir = if flatCarry.Magnitude > 1.2 then ShotPhysics.flatUnit(flatCarry:Lerp(faceFlat, 0.35)) else faceFlat
+		local fwdSpeed = if flatCarry.Magnitude > 1.2
+			then math.clamp(flatCarry.Magnitude * (Config.Movement.JumpFlickForwardFactor or 0.72), Config.Movement.JumpFlickMinForward or 5.0, Config.Movement.JumpFlickMaxForward or 15.0)
+			else (Config.Movement.JumpFlickMinForward or 5.0)
+		local upSpeed = Config.Movement.JumpFlickUpward or 6.2
 		if ball then
-			ball.AssemblyLinearVelocity = flatCarry * 0.80
+			ball.AssemblyLinearVelocity = flickDir * fwdSpeed + Vector3.new(0, upSpeed, 0)
 		end
 		self.Remotes.Action:FireServer("DropBall", {
 			vel = flatCarry,
+			facing = faceFlat,
 		})
 	end
 end
@@ -956,7 +963,7 @@ end
 function PlayerController:_stepVerticalMotion(dt: number): number
 	if self.JumpHeightOffset > 0 or self.VerticalVel ~= 0 then
 		local wasAirborne = self.JumpHeightOffset > 0.08
-		local jumpGrav = Config.Movement.JumpGravity or 56
+		local jumpGrav = Config.Movement.JumpGravity or 58
 		self.JumpHeightOffset += self.VerticalVel * dt
 		self.VerticalVel -= jumpGrav * dt
 
@@ -993,12 +1000,10 @@ function PlayerController:update(dt: number)
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = self:_getMoveInput()
 
-	-- Manage active charge state (possession vs. loose-ball pre-load)
 	local preloadFlatDist = 999
 	if self.IsChargingShot then
 		if self.IsPreloadingLoose then
 			if hasBall then
-				-- Seamlessly carry over pre-loaded charge once the player reaches the ball
 				self.IsPreloadingLoose = false
 			else
 				local canKeep, dist = self:_canPreloadLooseBall(ball, (Config.Actions.PreloadMaxDistance or 26) + 2.5)
@@ -1017,7 +1022,6 @@ function PlayerController:update(dt: number)
 		end
 	end
 
-	-- Fire queued first-time shot/volley the moment the player enters strike/volley range
 	local pending = self.PendingFirstTimeShot
 	if pending then
 		if now >= pending.ExpiresAt or self.State ~= "Free" or not ball then

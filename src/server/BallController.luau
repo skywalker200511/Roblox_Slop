@@ -2,9 +2,10 @@
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
 -- floaty low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
 -- catch damping, anti-tunneling pitch-line rebounds so the ball never goes out,
--- height-aware Foot / Knee / Chest ball trapping, jump possession drop, flick-up
--- & dribble touches, controlled tackle knockback with victim reclaim lockout,
--- responsive volley / bicycle detection, and possession handoff.
+-- height-aware Foot / Knee / Chest ball trapping, jump-flick release with
+-- trajectory-aligned landing retention, flick-up & dribble touches, controlled
+-- tackle knockback with victim reclaim lockout, responsive volley / bicycle
+-- detection, and possession handoff.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,6 +18,12 @@ local BallController = {}
 BallController.__index = BallController
 
 local STANDING_ROOT_Y = 3.625
+
+type JumpFlickRecord = {
+	ExpiresAt: number,
+	FlickDir: Vector3,
+	JumpStartPos: Vector3,
+}
 
 local function build32PanelSurface(ball: Part)
 	local r = Config.Ball.Radius
@@ -205,6 +212,7 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	self.GKHasBall = false
 	self.PickupLockUntil = 0
 	self.PlayerPickupLockUntil = {} :: { [Player]: number }
+	self.JumpFlicks = {} :: { [Player]: JumpFlickRecord }
 	self.LastFlicker = nil :: Player?
 	self.FlickSelfLockUntil = 0
 	self.LastDribbleTapTime = 0
@@ -249,6 +257,7 @@ function BallController:setOwner(player: Player?, trapKind: string?)
 	if player ~= nil then
 		self.OpponentHasBall = false
 		self.GKHasBall = false
+		self.JumpFlicks[player] = nil
 		self.Ball:SetAttribute("PossessedByOpponent", false)
 		self.Ball:SetAttribute("PossessedByGK", false)
 		self.Ball:SetAttribute("TrapKind", trapKind or "Foot")
@@ -291,6 +300,7 @@ function BallController:setOpponentPossession(active: boolean)
 	if active then
 		self.Owner = nil
 		self.GKHasBall = false
+		table.clear(self.JumpFlicks)
 		self.Ball:SetAttribute("OwnerUserId", 0)
 		self.Ball:SetAttribute("PossessedByGK", false)
 		self.Ball:SetAttribute("TrapKind", "")
@@ -313,6 +323,7 @@ function BallController:setGKPossession(active: boolean)
 	if active then
 		self.Owner = nil
 		self.OpponentHasBall = false
+		table.clear(self.JumpFlicks)
 		self.Ball:SetAttribute("OwnerUserId", 0)
 		self.Ball:SetAttribute("PossessedByOpponent", false)
 		self.Ball:SetAttribute("TrapKind", "")
@@ -327,7 +338,7 @@ function BallController:setGKPossession(active: boolean)
 	end
 	self.Ball:SetAttribute("PossessedByGK", active)
 	self.Ball:SetAttribute("IsPossessed", (self.Owner ~= nil) or self.OpponentHasBall or active)
-	self:_syncGlideForce(not active and self.Owner == nil and not self.OpponentHasBall)
+	self:_syncGlideForce(not active and self.Owner == nil and not self.GKHasBall)
 	pcall(function()
 		self.Ball:SetNetworkOwner(nil)
 	end)
@@ -353,23 +364,46 @@ function BallController:releasePossession(pickupLockSec: number?)
 	end
 end
 
--- Drops the ball onto the turf when the possessing player jumps, keeping gentle
--- ground roll momentum and locking out the jumper from reclaiming it mid-air.
-function BallController:dropOnJump(player: Player, carryVel: Vector3?)
+-- Flicks the ball forward & slightly upward when jumping in possession:
+-- releases full possession during airtime so the player only regains it on
+-- landing if they stay properly aligned with the ball's trajectory.
+function BallController:flickOnJump(player: Player, root: BasePart, carryVel: Vector3?, facingDir: Vector3?)
 	if self.Owner ~= player then
 		return
 	end
-	self:releasePossession(0.12)
-	self.PlayerPickupLockUntil[player] = os.clock() + 0.65
 
+	local mCfg = Config.Movement
 	local flatCarry = if carryVel then Vector3.new(carryVel.X, 0, carryVel.Z) else Vector3.zero
-	if flatCarry.Magnitude > 28 then
-		flatCarry = flatCarry.Unit * 28
-	end
-	self.Ball.AssemblyLinearVelocity = flatCarry * 0.80
+	local faceFlat = ShotPhysics.flatUnit(facingDir or root.CFrame.LookVector)
+	local flickDir = if flatCarry.Magnitude > 1.2 then ShotPhysics.flatUnit(flatCarry:Lerp(faceFlat, 0.35)) else faceFlat
+
+	local forwardSpeed = if flatCarry.Magnitude > 1.2
+		then math.clamp(flatCarry.Magnitude * (mCfg.JumpFlickForwardFactor or 0.72), mCfg.JumpFlickMinForward or 5.0, mCfg.JumpFlickMaxForward or 15.0)
+		else (mCfg.JumpFlickMinForward or 5.0)
+	local upwardSpeed = mCfg.JumpFlickUpward or 6.2
+
+	self:releasePossession(0.08)
+	self.PlayerPickupLockUntil[player] = nil
+
+	local ball = self.Ball
+	local nextPos = Vector3.new(
+		ball.Position.X + flickDir.X * 0.45,
+		math.max(ball.Position.Y, Config.Ball.Radius + 0.12),
+		ball.Position.Z + flickDir.Z * 0.45
+	)
+	ball.CFrame = CFrame.new(nextPos) * ball.CFrame.Rotation
+	ball.AssemblyLinearVelocity = flickDir * forwardSpeed + Vector3.new(0, upwardSpeed, 0)
+	ball.AssemblyAngularVelocity = Vector3.new(-flickDir.Z, 0, flickDir.X) * 7
 	self.SpinVec = Vector3.zero
 	self.ActiveShot = false
 	self.Trail.Enabled = false
+	self.KickBurst:Emit(6)
+
+	self.JumpFlicks[player] = {
+		ExpiresAt = os.clock() + 1.25,
+		FlickDir = flickDir,
+		JumpStartPos = Vector3.new(root.Position.X, 0, root.Position.Z),
+	}
 end
 
 function BallController:setTrailColor(color: Color3, enabled: boolean)
@@ -394,6 +428,7 @@ function BallController:reset(position: Vector3?)
 	self.LastFlicker = nil
 	self.FlickSelfLockUntil = 0
 	table.clear(self.PlayerPickupLockUntil)
+	table.clear(self.JumpFlicks)
 	self:setTrailColor(Color3.fromRGB(255, 255, 255), false)
 end
 
@@ -432,6 +467,7 @@ function BallController:dispossess(knockDir: Vector3, power: number, lift: numbe
 	self:releasePossession(0.26)
 	if previousOwner then
 		self.PlayerPickupLockUntil[previousOwner] = os.clock() + 0.75
+		self.JumpFlicks[previousOwner] = nil
 	end
 	local dir = ShotPhysics.flatUnit(knockDir)
 	local vel = (dir + Vector3.new(0, lift, 0)).Unit * power
@@ -744,6 +780,12 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 	local now = os.clock()
 
+	for p, rec in self.JumpFlicks do
+		if now >= rec.ExpiresAt or not p.Parent then
+			self.JumpFlicks[p] = nil
+		end
+	end
+
 	if self.GKHasBall then
 		return
 	end
@@ -823,6 +865,7 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 	local kneeMinY = Config.Ball.KneeControlMinHeight or 2.05
 	local chestMinY = Config.Ball.ChestControlMinHeight or 3.75
 	local aerialClaimRange = Config.Ball.AerialClaimRange or 5.4
+	local alignMaxDist = Config.Movement.JumpLandingAlignMaxDist or 3.8
 
 	for _, player in players do
 		local char = player.Character
@@ -877,6 +920,37 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 		local playerFeetY = root.Position.Y - STANDING_ROOT_Y
 		local relY = pos.Y - playerFeetY
+		local playerGrounded = (root.Position.Y <= (STANDING_GROUND_Y + 0.14)) and (math.abs(root.AssemblyLinearVelocity.Y) < 1.8)
+
+		-- If this player flicked the ball on jump, do not retain possession mid-air;
+		-- only reclaim upon landing if the player is properly aligned with the ball trajectory.
+		local flickRec = self.JumpFlicks[player]
+		if flickRec then
+			if not playerGrounded then
+				continue
+			end
+			local playerFlatPos = Vector3.new(root.Position.X, 0, root.Position.Z)
+			local ballFlatPos = Vector3.new(pos.X, 0, pos.Z)
+			local toBall = ballFlatPos - playerFlatPos
+			local perpErr = 0
+			if toBall.Magnitude > 0.25 then
+				local along = toBall:Dot(flickRec.FlickDir)
+				local perpVec = toBall - flickRec.FlickDir * along
+				perpErr = perpVec.Magnitude
+			end
+			local ballSpeedFlat = Vector3.new(vel.X, 0, vel.Z).Magnitude
+			local dirAligned = true
+			if ballSpeedFlat > 1.5 then
+				local ballDirFlat = Vector3.new(vel.X, 0, vel.Z) / ballSpeedFlat
+				dirAligned = ballDirFlat:Dot(flickRec.FlickDir) >= 0.45
+			end
+			if perpErr > alignMaxDist or not dirAligned then
+				self.JumpFlicks[player] = nil
+				continue
+			end
+			self.JumpFlicks[player] = nil
+		end
+
 		local effectiveRange = if relY >= kneeMinY then aerialClaimRange else Config.Ball.ClaimRange
 
 		if flatDist <= effectiveRange and relY >= -0.5 and relY <= Config.Ball.ClaimMaxHeight and vel.Magnitude <= Config.Ball.ClaimMaxSpeed then
