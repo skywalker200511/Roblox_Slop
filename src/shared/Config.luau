@@ -254,7 +254,9 @@ local Config = {
 		ReturnSpeed = 14,
 	},
 
-	-- Slower, beatable Goalkeeper AI
+	-- Slower, beatable Goalkeeper AI:
+	-- - Full-height swept body block stops central shots (even Power Shots) from phasing through
+	-- - Keeps tighter dive reach & corner space so well-placed corner shots stay scoreable
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		MaxAdvanceZ = -179.5,
@@ -271,22 +273,24 @@ local Config = {
 		LandDuration = 0.40,
 		StandUpDuration = 0.52,
 		ReturnSpeed = 12,
+		BodyBlockRadius = 3.2, -- Full-height feet-to-head body/glove block (never shrunk by PowerShotReachScale)
 		SaveReachRadius = 3.4,
 		SlowGatherReachRadius = 4.2,
 		DiveSaveReachRadius = 3.9,
 		JumpSaveReachRadius = 3.9,
-		PowerShotReachScale = 0.78,
+		PowerShotReachScale = 0.78, -- Applies only to outstretched dive fingertips, not central body blocks
 		PowerShotSpeedThreshold = 82,
 		StealRadius = 3.6,
 		DiveStealRadius = 4.5,
 		CatchMaxSpeed = 46,
 		HoldDuration = 1.45,
 		ReactionDelay = 0.36,
+		CenterJumpReactionDelay = 0.18, -- Quick reflex hop for central shots straight over the keeper's head
 		FastShotExtraDelay = 0.08,
 		DiveTriggerDistZ = 42,
-		JumpTriggerDistZ = 34,
+		JumpTriggerDistZ = 38,
 		AutoDiveWindow = 0.48,
-		AutoJumpWindow = 0.42,
+		AutoJumpWindow = 0.48,
 		ClearPower = 60,
 		ClearUpward = 14.5,
 	},
