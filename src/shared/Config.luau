@@ -2,10 +2,11 @@
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Scaled for ~6.8-stud lean athletic footballers with realistic walk/sprint
 -- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag,
--- height-aware ball trapping (foot, knee/thigh, and chest control), jump-flick
--- release with trajectory-aligned landing retention, toned-down sprint & jump
--- feel, loose-ball shot/volley pre-loading, controlled tackle knockback,
--- balanced GK AI, ground through-ball curve, and mouse-pitch elevation.
+-- height-aware ball trapping (foot, knee/thigh, and chest control), natural
+-- vertical one-footed running & two-footed stationary jumps, jump-flick
+-- release with trajectory-aligned landing retention, loose-ball shot/volley
+-- pre-loading, controlled tackle knockback, balanced GK AI, ground
+-- through-ball curve, and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -60,7 +61,7 @@ local Config = {
 		CurveShootRollDeg = 5.0,
 	},
 
-	-- Toned-down sprint speed & compact, controlled jump arc
+	-- Toned-down sprint speed & vertical, athletic jump arc (converts forward speed into vertical lift)
 	Movement = {
 		WalkSpeed = 14.0,
 		SprintSpeed = 19.5,
@@ -72,13 +73,18 @@ local Config = {
 		StaminaDrainPerSec = 20,
 		StaminaRegenPerSec = 22,
 		StaminaExhaustCooldown = 1.0,
-		JumpVelocity = 16.5,
-		JumpGravity = 58,
+		JumpVelocity = 20.5, -- Crisp vertical pop on running one-footed jump (~3.3 studs high)
+		StandingJumpVelocity = 21.5, -- Slightly higher two-footed vertical leap when stationary (~3.6 studs high)
+		JumpGravity = 64, -- Snappy athletic hangtime (~0.64-0.67s)
 		JumpCooldown = 0.38,
-		JumpFlickUpward = 6.2,
-		JumpFlickForwardFactor = 0.72,
-		JumpFlickMinForward = 5.0,
-		JumpFlickMaxForward = 15.0,
+		JumpHorizontalCarry = 0.56, -- Converts part of forward momentum into vertical lift
+		JumpMaxHorizontalSpeed = 11.2,
+		JumpStandingMaxAirSpeed = 4.5,
+		JumpAirControlAccel = 14,
+		JumpFlickUpward = 6.0,
+		JumpFlickForwardFactor = 0.56,
+		JumpFlickMinForward = 3.8,
+		JumpFlickMaxForward = 11.2,
 		JumpLandingAlignMaxDist = 3.8,
 	},
 

@@ -7,10 +7,11 @@
 -- camera shake, loose-ball shot/volley pre-loading when looking at a nearby
 -- loose ball (with distance-fading trajectory line & first-time strike/volley
 -- on release), off-ball LMB Standing Tackle / Poke when not looking at a nearby
--- loose ball, smooth Jump (Space: flicks ball forward/up out of possession in
--- air, regains on landing if aligned with trajectory), camera toggle on V,
--- heavy player transparency while charging/shooting, tackles disabled while
--- in possession, true physical ragdoll on launch/impacts, and smooth recovery.
+-- loose ball, natural vertical Jump (Space: one-footed knee-drive leap in
+-- motion, two-footed vertical jump when stationary; converts horizontal speed
+-- into lift & flicks ball forward/up out of possession in air), camera toggle
+-- on V, heavy player transparency while charging/shooting, tackles disabled
+-- while in possession, true physical ragdoll on launch/impacts, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -154,6 +155,9 @@ function PlayerController.new(remotes: {
 	self.VerticalVel = 0
 	self.JumpHeightOffset = 0
 	self.LastJumpTime = 0
+	self.LastJumpFoot = 1
+	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 11.2
+	self.ActiveJumpAnim = nil :: string?
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.Stamina = Config.Movement.MaxStamina
 	self.ExhaustedUntil = 0
@@ -221,6 +225,8 @@ function PlayerController:resetLocalState()
 	self.CurrentVel = Vector3.zero
 	self.VerticalVel = 0
 	self.JumpHeightOffset = 0
+	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 11.2
+	self.ActiveJumpAnim = nil
 	self.FacingDir = Vector3.new(0, 0, -1)
 	self.State = "Free"
 	self.IsChargingShot = false
@@ -488,6 +494,7 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 	self.IsPreloadingLoose = false
 	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
+	self.ActiveJumpAnim = nil
 	self:_hideTracer()
 	self.State = "Launched"
 	self.LaunchStartTime = os.clock()
@@ -526,6 +533,7 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self.IsPreloadingLoose = false
 	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
+	self.ActiveJumpAnim = nil
 	self:_hideTracer()
 	self.State = "Action"
 	self.StateEndTime = now + cfg.ActiveTime + cfg.RecoveryTime
@@ -547,6 +555,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 
 	local aerial = self:_getAerialOption(ball)
 	if aerial == "BicycleKick" then
+		self.ActiveJumpAnim = nil
 		self.State = "Action"
 		self.StateEndTime = now + Config.Actions.BicycleKick.RecoveryTime
 		self.ActionCooldownUntil = self.StateEndTime
@@ -563,6 +572,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		self:_setCurveMode("Off")
 		return true
 	elseif aerial == "Volley" then
+		self.ActiveJumpAnim = nil
 		self.State = "Action"
 		self.StateEndTime = now + Config.Actions.Volley.RecoveryTime
 		self.ActionCooldownUntil = self.StateEndTime
@@ -594,6 +604,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 	local launchOrigin = if hasBall
 		then ShotPhysics.computeLaunchOrigin(self.Root.Position, camAimDir)
 		else ball.Position
+	self.ActiveJumpAnim = nil
 	self.LocalReleaseLockUntil = now + 0.34
 	self.CameraController:pulseShotLinger(curveSign, isPower)
 
@@ -679,13 +690,40 @@ function PlayerController:_tryJump(now: number)
 		return
 	end
 	local onGround = (self.JumpHeightOffset <= 0.05) and (math.abs(self.VerticalVel) < 0.5)
-	local jumpCd = Config.Movement.JumpCooldown or 0.38
+	local mCfg = Config.Movement
+	local jumpCd = mCfg.JumpCooldown or 0.38
 	if not onGround or (now - self.LastJumpTime) < jumpCd then
 		return
 	end
+
+	local preJumpVel = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
+	local preJumpSpeed = preJumpVel.Magnitude
+	local isMovingJump = preJumpSpeed > 3.2
+
 	self.LastJumpTime = now
-	self.VerticalVel = Config.Movement.JumpVelocity or 16.5
-	self:_emitFootVFX("DustPuff", 5)
+	self:_emitFootVFX("DustPuff", 6)
+
+	if isMovingJump then
+		-- One-footed running leap: convert part of forward momentum into vertical lift
+		local carryFactor = mCfg.JumpHorizontalCarry or 0.56
+		local maxAirSpeed = mCfg.JumpMaxHorizontalSpeed or 11.2
+		local launchHorizSpeed = math.min(preJumpSpeed * carryFactor, maxAirSpeed)
+		self.CurrentVel = preJumpVel.Unit * launchHorizSpeed
+		self.AirMaxSpeed = math.max(launchHorizSpeed, 5.5)
+		self.VerticalVel = mCfg.JumpVelocity or 20.5
+
+		self.LastJumpFoot = -self.LastJumpFoot
+		self.ActiveJumpAnim = "JumpRun"
+		self:_setAnim("JumpRun", self.LastJumpFoot)
+	else
+		-- Stationary two-footed vertical jump
+		self.CurrentVel = preJumpVel * 0.45
+		self.AirMaxSpeed = mCfg.JumpStandingMaxAirSpeed or 4.5
+		self.VerticalVel = mCfg.StandingJumpVelocity or 21.5
+
+		self.ActiveJumpAnim = "JumpStand"
+		self:_setAnim("JumpStand", 0)
+	end
 
 	-- Jumping while holding the ball flicks it forward/up without mid-air possession;
 	-- possession is only regained when landing properly aligned with the ball trajectory.
@@ -699,18 +737,17 @@ function PlayerController:_tryJump(now: number)
 			self:_hideTracer()
 		end
 		self.PendingFirstTimeShot = nil
-		local flatCarry = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
 		local faceFlat = ShotPhysics.flatUnit(self.FacingDir)
-		local flickDir = if flatCarry.Magnitude > 1.2 then ShotPhysics.flatUnit(flatCarry:Lerp(faceFlat, 0.35)) else faceFlat
-		local fwdSpeed = if flatCarry.Magnitude > 1.2
-			then math.clamp(flatCarry.Magnitude * (Config.Movement.JumpFlickForwardFactor or 0.72), Config.Movement.JumpFlickMinForward or 5.0, Config.Movement.JumpFlickMaxForward or 15.0)
-			else (Config.Movement.JumpFlickMinForward or 5.0)
-		local upSpeed = Config.Movement.JumpFlickUpward or 6.2
+		local flickDir = if preJumpSpeed > 1.2 then ShotPhysics.flatUnit(preJumpVel:Lerp(faceFlat, 0.35)) else faceFlat
+		local fwdSpeed = if preJumpSpeed > 1.2
+			then math.clamp(preJumpSpeed * (mCfg.JumpFlickForwardFactor or 0.56), mCfg.JumpFlickMinForward or 3.8, mCfg.JumpFlickMaxForward or 11.2)
+			else (mCfg.JumpFlickMinForward or 3.8)
+		local upSpeed = mCfg.JumpFlickUpward or 6.0
 		if ball then
 			ball.AssemblyLinearVelocity = flickDir * fwdSpeed + Vector3.new(0, upSpeed, 0)
 		end
 		self.Remotes.Action:FireServer("DropBall", {
-			vel = flatCarry,
+			vel = preJumpVel,
 			facing = faceFlat,
 		})
 	end
@@ -826,6 +863,7 @@ function PlayerController:_bindInputs()
 			self.IsPreloadingLoose = false
 			self.PendingFirstTimeShot = nil
 			self.IsPowerShot = false
+			self.ActiveJumpAnim = nil
 			self:_hideTracer()
 			self.State = "Slide"
 			self.StateEndTime = now + cfg.SlideDuration
@@ -963,16 +1001,27 @@ end
 function PlayerController:_stepVerticalMotion(dt: number): number
 	if self.JumpHeightOffset > 0 or self.VerticalVel ~= 0 then
 		local wasAirborne = self.JumpHeightOffset > 0.08
-		local jumpGrav = Config.Movement.JumpGravity or 58
+		local jumpGrav = Config.Movement.JumpGravity or 64
 		self.JumpHeightOffset += self.VerticalVel * dt
 		self.VerticalVel -= jumpGrav * dt
 
 		if self.JumpHeightOffset <= 0 then
 			if wasAirborne then
-				self:_emitFootVFX("DustPuff", 4)
+				self:_emitFootVFX("DustPuff", 5)
 			end
 			self.JumpHeightOffset = 0
 			self.VerticalVel = 0
+
+			if self.ActiveJumpAnim ~= nil then
+				self.ActiveJumpAnim = nil
+				local char = self.Character
+				if char then
+					local curAnim = char:GetAttribute("AnimState")
+					if curAnim == "JumpRun" or curAnim == "JumpStand" then
+						self:_setAnim("Idle", 0)
+					end
+				end
+			end
 		end
 	end
 	return STANDING_GROUND_Y + self.JumpHeightOffset
@@ -1108,13 +1157,14 @@ function PlayerController:update(dt: number)
 		end
 	end
 
+	local isAirborne = (self.JumpHeightOffset > 0.05) or (self.VerticalVel > 0.5)
 	local isSprinting = false
 	local wantsSprint = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
 		or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
 	local isExhausted = now < self.ExhaustedUntil
 
 	if self.State == "Free" then
-		if wantsSprint and not isExhausted and moveDir.Magnitude > 0.1 and self.Stamina > 1 then
+		if wantsSprint and not isExhausted and not isAirborne and moveDir.Magnitude > 0.1 and self.Stamina > 1 then
 			isSprinting = true
 			self.Stamina = math.max(0, self.Stamina - Config.Movement.StaminaDrainPerSec * dt)
 			if self.Stamina <= 0.1 then
@@ -1125,51 +1175,72 @@ function PlayerController:update(dt: number)
 			self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + Config.Movement.StaminaRegenPerSec * dt)
 		end
 
-		local targetSpeed = if isSprinting then Config.Movement.SprintSpeed else Config.Movement.WalkSpeed
-		if hasBall then
-			targetSpeed *= Config.Movement.DribbleSpeedMultiplier
-		end
-		if self.IsChargingShot and not self.IsPreloadingLoose then
-			targetSpeed *= 0.76
-		end
-
-		local targetVel = moveDir * targetSpeed
-		local rate = Config.Movement.Deceleration
-
-		if moveDir.Magnitude > 0.1 then
-			local curSpeed = self.CurrentVel.Magnitude
-			local turnDot = if curSpeed > 1.0 then self.CurrentVel.Unit:Dot(moveDir) else 1.0
-
-			if curSpeed > 1.0 and turnDot < 0.55 then
-				local cutSeverity = (0.55 - turnDot) / 1.55
-				self.CurrentVel *= math.exp(-(9.5 + cutSeverity * 14) * dt)
-				if cutSeverity > 0.65 and curSpeed > 12 and (now - self.LastCutFleckTime) >= 0.14 then
-					self.LastCutFleckTime = now
-					self:_emitFootVFX("GrassFlecks", 3)
+		if isAirborne then
+			-- Subtle air adjustment without regaining ground sprint speed mid-jump
+			local airAccel = Config.Movement.JumpAirControlAccel or 14
+			if moveDir.Magnitude > 0.1 then
+				local targetAirVel = moveDir * self.AirMaxSpeed
+				local diff = targetAirVel - self.CurrentVel
+				local maxStep = airAccel * dt
+				if diff.Magnitude <= maxStep then
+					self.CurrentVel = targetAirVel
+				else
+					self.CurrentVel += diff.Unit * maxStep
 				end
+			else
+				self.CurrentVel *= math.exp(-1.1 * dt)
+			end
+			if self.CurrentVel.Magnitude > self.AirMaxSpeed then
+				self.CurrentVel = self.CurrentVel.Unit * self.AirMaxSpeed
+			end
+		else
+			local targetSpeed = if isSprinting then Config.Movement.SprintSpeed else Config.Movement.WalkSpeed
+			if hasBall then
+				targetSpeed *= Config.Movement.DribbleSpeedMultiplier
+			end
+			if self.IsChargingShot and not self.IsPreloadingLoose then
+				targetSpeed *= 0.76
 			end
 
-			rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 1.65 else 1.0)
-		end
+			local targetVel = moveDir * targetSpeed
+			local rate = Config.Movement.Deceleration
 
-		local diff = targetVel - self.CurrentVel
-		local maxStep = rate * dt
-		if diff.Magnitude <= maxStep then
-			self.CurrentVel = targetVel
-		else
-			self.CurrentVel += diff.Unit * maxStep
+			if moveDir.Magnitude > 0.1 then
+				local curSpeed = self.CurrentVel.Magnitude
+				local turnDot = if curSpeed > 1.0 then self.CurrentVel.Unit:Dot(moveDir) else 1.0
+
+				if curSpeed > 1.0 and turnDot < 0.55 then
+					local cutSeverity = (0.55 - turnDot) / 1.55
+					self.CurrentVel *= math.exp(-(9.5 + cutSeverity * 14) * dt)
+					if cutSeverity > 0.65 and curSpeed > 12 and (now - self.LastCutFleckTime) >= 0.14 then
+						self.LastCutFleckTime = now
+						self:_emitFootVFX("GrassFlecks", 3)
+					end
+				end
+
+				rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 1.65 else 1.0)
+			end
+
+			local diff = targetVel - self.CurrentVel
+			local maxStep = rate * dt
+			if diff.Magnitude <= maxStep then
+				self.CurrentVel = targetVel
+			else
+				self.CurrentVel += diff.Unit * maxStep
+			end
 		end
 
 		local desiredFace = self.FacingDir
+		local turnRate = if isAirborne then (Config.Movement.TurnResponsiveness * 0.42) else Config.Movement.TurnResponsiveness
 		if self.CurrentVel.Magnitude > 0.3 then
 			local faceGoal = if self.IsChargingShot
 				then self.CameraController:getPlanarForward()
 				elseif moveDir.Magnitude > 0.1 then moveDir
 				else self.CurrentVel.Unit
-			desiredFace = rotateYawToward(self.FacingDir, faceGoal, Config.Movement.TurnResponsiveness, dt)
+			desiredFace = rotateYawToward(self.FacingDir, faceGoal, turnRate, dt)
 			self.FacingDir = desiredFace
 		elseif self.IsChargingShot or hasBall then
-			desiredFace = rotateYawToward(self.FacingDir, self.CameraController:getPlanarForward(), 20, dt)
+			desiredFace = rotateYawToward(self.FacingDir, self.CameraController:getPlanarForward(), if isAirborne then 10 else 20, dt)
 			self.FacingDir = desiredFace
 		end
 
