@@ -693,7 +693,9 @@ function PlayerController:_releaseShot()
 end
 
 -- In-stride speed-scaled Flick-Up (Space while in possession, no jump):
--- Keeps full movement control so you can immediately sprint onto the flicked ball.
+-- Sends the client's up-to-date forward launchOrigin to the server and avoids
+-- client-side upward velocity while GlideForce is disabled so the ball never
+-- glitches, snaps backward, or gets re-controlled early.
 function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	if not self.Root or now < self.ActionCooldownUntil then
 		return
@@ -716,28 +718,30 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	self.PendingFirstTimeShot = nil
 	self:_hideTracer()
 
-	self.LocalReleaseLockUntil = now + 0.45
+	local leadForward = Config.Ball.FootLeadForward + 0.45 + math.min(playerSpeed * 0.08, 1.35)
+	local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
+	local limitZ = (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.1
+	local launchOrigin = Vector3.new(
+		math.clamp(self.Root.Position.X + flickDir.X * leadForward, -limitX, limitX),
+		Config.Ball.Radius + 0.42,
+		math.clamp(self.Root.Position.Z + flickDir.Z * leadForward, -limitZ, limitZ)
+	)
+
+	self.LocalReleaseLockUntil = now + 0.85
 	self.ActionCooldownUntil = now + (cfg.Cooldown or 0.50)
 	self.FlickAnimEndTime = now + 0.34
 	self:_setAnim("FlickUp", 0)
 	self:_emitFootVFX("GrassFlecks", 6)
 
+	-- Keep ball smoothly gliding horizontally for the ~1-2 frames until server ownership fires the flick
 	if ball then
-		local standFwd = cfg.StandingForwardVelocity or 1.8
-		local moveMult = cfg.MovingForwardMultiplier or 1.18
-		local moveBonus = cfg.MovingForwardBonus or 2.8
-		local maxFwd = cfg.MaxForwardVelocity or 26.5
-		local speedBlend = math.clamp(playerSpeed / 4.0, 0, 1)
-		local runningFwd = playerSpeed * moveMult + moveBonus
-		local fwdSpeed = math.clamp(standFwd + speedBlend * (runningFwd - standFwd), standFwd, maxFwd)
-		local sprintNorm = math.clamp(playerSpeed / math.max(Config.Movement.SprintSpeed or 19.5, 1), 0, 1)
-		local upSpeed = (cfg.StandingUpwardVelocity or 12.6) + sprintNorm * (cfg.RunningUpwardBonus or 1.4)
-		ball.AssemblyLinearVelocity = flickDir * fwdSpeed + Vector3.new(0, upSpeed, 0)
+		ball.AssemblyLinearVelocity = Vector3.new(flatCarry.X, 0, flatCarry.Z)
 	end
 
 	self.Remotes.Action:FireServer("FlickUp", {
 		aimDir = flickDir,
 		vel = flatCarry,
+		launchOrigin = launchOrigin,
 	})
 end
 
@@ -1084,7 +1088,6 @@ function PlayerController:update(dt: number)
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = self:_getMoveInput()
 
-	-- Return FlickUp animation cleanly to Idle while preserving running movement
 	if self.FlickAnimEndTime > 0 and now >= self.FlickAnimEndTime then
 		self.FlickAnimEndTime = 0
 		if char:GetAttribute("AnimState") == "FlickUp" then

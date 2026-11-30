@@ -2,7 +2,9 @@
 -- Server entry point:
 -- 1. Clears legacy scene objects & builds the football stadium (sideline-only stands, pitch-line borders)
 -- 2. Sets up shared RemoteEvents under ReplicatedStorage.Remotes
--- 3. Spawns connected mannequin footballers (offset cleanly for multiplayer),
+-- 3. Spawns connected mannequin footballers (offset cleanly for multiplayer,
+--    with NoCollisionConstraint between HumanoidRootPart and Football so
+--    flicked/aerial balls never clip or bounce backward off the root box),
 --    32-panel ball, reactive goalkeeper, and practice tackle opponent
 -- 4. Drives physics, possession, speed-scaled flick-ups, Normal/Curve/Power Shots,
 --    tackles (disabled in possession), keeper, opponent, and Goal-only celebration notifications
@@ -125,6 +127,12 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 		pcall(function()
 			root:SetNetworkOwner(player)
 		end)
+		-- Prevent the invisible HumanoidRootPart collider from deflecting flicked/aerial balls backward
+		local noBallHit = Instance.new("NoCollisionConstraint")
+		noBallHit.Name = "NoBallRootCollision"
+		noBallHit.Part0 = root
+		noBallHit.Part1 = ballController.Ball
+		noBallHit.Parent = root
 	end
 
 	ScoreUpdateRemote:FireClient(player, goalManager.HomeScore, goalManager.AwayScore, goalManager:formatTimer())
@@ -226,7 +234,8 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin)
 	elseif actionName == "FlickUp" then
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
-		ballController:performFlickUp(player, root, aimDir, carryVel)
+		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
+		ballController:performFlickUp(player, root, aimDir, carryVel, launchOrigin)
 	elseif actionName == "DribbleMove" then
 		if ballController.Owner == player then
 			local sideSign = if typeof(data.sideSign) == "number" then math.clamp(data.sideSign, -1, 1) else 1

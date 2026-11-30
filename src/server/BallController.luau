@@ -2,9 +2,10 @@
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
 -- floaty low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
 -- catch damping, anti-tunneling pitch-line rebounds so the ball never goes out,
--- height-aware Foot / Knee / Chest ball trapping, speed-scaled flick-ups,
--- dribble touches, controlled tackle knockback with victim reclaim lockout,
--- responsive volley / bicycle detection, and possession handoff.
+-- height-aware Foot / Knee / Chest ball trapping, clean speed-scaled flick-ups
+-- with authoritative ownership handoff and descent-gated re-gather, dribble
+-- touches, controlled tackle knockback with victim reclaim lockout, responsive
+-- volley / bicycle detection, and possession handoff.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -380,18 +381,42 @@ function BallController:reset(position: Vector3?)
 	self:setTrailColor(Color3.fromRGB(255, 255, 255), false)
 end
 
-function BallController:_placeAtValidatedOrigin(root: BasePart, cameraAimDir: Vector3, clientOrigin: Vector3?)
-	local fallback = ShotPhysics.computeLaunchOrigin(root.Position, cameraAimDir)
+function BallController:_validateLaunchOrigin(
+	root: BasePart,
+	aimDir: Vector3,
+	clientOrigin: Vector3?,
+	minY: number
+): Vector3
+	local fallback = ShotPhysics.computeLaunchOrigin(root.Position, aimDir)
 	local origin = fallback
-	if clientOrigin and (clientOrigin - root.Position).Magnitude <= 8.5 then
-		origin = Vector3.new(clientOrigin.X, math.max(clientOrigin.Y, Config.Ball.Radius + 0.04), clientOrigin.Z)
+	if clientOrigin and (clientOrigin - root.Position).Magnitude <= 10.0 then
+		origin = clientOrigin
 	end
-	self.Ball.CFrame = CFrame.new(origin) * self.Ball.CFrame.Rotation
+
+	local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
+	local limitZ = (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.1
+	return Vector3.new(
+		math.clamp(origin.X, -limitX, limitX),
+		math.max(origin.Y, minY),
+		math.clamp(origin.Z, -limitZ, limitZ)
+	)
 end
 
-function BallController:applyKick(velocity: Vector3, spin: Vector3, trailColor: Color3, shotType: string, isGK: boolean?, burstCount: number?)
+function BallController:applyKick(
+	velocity: Vector3,
+	spin: Vector3,
+	trailColor: Color3,
+	shotType: string,
+	isGK: boolean?,
+	burstCount: number?,
+	originPos: Vector3?
+)
+	-- Always reclaim server network ownership and re-enable GlideForce BEFORE setting CFrame/velocity
 	self:releasePossession(0.32)
 	local ball = self.Ball
+	if originPos then
+		ball.CFrame = CFrame.new(originPos) * ball.CFrame.Rotation
+	end
 	ball.AssemblyLinearVelocity = velocity
 	self.SpinVec = spin
 	if spin.Magnitude > 0.5 then
@@ -454,8 +479,9 @@ function BallController:performShot(
 		return false, "OutOfRange"
 	end
 
+	local launchPos: Vector3? = nil
 	if isOwner then
-		self:_placeAtValidatedOrigin(root, cameraAimDir, clientOrigin)
+		launchPos = self:_validateLaunchOrigin(root, cameraAimDir, clientOrigin, Config.Ball.Radius + 0.04)
 	end
 
 	local shotKind = if isPowerShot
@@ -475,15 +501,22 @@ function BallController:performShot(
 		elseif isCurve then Color3.fromRGB(92, 192, 245)
 		else Color3.fromRGB(246, 248, 252)
 
-	self:applyKick(vel, spin, trailCol, shotKind, false, if isPowerShot then 16 else 9)
+	self:applyKick(vel, spin, trailCol, shotKind, false, if isPowerShot then 16 else 9, launchPos)
 	return true, shotKind
 end
 
 -- Speed-scaled Flick-Up:
+-- - Launches cleanly from the client's validated forward origin AFTER server takes ownership
 -- - Stationary: pops high with slight forward drift (mostly up and down)
 -- - Running: launches forward faster than the player's current speed so the
 --   player flicks it ahead into space and sprints onto it to gather or volley.
-function BallController:performFlickUp(player: Player, root: BasePart, facingDir: Vector3, carryVel: Vector3?): (boolean, string?)
+function BallController:performFlickUp(
+	player: Player,
+	root: BasePart,
+	facingDir: Vector3,
+	carryVel: Vector3?,
+	clientOrigin: Vector3?
+): (boolean, string?)
 	if self.GKHasBall then
 		return false, nil
 	end
@@ -510,32 +543,33 @@ function BallController:performFlickUp(player: Player, root: BasePart, facingDir
 		dir = ShotPhysics.flatUnit(flatCarry:Lerp(dir * playerSpeed, 0.25))
 	end
 
-	local standFwd = cfg.StandingForwardVelocity or 1.8
-	local moveMult = cfg.MovingForwardMultiplier or 1.18
-	local moveBonus = cfg.MovingForwardBonus or 2.8
-	local maxFwd = cfg.MaxForwardVelocity or 26.5
+	local standFwd = cfg.StandingForwardVelocity or 2.4
+	local moveMult = cfg.MovingForwardMultiplier or 1.20
+	local moveBonus = cfg.MovingForwardBonus or 2.6
+	local maxFwd = cfg.MaxForwardVelocity or 25.5
 
 	local speedBlend = math.clamp(playerSpeed / 4.0, 0, 1)
 	local runningFwd = playerSpeed * moveMult + moveBonus
 	local forwardSpeed = math.clamp(standFwd + speedBlend * (runningFwd - standFwd), standFwd, maxFwd)
 
 	local sprintNorm = math.clamp(playerSpeed / math.max(Config.Movement.SprintSpeed or 19.5, 1), 0, 1)
-	local upwardSpeed = (cfg.StandingUpwardVelocity or 12.6) + sprintNorm * (cfg.RunningUpwardBonus or 1.4)
+	local upwardSpeed = (cfg.StandingUpwardVelocity or 14.2) + sprintNorm * (cfg.RunningUpwardBonus or 1.6)
 
 	local rightAxis = dir:Cross(Vector3.yAxis)
 	local velocity = dir * forwardSpeed + Vector3.new(0, upwardSpeed, 0)
 
+	local launchPos: Vector3
 	if isOwner then
-		self:_placeAtValidatedOrigin(root, dir, nil)
+		launchPos = self:_validateLaunchOrigin(root, dir, clientOrigin, Config.Ball.Radius + 0.42)
 	else
-		self.Ball.Position = Vector3.new(ballPos.X, math.max(ballPos.Y, Config.Ball.Radius + 0.35), ballPos.Z)
+		launchPos = Vector3.new(ballPos.X, math.max(ballPos.Y, Config.Ball.Radius + 0.42), ballPos.Z)
 	end
 
 	local now = os.clock()
+	self:applyKick(velocity, -rightAxis * cfg.Backspin, Color3.fromRGB(142, 224, 255), "FlickUp", false, 8, launchPos)
 	self.LastFlicker = player
 	self.FlickStartedAt = now
-	self.FlickSelfLockUntil = now + 1.05
-	self:applyKick(velocity, -rightAxis * cfg.Backspin, Color3.fromRGB(142, 224, 255), "FlickUp", false, 8)
+	self.FlickSelfLockUntil = now + 2.2
 	return true, nil
 end
 
@@ -659,13 +693,11 @@ function BallController:performSlideTackleTouch(player: Player, root: BasePart, 
 end
 
 function BallController:launchFromGoalkeeper(originPos: Vector3, clearDir: Vector3)
-	self:releasePossession(0.45)
-	local ball = self.Ball
-	ball.CFrame = CFrame.new(originPos)
 	local dir = ShotPhysics.flatUnit(clearDir)
 	local vel = dir * Config.Goalkeeper.ClearPower + Vector3.new(0, Config.Goalkeeper.ClearUpward, 0)
 	local rightAxis = dir:Cross(Vector3.yAxis)
-	self:applyKick(vel, -rightAxis * 10, Color3.fromRGB(168, 224, 96), "GKClear", true)
+	self:applyKick(vel, -rightAxis * 10, Color3.fromRGB(168, 224, 96), "GKClear", true, 9, originPos)
+	self.PickupLockUntil = math.max(self.PickupLockUntil, os.clock() + 0.45)
 end
 
 local function applyGoalNetCatch(pos: Vector3, vel: Vector3, dt: number): Vector3
@@ -881,15 +913,19 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 			continue
 		end
 
-		-- Let the player's own flick-up rise cleanly to apex before they can re-gather it on the way down
+		local playerFeetY = root.Position.Y - STANDING_ROOT_Y
+		local relY = pos.Y - playerFeetY
+
+		-- Keep the player's own flick-up free while rising and peaking; only allow re-gathering
+		-- once the ball is genuinely falling into chest/knee/foot control height or hits turf.
 		if player == self.LastFlicker and now < self.FlickSelfLockUntil then
-			if (now - self.FlickStartedAt) < 0.42 or vel.Y > 0.5 then
+			local flickAge = now - self.FlickStartedAt
+			local airborne = pos.Y > (Config.Ball.Radius + 0.45)
+			if flickAge < 0.85 or (airborne and (vel.Y > -3.5 or relY > 4.4)) then
 				continue
 			end
 		end
 
-		local playerFeetY = root.Position.Y - STANDING_ROOT_Y
-		local relY = pos.Y - playerFeetY
 		local effectiveRange = if relY >= kneeMinY then aerialClaimRange else Config.Ball.ClaimRange
 
 		if flatDist <= effectiveRange and relY >= -0.5 and relY <= Config.Ball.ClaimMaxHeight and vel.Magnitude <= Config.Ball.ClaimMaxSpeed then
