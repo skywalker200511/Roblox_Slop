@@ -2,17 +2,15 @@
 -- Weighty arcade football player movement with calmer walk/sprint pace,
 -- deliberate turning & acceleration, subtle clumsiness on sharp direction cuts,
 -- stamina/sprint, zero-lag leading-foot ball possession with smooth Chest & Knee
--- cushion drops (clamped cleanly inside pitch lines while allowing walk-ins
--- through the goal mouth), quick LMB tap in-stride knock-on push touches,
--- Q/E curve toggles, LMB+RMB Power Shot with heavy follow-through & camera
--- shake, loose-ball shot/volley pre-loading when looking at a nearby loose ball
--- (with distance-fading trajectory line, W ball-homing while loading a shot,
--- and first-time strike/volley on release), off-ball LMB Standing Tackle / Poke
--- when not looking at a nearby loose ball, Space = instant-predicted speed-
--- scaled Flick-Up when in possession (no jumping while holding the ball) and
--- natural vertical Jump when off the ball, camera toggle on V, heavy player
--- transparency while charging/shooting, tackles disabled while in possession,
--- true physical ragdoll on launch/impacts, and recovery.
+-- cushion drops (clamped cleanly inside pitch lines while in match play), quick
+-- LMB tap in-stride knock-on push touches, Q/E curve toggles, LMB+RMB Power
+-- Shot with heavy follow-through & camera shake, loose-ball shot/volley
+-- pre-loading when looking at a nearby loose ball (with distance-fading
+-- trajectory line, W ball-homing while loading a shot, and first-time
+-- strike/volley on release), off-ball LMB Standing Tackle / Poke when not
+-- looking at a nearby loose ball, Space = instant-predicted speed-scaled
+-- Flick-Up when in possession (no jumping while holding the ball) and natural
+-- vertical Jump when off the ball, and clean isolation when inside the Lobby.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -198,6 +196,17 @@ function PlayerController.new(remotes: {
 	return self
 end
 
+function PlayerController:_isInLobby(): boolean
+	local lp = Players.LocalPlayer
+	if lp and lp:GetAttribute("InLobby") == true then
+		return true
+	end
+	if self.Root and self.Root.Position.Y >= 60 then
+		return true
+	end
+	return false
+end
+
 function PlayerController:setCharacter(character: Model?)
 	self.Character = character
 	if not character then
@@ -232,7 +241,7 @@ function PlayerController:resetLocalState()
 	self.ActiveJumpAnim = nil
 	self.FreeAnimName = nil
 	self.FreeAnimEndTime = 0
-	self.FacingDir = Vector3.new(0, 0, -1)
+	self.FacingDir = if self:_isInLobby() then Vector3.new(0, 0, -1) else Vector3.new(0, 0, -1)
 	self.State = "Free"
 	self.IsChargingShot = false
 	self.IsPreloadingLoose = false
@@ -298,6 +307,12 @@ function PlayerController:_hideTracer()
 	for _, seg in self.TracerSegments do
 		seg.CFrame = hiddenCF
 	end
+end
+
+function PlayerController:_hideBallIndicators()
+	self.BallShadow.Transparency = 1
+	self.PossessionRing.Transparency = 1
+	self:_hideTracer()
 end
 
 function PlayerController:_updateTracer(
@@ -395,7 +410,7 @@ function PlayerController:_getMoveInput(): (Vector3, number)
 end
 
 function PlayerController:_hasPossession(ball: BasePart?): boolean
-	if not ball or os.clock() < self.LocalReleaseLockUntil then
+	if not ball or os.clock() < self.LocalReleaseLockUntil or self:_isInLobby() then
 		return false
 	end
 	return ball:GetAttribute("OwnerUserId") == Players.LocalPlayer.UserId
@@ -444,7 +459,7 @@ function PlayerController:_canPreloadLooseBall(
 	maxDistOverride: number?,
 	minDotOverride: number?
 ): (boolean, number)
-	if not self.Root or not ball or not self:_isBallLoose(ball) then
+	if not self.Root or not ball or not self:_isBallLoose(ball) or self:_isInLobby() then
 		return false, 999
 	end
 	local flatDist = Vector3.new(ball.Position.X - self.Root.Position.X, 0, ball.Position.Z - self.Root.Position.Z).Magnitude
@@ -496,7 +511,7 @@ function PlayerController:_getBallHomingMoveDir(ball: BasePart): Vector3
 end
 
 function PlayerController:_getAerialOption(ball: BasePart?): string?
-	if not self.Root or not ball or self:_hasPossession(ball) then
+	if not self.Root or not ball or self:_hasPossession(ball) or self:_isInLobby() then
 		return nil
 	end
 	local ballPos = ball.Position
@@ -529,7 +544,7 @@ function PlayerController:_getAerialOption(ball: BasePart?): string?
 end
 
 function PlayerController:triggerLaunch(impulseDir: Vector3)
-	if not self.Character or not self.Root or not self.Humanoid then
+	if self:_isInLobby() or not self.Character or not self.Root or not self.Humanoid then
 		return
 	end
 	if self.State == "Launched" then
@@ -570,7 +585,7 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 end
 
 function PlayerController:_triggerStandingTackle(now: number)
-	if not self.Root then
+	if not self.Root or self:_isInLobby() then
 		return
 	end
 	local cfg = Config.Actions.StandingTackle
@@ -595,7 +610,7 @@ function PlayerController:_triggerStandingTackle(now: number)
 end
 
 function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, curveSign: number, isPower: boolean, now: number): boolean
-	if not self.Root then
+	if not self.Root or self:_isInLobby() then
 		return false
 	end
 
@@ -679,7 +694,6 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 	self.ActiveJumpAnim = nil
 
 	if isKnockOn then
-		-- Quick LMB tap while in possession: push ball ahead in full stride without braking
 		local shotKind = if curveSign ~= 0 then "CurveShot" else "NormalShot"
 		local predVel, predSpin = ShotPhysics.computeShot(camAimDir, chargeAlpha, shotKind, curveSign, playerSpeed)
 
@@ -691,7 +705,6 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		self:_setAnim(animName, curveSign)
 		self:_emitFootVFX("GrassFlecks", 4)
 
-		-- Zero-latency local prediction while client still owns the ball
 		local glideForce = ball:FindFirstChild("GlideGravityLift")
 		if glideForce and glideForce:IsA("VectorForce") then
 			glideForce.Force = Vector3.new(
@@ -776,7 +789,7 @@ function PlayerController:_releaseShot()
 	self.IsPreloadingLoose = false
 	self.IsPowerShot = false
 
-	if not self.Root or self.State ~= "Free" then
+	if not self.Root or self.State ~= "Free" or self:_isInLobby() then
 		return
 	end
 	local now = os.clock()
@@ -810,12 +823,8 @@ function PlayerController:_releaseShot()
 	end
 end
 
--- In-stride speed-scaled Flick-Up (Space while in possession, no jump):
--- Immediately predicts the exact ShotPhysics.computeFlickUp launch on the
--- client-owned ball (with GlideGravityLift enabled locally) and sends pressTime
--- so the server fast-forwards cleanly without any snap-back or lag behind.
 function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
-	if not self.Root or now < self.ActionCooldownUntil then
+	if not self.Root or now < self.ActionCooldownUntil or self:_isInLobby() then
 		return
 	end
 	local onGround = (self.JumpHeightOffset <= 0.05) and (math.abs(self.VerticalVel) < 0.5)
@@ -874,7 +883,6 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	})
 end
 
--- Off-ball vertical athletic jump (one-footed in motion, two-footed when stationary)
 function PlayerController:_tryJump(now: number)
 	if not self.Root then
 		return
@@ -922,14 +930,6 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		if InputConfig.matchesInput("CurveLeftToggle", input) then
-			self:_setCurveMode(if self.CurveMode == "Left" then "Off" else "Left")
-			return
-		elseif InputConfig.matchesInput("CurveRightToggle", input) then
-			self:_setCurveMode(if self.CurveMode == "Right" then "Off" else "Right")
-			return
-		end
-
 		if InputConfig.matchesInput("ToggleHelp", input) then
 			self.HUD:toggleHelp()
 			return
@@ -938,6 +938,18 @@ function PlayerController:_bindInputs()
 			return
 		elseif InputConfig.matchesInput("ToggleMouseLock", input) then
 			self.CameraController:toggleMouseLock()
+			return
+		end
+
+		if self:_isInLobby() then
+			return
+		end
+
+		if InputConfig.matchesInput("CurveLeftToggle", input) then
+			self:_setCurveMode(if self.CurveMode == "Left" then "Off" else "Left")
+			return
+		elseif InputConfig.matchesInput("CurveRightToggle", input) then
+			self:_setCurveMode(if self.CurveMode == "Right" then "Off" else "Right")
 			return
 		elseif InputConfig.matchesInput("ResetPlay", input) then
 			self:resetLocalState()
@@ -1168,7 +1180,23 @@ local function clampRootXZToPitch(x: number, z: number): (number, number)
 	return clampedX, clampedZ
 end
 
-function PlayerController:_stepVerticalMotion(dt: number): number
+local function clampRootXZToLobby(x: number, z: number): (number, number)
+	local lCfg = Config.Lobby
+	local cx = lCfg.Center.X
+	local cz = lCfg.Center.Z
+	local maxR = (lCfg.Radius or 56) - 2.2
+	local dx = x - cx
+	local dz = z - cz
+	local distSq = dx * dx + dz * dz
+	if distSq > (maxR * maxR) then
+		local dist = math.sqrt(distSq)
+		local scale = maxR / math.max(dist, 0.001)
+		return cx + dx * scale, cz + dz * scale
+	end
+	return x, z
+end
+
+function PlayerController:_stepVerticalMotion(dt: number, groundY: number): number
 	if self.JumpHeightOffset > 0 or self.VerticalVel ~= 0 then
 		local wasAirborne = self.JumpHeightOffset > 0.08
 		local jumpGrav = Config.Movement.JumpGravity or 58
@@ -1194,7 +1222,7 @@ function PlayerController:_stepVerticalMotion(dt: number): number
 			end
 		end
 	end
-	return STANDING_GROUND_Y + self.JumpHeightOffset
+	return groundY + self.JumpHeightOffset
 end
 
 function PlayerController:update(dt: number)
@@ -1202,7 +1230,19 @@ function PlayerController:update(dt: number)
 	local hum = self.Humanoid
 	local root = self.Root
 	if not char or not hum or not root or not root.Parent then
+		self:_hideBallIndicators()
 		return
+	end
+
+	local inLobby = self:_isInLobby()
+	local baseGroundY = if inLobby then ((Config.Lobby.Center.Y or 120) + STANDING_GROUND_Y) else STANDING_GROUND_Y
+
+	if inLobby then
+		self.IsChargingShot = false
+		self.IsPreloadingLoose = false
+		self.PendingFirstTimeShot = nil
+		self.IsPowerShot = false
+		self:_hideBallIndicators()
 	end
 
 	if self.State ~= "Launched" then
@@ -1215,7 +1255,7 @@ function PlayerController:update(dt: number)
 	end
 
 	local now = os.clock()
-	local ball = Workspace:FindFirstChild("Football") :: BasePart?
+	local ball = if inLobby then nil else (Workspace:FindFirstChild("Football") :: BasePart?)
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = self:_getMoveInput()
 
@@ -1229,7 +1269,7 @@ function PlayerController:update(dt: number)
 	end
 
 	local preloadFlatDist = 999
-	if self.IsChargingShot then
+	if self.IsChargingShot and not inLobby then
 		if self.IsPreloadingLoose then
 			if hasBall then
 				self.IsPreloadingLoose = false
@@ -1251,7 +1291,7 @@ function PlayerController:update(dt: number)
 	end
 
 	local pending = self.PendingFirstTimeShot
-	if pending then
+	if pending and not inLobby then
 		if now >= pending.ExpiresAt or self.State ~= "Free" or not ball then
 			self.PendingFirstTimeShot = nil
 		elseif not hasBall and not self:_isBallLoose(ball) then
@@ -1264,10 +1304,9 @@ function PlayerController:update(dt: number)
 		end
 	end
 
-	-- While loading a loose-ball shot (or running onto a queued first-time strike),
-	-- holding W homes directly onto the ball so you can aim freely with the camera.
 	if
-		self.State == "Free"
+		not inLobby
+		and self.State == "Free"
 		and ball
 		and (not hasBall)
 		and (self.IsPreloadingLoose or self.PendingFirstTimeShot ~= nil)
@@ -1275,6 +1314,13 @@ function PlayerController:update(dt: number)
 		and not UserInputService:IsKeyDown(Enum.KeyCode.S)
 	then
 		moveDir = self:_getBallHomingMoveDir(ball)
+	end
+
+	local function clampXZ(x: number, z: number): (number, number)
+		if inLobby then
+			return clampRootXZToLobby(x, z)
+		end
+		return clampRootXZToPitch(x, z)
 	end
 
 	if self.State == "Action" then
@@ -1287,8 +1333,8 @@ function PlayerController:update(dt: number)
 		local ratio = math.clamp(remain / Config.Actions.SlideTackle.SlideDuration, 0.25, 1)
 		local slideVel = self.SlideDir * (Config.Actions.SlideTackle.SlideSpeed * ratio)
 		self.CurrentVel = slideVel
-		local nextY = self:_stepVerticalMotion(dt)
-		local nx, nz = clampRootXZToPitch(root.Position.X + slideVel.X * dt, root.Position.Z + slideVel.Z * dt)
+		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
+		local nx, nz = clampXZ(root.Position.X + slideVel.X * dt, root.Position.Z + slideVel.Z * dt)
 		local finalPos = Vector3.new(nx, nextY, nz)
 		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 		root.AssemblyLinearVelocity = Vector3.new(slideVel.X, self.VerticalVel, slideVel.Z)
@@ -1306,8 +1352,8 @@ function PlayerController:update(dt: number)
 		end
 	elseif self.State == "SlideFall" then
 		self.CurrentVel *= math.exp(-6 * dt)
-		local nextY = self:_stepVerticalMotion(dt)
-		local nx, nz = clampRootXZToPitch(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
+		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
+		local nx, nz = clampXZ(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
 		local finalPos = Vector3.new(nx, nextY, nz)
 		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 		root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
@@ -1337,8 +1383,8 @@ function PlayerController:update(dt: number)
 		end
 	elseif self.State == "StandUp" then
 		self.CurrentVel = Vector3.zero
-		local nextY = self:_stepVerticalMotion(dt)
-		local nx, nz = clampRootXZToPitch(root.Position.X, root.Position.Z)
+		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
+		local nx, nz = clampXZ(root.Position.X, root.Position.Z)
 		local finalPos = Vector3.new(nx, nextY, nz)
 		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 		root.AssemblyLinearVelocity = Vector3.new(0, self.VerticalVel, 0)
@@ -1435,8 +1481,8 @@ function PlayerController:update(dt: number)
 			self.FacingDir = desiredFace
 		end
 
-		local nextY = self:_stepVerticalMotion(dt)
-		local nx, nz = clampRootXZToPitch(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
+		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
+		local nx, nz = clampXZ(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
 		local finalPos = Vector3.new(nx, nextY, nz)
 		root.CFrame = CFrame.lookAt(finalPos, finalPos + desiredFace)
 		root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
@@ -1444,29 +1490,30 @@ function PlayerController:update(dt: number)
 		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
 		if self.State == "Action" then
 			self.CurrentVel *= math.exp(-6 * dt)
-			local nextY = self:_stepVerticalMotion(dt)
-			local nx, nz = clampRootXZToPitch(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
+			local nextY = self:_stepVerticalMotion(dt, baseGroundY)
+			local nx, nz = clampXZ(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
 			local finalPos = Vector3.new(nx, nextY, nz)
 			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 			root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
 		elseif self.State ~= "Launched" then
-			local nextY = self:_stepVerticalMotion(dt)
-			local nx, nz = clampRootXZToPitch(root.Position.X, root.Position.Z)
+			local nextY = self:_stepVerticalMotion(dt, baseGroundY)
+			local nx, nz = clampXZ(root.Position.X, root.Position.Z)
 			local finalPos = Vector3.new(nx, nextY, nz)
 			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 			root.AssemblyLinearVelocity = Vector3.new(0, self.VerticalVel, 0)
 		end
 	end
 
-	if hasBall and ball then
+	if hasBall and ball and not inLobby then
 		self:_updatePossessedBall(dt, ball, root)
 	end
 
 	local moveSpeed = if self.State == "Free" then self.CurrentVel.Magnitude else 0
-	local chargeAlpha = if self.IsChargingShot then self:_getChargeAlpha(now) else 0
-	local curveSign = self:_getCurveSign()
+	local chargeAlpha = if self.IsChargingShot and not inLobby then self:_getChargeAlpha(now) else 0
+	local curveSign = if inLobby then 0 else self:_getCurveSign()
 
-	local isShootingPose = self.IsChargingShot
+	local isShootingPose = (not inLobby) and (
+		self.IsChargingShot
 		or (self.State == "Action" and (
 			(char:GetAttribute("AnimState") == "NormalShot")
 			or (char:GetAttribute("AnimState") == "CurveShot")
@@ -1474,9 +1521,10 @@ function PlayerController:update(dt: number)
 			or (char:GetAttribute("AnimState") == "Volley")
 			or (char:GetAttribute("AnimState") == "BicycleKick")
 		))
+	)
 	self:_updateShootingModelTransparency(dt, isShootingPose)
 
-	self.CameraController:setShotPresentation(self.IsChargingShot, curveSign, self.IsPowerShot)
+	self.CameraController:setShotPresentation(self.IsChargingShot and not inLobby, curveSign, self.IsPowerShot and not inLobby)
 
 	char:SetAttribute("MoveSpeed", moveSpeed)
 	char:SetAttribute("IsSprinting", isSprinting)
@@ -1493,7 +1541,7 @@ function PlayerController:update(dt: number)
 		})
 	end
 
-	local aerialOption = if self.State == "Free" then self:_getAerialOption(ball) else nil
+	local aerialOption = if (self.State == "Free" and not inLobby) then self:_getAerialOption(ball) else nil
 	self.HUD:updateMeters(
 		self.Stamina / Config.Movement.MaxStamina,
 		isExhausted,
@@ -1504,7 +1552,7 @@ function PlayerController:update(dt: number)
 		hasBall
 	)
 
-	if ball then
+	if ball and not inLobby then
 		local h = math.max(0, ball.Position.Y - Config.Ball.Radius)
 		local ringScale = math.clamp(1.9 + h * 0.15, 1.7, 4.4)
 		self.BallShadow.Size = Vector3.new(0.05, ringScale, ringScale)
@@ -1551,7 +1599,7 @@ function PlayerController:update(dt: number)
 			self:_hideTracer()
 		end
 	else
-		self:_hideTracer()
+		self:_hideBallIndicators()
 	end
 end
 

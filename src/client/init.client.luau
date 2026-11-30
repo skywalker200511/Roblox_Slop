@@ -1,8 +1,9 @@
 --!strict
 -- Client bootstrap:
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
--- - Initializes centered mouse-look CameraController, HUDController,
---   PlayerController, NetSimulator, live LobbyTVController, and LobbyDoorController
+-- - Initializes centered mouse-look CameraController, HUDController (wired to
+--   ExitToLobby), PlayerController, NetSimulator, live LobbyTVController, and
+--   LobbyDoorController
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote
 --   friends), Goalkeeper, and OpponentDummy, plus dynamic goal-net cloth physics
 
@@ -56,7 +57,9 @@ local remotes = {
 }
 
 local cameraController = CameraController.new()
-local hudController = HUDController.new()
+local hudController = HUDController.new(function()
+	remotes.LobbyAction:FireServer("ExitToLobby", {})
+end)
 local netSimulator = NetSimulator.new()
 local lobbyTVController = LobbyTVController.new()
 local lobbyDoorController = LobbyDoorController.new(remotes.LobbyAction, cameraController)
