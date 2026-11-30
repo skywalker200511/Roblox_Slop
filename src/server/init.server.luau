@@ -208,8 +208,8 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		local facing = if typeof(data.facing) == "Vector3" and data.facing.Magnitude > 0.01 then data.facing.Unit else nil
 		if root then
 			ballController:flickOnJump(player, root, carryVel, facing)
-		else
-			ballController:dropOnJump(player, carryVel)
+		elseif ballController.Owner == player then
+			ballController:releasePossession(0.12)
 		end
 		return
 	end

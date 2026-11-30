@@ -20,7 +20,9 @@ BallController.__index = BallController
 local STANDING_ROOT_Y = 3.625
 
 type JumpFlickRecord = {
+	StartedAt: number,
 	ExpiresAt: number,
+	WasAirborne: boolean,
 	FlickDir: Vector3,
 	JumpStartPos: Vector3,
 }
@@ -338,7 +340,7 @@ function BallController:setGKPossession(active: boolean)
 	end
 	self.Ball:SetAttribute("PossessedByGK", active)
 	self.Ball:SetAttribute("IsPossessed", (self.Owner ~= nil) or self.OpponentHasBall or active)
-	self:_syncGlideForce(not active and self.Owner == nil and not self.GKHasBall)
+	self:_syncGlideForce(not active and self.Owner == nil and not self.OpponentHasBall)
 	pcall(function()
 		self.Ball:SetNetworkOwner(nil)
 	end)
@@ -372,6 +374,7 @@ function BallController:flickOnJump(player: Player, root: BasePart, carryVel: Ve
 		return
 	end
 
+	local now = os.clock()
 	local mCfg = Config.Movement
 	local flatCarry = if carryVel then Vector3.new(carryVel.X, 0, carryVel.Z) else Vector3.zero
 	local faceFlat = ShotPhysics.flatUnit(facingDir or root.CFrame.LookVector)
@@ -400,7 +403,9 @@ function BallController:flickOnJump(player: Player, root: BasePart, carryVel: Ve
 	self.KickBurst:Emit(6)
 
 	self.JumpFlicks[player] = {
-		ExpiresAt = os.clock() + 1.25,
+		StartedAt = now,
+		ExpiresAt = now + 1.25,
+		WasAirborne = false,
 		FlickDir = flickDir,
 		JumpStartPos = Vector3.new(root.Position.X, 0, root.Position.Z),
 	}
@@ -920,15 +925,22 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 		local playerFeetY = root.Position.Y - STANDING_ROOT_Y
 		local relY = pos.Y - playerFeetY
-		local playerGrounded = (root.Position.Y <= (STANDING_GROUND_Y + 0.14)) and (math.abs(root.AssemblyLinearVelocity.Y) < 1.8)
+		local playerGrounded = (root.Position.Y <= (STANDING_ROOT_Y + 0.14)) and (math.abs(root.AssemblyLinearVelocity.Y) < 1.8)
 
-		-- If this player flicked the ball on jump, do not retain possession mid-air;
-		-- only reclaim upon landing if the player is properly aligned with the ball trajectory.
+		-- If this player flicked the ball on jump, block mid-air re-claim;
+		-- only retain possession on landing if aligned with the ball's trajectory.
 		local flickRec = self.JumpFlicks[player]
 		if flickRec then
+			local sinceFlick = now - flickRec.StartedAt
 			if not playerGrounded then
+				flickRec.WasAirborne = true
 				continue
 			end
+			-- Wait for takeoff replication before evaluating landing
+			if sinceFlick < 0.22 or (not flickRec.WasAirborne and sinceFlick < 0.38) then
+				continue
+			end
+
 			local playerFlatPos = Vector3.new(root.Position.X, 0, root.Position.Z)
 			local ballFlatPos = Vector3.new(pos.X, 0, pos.Z)
 			local toBall = ballFlatPos - playerFlatPos
@@ -944,11 +956,13 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 				local ballDirFlat = Vector3.new(vel.X, 0, vel.Z) / ballSpeedFlat
 				dirAligned = ballDirFlat:Dot(flickRec.FlickDir) >= 0.45
 			end
+
+			self.JumpFlicks[player] = nil
 			if perpErr > alignMaxDist or not dirAligned then
-				self.JumpFlicks[player] = nil
+				-- Off-line landing drops possession briefly so the player has to chase it down
+				self.PlayerPickupLockUntil[player] = now + 0.55
 				continue
 			end
-			self.JumpFlicks[player] = nil
 		end
 
 		local effectiveRange = if relY >= kneeMinY then aerialClaimRange else Config.Ball.ClaimRange
