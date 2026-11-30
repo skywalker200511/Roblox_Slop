@@ -1,8 +1,9 @@
 --!strict
--- Shared deterministic shot launch, ground-pass speed boost, mouse-pitch-controlled
--- elevation, deterministic speed-scaled FlickUp calculation, latency-compensated
--- free-ball advancement, strong ground-pass curve via boosted ground Magnus + low
--- ground spin decay, slightly upward-biased ShotError, and gliding flight integrator.
+-- Shared deterministic shot launch, mouse-pitch-controlled elevation,
+-- deterministic speed-scaled FlickUp calculation, latency-compensated
+-- free-ball advancement, strong ground-pass curve via boosted ground Magnus +
+-- low ground spin decay, slightly upward-biased ShotError, and gliding flight
+-- integrator.
 
 local Workspace = game:GetService("Workspace")
 local Config = require(script.Parent.Config)
@@ -44,18 +45,6 @@ local function computeMouseElevation(aimUnit: Vector3, fallbackBaseLift: number)
 	local upAlpha = math.clamp((pitchDeg - lowDeg) / span, 0, 1)
 	local base = math.max(minElev, fallbackBaseLift * 0.45)
 	return base + (maxElev - base) * upAlpha
-end
-
--- Gives low/grounded passes extra zip so they cover real distance cleanly across the pitch
-local function computeGroundPassMultiplier(elev: number): number
-	local boost = Config.Ball.GroundPassSpeedMultiplier or 1.18
-	if elev <= 0.04 then
-		return boost
-	elseif elev >= 0.14 then
-		return 1.0
-	end
-	local t = (elev - 0.04) / 0.10
-	return boost + (1.0 - boost) * t
 end
 
 function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string, moveSpeed: number?): number
@@ -112,8 +101,7 @@ function ShotPhysics.applyShotError(velocity: Vector3, errorRad: number): Vector
 	end
 
 	local deviatedDir = (CFrame.fromAxisAngle(Vector3.yAxis, yawOffset) * CFrame.fromAxisAngle(rightAxis, pitchOffset)):VectorToWorldSpace(dir)
-	-- Keep grounded passes parallel to turf instead of slamming downward into grass
-	local minY = if math.abs(dir.Y) < 0.015 then 0.0 else 0.03
+	local minY = if math.abs(dir.Y) < 0.015 then -0.02 else 0.03
 	if deviatedDir.Y < minY then
 		deviatedDir = Vector3.new(deviatedDir.X, minY, deviatedDir.Z).Unit
 	end
@@ -150,8 +138,8 @@ function ShotPhysics.computeShot(
 		return launchDir * power, Vector3.zero
 	elseif shotKind == "CurveShot" and curveSign ~= 0 then
 		local cfg = Config.Actions.CurveShot
+		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
 		local elev = computeMouseElevation(aimUnit, cfg.BaseLift)
-		local power = (cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t) * computeGroundPassMultiplier(elev)
 
 		local sign = if curveSign > 0 then 1 else -1
 		local rightVec = Vector3.new(-flatAim.Z, 0, flatAim.X)
@@ -175,8 +163,8 @@ function ShotPhysics.computeShot(
 		return launchDir * power, rightAxis * 10
 	else
 		local cfg = Config.Actions.NormalShot
+		local power = cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t
 		local elev = computeMouseElevation(aimUnit, cfg.BaseLift)
-		local power = (cfg.MinPower + (cfg.MaxPower - cfg.MinPower) * t) * computeGroundPassMultiplier(elev)
 		local launchDir = (flatAim + Vector3.new(0, elev, 0)).Unit
 		return launchDir * power, Vector3.zero
 	end

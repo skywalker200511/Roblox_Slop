@@ -1,12 +1,12 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Scaled for ~6.8-stud lean athletic footballers with realistic walk/sprint
--- speeds, weighty acceleration/pivots, crisp long-rolling ground passes,
--- time-scaled aerial ball flight, height-aware ball trapping (foot, knee/thigh,
--- and chest control), natural vertical off-ball jumps, latency-compensated
--- speed-scaled on-ball flick-ups (Space), loose-ball shot/volley pre-loading,
--- controlled tackle knockback, balanced GK AI, ground through-ball curve, and
--- mouse-pitch elevation.
+-- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag,
+-- height-aware ball trapping (foot, knee/thigh, and chest control), natural
+-- vertical off-ball jumps, latency-compensated speed-scaled on-ball flick-ups
+-- (Space), loose-ball shot/volley pre-loading with W ball-homing, controlled
+-- tackle knockback, balanced GK AI, ground through-ball curve, and mouse-pitch
+-- elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -83,19 +83,19 @@ local Config = {
 		JumpAirControlAccel = 14,
 	},
 
-	-- Time-scaled ball physics + crisp low-drag ground passes & ground curve
+	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay)
+	-- + height-aware Foot / Knee / Chest control up to a realistic speed cap.
 	Ball = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
 		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
 		GravityScale = 0.08,
 		AirDrag = 0.044,
-		GroundDrag = 0.20, -- Low turf drag so ground passes travel smoothly across the pitch
-		GroundPassSpeedMultiplier = 1.18, -- Extra zip on grounded passes (aimed low)
+		GroundDrag = 0.48,
 		MagnusStrength = 0.50,
 		GroundMagnusMultiplier = 1.75,
 		SpinDecayAir = 0.16,
-		SpinDecayGround = 0.22,
+		SpinDecayGround = 0.25,
 
 		ClaimRange = 6.0,
 		AerialClaimRange = 5.4,
@@ -140,16 +140,16 @@ local Config = {
 
 		NormalShot = {
 			Range = 8.4,
-			MinPower = 62,
-			MaxPower = 92,
+			MinPower = 55,
+			MaxPower = 86,
 			BaseLift = 0.14,
 			Cooldown = 0.36,
 		},
 
 		CurveShot = {
 			Range = 8.6,
-			MinPower = 56,
-			MaxPower = 84,
+			MinPower = 50,
+			MaxPower = 78,
 			BaseLift = 0.15,
 			SpinAmount = 19,
 			CounterAimOffset = 0.12,

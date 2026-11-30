@@ -5,13 +5,13 @@
 -- (clamped cleanly inside pitch lines while allowing walk-ins through the goal
 -- mouth), Q/E curve toggles, LMB+RMB Power Shot with heavy follow-through &
 -- camera shake, loose-ball shot/volley pre-loading when looking at a nearby
--- loose ball (with distance-fading trajectory line & first-time strike/volley
--- on release), off-ball LMB Standing Tackle / Poke when not looking at a nearby
--- loose ball, Space = instant-predicted speed-scaled Flick-Up when in possession
--- (no jumping while holding the ball) and natural vertical Jump when off the
--- ball, camera toggle on V, heavy player transparency while charging/shooting,
--- tackles disabled while in possession, true physical ragdoll on launch/impacts,
--- and smooth recovery.
+-- loose ball (with distance-fading trajectory line, W ball-homing while loading
+-- a shot, and first-time strike/volley on release), off-ball LMB Standing
+-- Tackle / Poke when not looking at a nearby loose ball, Space = instant-predicted
+-- speed-scaled Flick-Up when in possession (no jumping while holding the ball)
+-- and natural vertical Jump when off the ball, camera toggle on V, heavy player
+-- transparency while charging/shooting, tackles disabled while in possession,
+-- true physical ragdoll on launch/impacts, and smooth recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -411,8 +411,8 @@ function PlayerController:_isBallLoose(ball: BasePart?): boolean
 	return true
 end
 
-function PlayerController:_isLookingAtBall(ball: BasePart): boolean
-	local minDot = Config.Actions.PreloadLookDot or 0.68
+function PlayerController:_isLookingAtBall(ball: BasePart, minDotOverride: number?): boolean
+	local minDot = minDotOverride or (Config.Actions.PreloadLookDot or 0.68)
 	local cam = Workspace.CurrentCamera
 	if cam then
 		local toBall3D = ball.Position - cam.CFrame.Position
@@ -436,7 +436,11 @@ function PlayerController:_isLookingAtBall(ball: BasePart): boolean
 	return false
 end
 
-function PlayerController:_canPreloadLooseBall(ball: BasePart?, maxDistOverride: number?): (boolean, number)
+function PlayerController:_canPreloadLooseBall(
+	ball: BasePart?,
+	maxDistOverride: number?,
+	minDotOverride: number?
+): (boolean, number)
 	if not self.Root or not ball or not self:_isBallLoose(ball) then
 		return false, 999
 	end
@@ -445,10 +449,49 @@ function PlayerController:_canPreloadLooseBall(ball: BasePart?, maxDistOverride:
 	if flatDist > maxDist then
 		return false, flatDist
 	end
-	if not self:_isLookingAtBall(ball) then
+	if not self:_isLookingAtBall(ball, minDotOverride) then
 		return false, flatDist
 	end
 	return true, flatDist
+end
+
+function PlayerController:_getBallHomingMoveDir(ball: BasePart): Vector3
+	local root = self.Root
+	if not root then
+		return Vector3.zero
+	end
+
+	local flatToBall = Vector3.new(ball.Position.X - root.Position.X, 0, ball.Position.Z - root.Position.Z)
+	local rawDist = flatToBall.Magnitude
+
+	-- Lead a rolling or airborne loose ball slightly so W intercepts its path instead of trailing behind
+	local interceptSpeed = math.max(self.CurrentVel.Magnitude, Config.Movement.WalkSpeed)
+	local leadTime = math.clamp(rawDist / math.max(interceptSpeed, 1), 0, 0.45)
+	local ballVel = ball.AssemblyLinearVelocity
+	local targetX = ball.Position.X + ballVel.X * leadTime
+	local targetZ = ball.Position.Z + ballVel.Z * leadTime
+
+	local toTarget = Vector3.new(targetX - root.Position.X, 0, targetZ - root.Position.Z)
+	if toTarget.Magnitude < 1.1 then
+		-- Hold position right at/under the ball so you don't overshoot a volley
+		return Vector3.zero
+	end
+
+	local dirToBall = toTarget.Unit
+
+	local strafeX = 0
+	if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+		strafeX -= 1
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+		strafeX += 1
+	end
+	if strafeX ~= 0 then
+		local rightOfBall = Vector3.new(-dirToBall.Z, 0, dirToBall.X)
+		dirToBall = (dirToBall + rightOfBall * (strafeX * 0.45)).Unit
+	end
+
+	return dirToBall
 end
 
 function PlayerController:_getAerialOption(ball: BasePart?): string?
@@ -680,7 +723,7 @@ function PlayerController:_releaseShot()
 	end
 
 	if wasPreloading and self:_isBallLoose(ball) then
-		local canPreload = self:_canPreloadLooseBall(ball, (Config.Actions.PreloadMaxDistance or 26) + 2)
+		local canPreload = self:_canPreloadLooseBall(ball, (Config.Actions.PreloadMaxDistance or 26) + 2, 0.25)
 		if canPreload then
 			self.PendingFirstTimeShot = {
 				ChargeAlpha = chargeAlpha,
@@ -1112,7 +1155,7 @@ function PlayerController:update(dt: number)
 			if hasBall then
 				self.IsPreloadingLoose = false
 			else
-				local canKeep, dist = self:_canPreloadLooseBall(ball, (Config.Actions.PreloadMaxDistance or 26) + 2.5)
+				local canKeep, dist = self:_canPreloadLooseBall(ball, (Config.Actions.PreloadMaxDistance or 26) + 2.5, 0.25)
 				preloadFlatDist = dist
 				if not canKeep then
 					self.IsChargingShot = false
@@ -1140,6 +1183,19 @@ function PlayerController:update(dt: number)
 				hasBall = false
 			end
 		end
+	end
+
+	-- While loading a loose-ball shot (or running onto a queued first-time strike),
+	-- holding W homes directly onto the ball so you can aim freely with the camera.
+	if
+		self.State == "Free"
+		and ball
+		and (not hasBall)
+		and (self.IsPreloadingLoose or self.PendingFirstTimeShot ~= nil)
+		and UserInputService:IsKeyDown(Enum.KeyCode.W)
+		and not UserInputService:IsKeyDown(Enum.KeyCode.S)
+	then
+		moveDir = self:_getBallHomingMoveDir(ball)
 	end
 
 	if self.State == "Action" then

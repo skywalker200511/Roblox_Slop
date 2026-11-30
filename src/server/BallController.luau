@@ -1,7 +1,6 @@
 --!strict
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
--- crisp low-friction ground passes with true forward rolling spin, floaty
--- low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
+-- floaty low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
 -- catch damping, anti-tunneling pitch-line rebounds so the ball never goes out,
 -- height-aware Foot / Knee / Chest ball trapping, latency-compensated speed-scaled
 -- flick-ups, dribble touches, controlled tackle knockback with victim reclaim
@@ -123,8 +122,7 @@ function BallController.new(onShotFeedback: (string, string?) -> (), onPlayerImp
 	ball.Material = Enum.Material.Leather
 	ball.TopSurface = Enum.SurfaceType.Smooth
 	ball.BottomSurface = Enum.SurfaceType.Smooth
-	-- Low surface friction so turf contact doesn't double-drag ground passes beyond Config.Ball.GroundDrag
-	ball.CustomPhysicalProperties = PhysicalProperties.new(0.14, 0.15, 0.64, 0.5, 0.82)
+	ball.CustomPhysicalProperties = PhysicalProperties.new(0.14, 0.36, 0.64, 1.0, 0.82)
 	ball.CollisionGroup = "Ball"
 	ball:SetAttribute("OwnerUserId", 0)
 	ball:SetAttribute("IsPossessed", false)
@@ -420,8 +418,6 @@ function BallController:applyKick(
 	ball.AssemblyLinearVelocity = velocity
 	self.SpinVec = spin
 
-	-- Match natural zero-slip forward rolling angular velocity on ground/normal/curve kicks
-	-- (previous flatDir:Cross(yAxis) applied backspin that braked ground passes on turf!)
 	local hasHorizontalSpin = (math.abs(spin.X) > 0.1) or (math.abs(spin.Z) > 0.1)
 	if hasHorizontalSpin then
 		ball.AssemblyAngularVelocity = spin * 0.75
