@@ -1,13 +1,9 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Scaled for ~6.8-stud lean athletic footballers with calmer, weightier overall
--- game pace (slower walk/sprint, gentler turning & acceleration, slightly slower
--- on-ball dribbling), time-scaled ball speed + gravity + drag, height-aware ball
--- trapping (foot, knee/thigh, and chest control), natural vertical off-ball jumps,
--- in-stride LMB tap knock-on push touches, latency-compensated speed-scaled
--- on-ball flick-ups (Space), loose-ball shot/volley pre-loading with W
--- ball-homing, controlled tackle knockback, balanced GK AI, ground through-ball
--- curve, and mouse-pitch elevation.
+-- Includes pitch/stadium geometry, circular domed dressing room lobby geometry,
+-- calmer movement & dribbling, time-scaled ball physics, speed-scaled flick-ups,
+-- quick-tap knock-on push touches, loose-ball shot/volley pre-loading with W
+-- ball-homing, tackles, and balanced GK AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -25,6 +21,23 @@ local Config = {
 		PenaltySpotDistance = 38,
 		PenaltyArcRadius = 28,
 		CornerArcRadius = 7.0,
+	},
+
+	-- Circular domed dressing room lobby positioned cleanly away from the pitch
+	Lobby = {
+		Center = Vector3.new(0, 120, 700), -- Floor top sits at Y = 120.0
+		Radius = 56, -- 112-stud diameter circular room
+		WallHeight = 26,
+		DomeHeight = 20,
+		Segments = 32,
+		CenterDaisRadius = 11.5,
+		SpawnPos = Vector3.new(0, 123.65, 722),
+		RedColor = Color3.fromRGB(196, 44, 52),
+		RedAccent = Color3.fromRGB(232, 74, 80),
+		RedFloorTint = Color3.fromRGB(58, 30, 34),
+		BlueColor = Color3.fromRGB(34, 96, 204),
+		BlueAccent = Color3.fromRGB(78, 152, 246),
+		BlueFloorTint = Color3.fromRGB(28, 40, 62),
 	},
 
 	Goal = {

@@ -1,6 +1,6 @@
 --!strict
 -- Server entry point:
--- 1. Clears legacy scene objects & builds the football stadium (sideline-only stands, pitch-line borders)
+-- 1. Clears legacy scene objects & builds the football stadium + circular domed dressing room lobby
 -- 2. Sets up shared RemoteEvents under ReplicatedStorage.Remotes
 -- 3. Spawns connected mannequin footballers (offset cleanly for multiplayer,
 --    with NoCollisionConstraint between HumanoidRootPart and Football so
@@ -19,6 +19,7 @@ local CharacterBuilder = require(script.CharacterBuilder)
 local Config = require(ReplicatedStorage.Shared.Config)
 local GoalManager = require(script.GoalManager)
 local GoalkeeperController = require(script.GoalkeeperController)
+local LobbyBuilder = require(script.LobbyBuilder)
 local OpponentController = require(script.OpponentController)
 local PitchBuilder = require(script.PitchBuilder)
 
@@ -49,6 +50,7 @@ local LaunchPlayerRemote = makeRemote("LaunchPlayer")
 local ResetCameraRemote = makeRemote("ResetCamera")
 
 local pitchRefs = PitchBuilder.build()
+local _lobbyRefs = LobbyBuilder.build()
 
 local function noOpFeedback(_text: string, _style: string?) end
 
