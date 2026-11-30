@@ -1,20 +1,16 @@
 --!strict
--- Task 1: Circular Domed Dressing Room Lobby Shell & Split Team Architecture.
--- Builds a spacious 112-stud-diameter circular locker room positioned cleanly
--- away from the stadium pitch:
--- - Solid slate circular floor split down X = 0 into a Red half (-X) and Blue half (+X)
--- - Central circular dais pad reserved for the Task 3 center table
--- - 32-sided circular perimeter walls with fluted wood/matte slate pilasters,
---   team-colored accent panels, upper cove strips, and clean feature bays at -Z
---   (reserved for Task 4 Huge Match TV + Task 5 ENTER Door) and +Z (club crest)
--- - Curved 6-tier ribbed dome ceiling culminating in a lit oculus halo ring
--- - Balanced stadium dressing room lighting (apex skylight, 8 ceiling downlights,
---   and soft Red/Blue cove washes)
+-- Circular Domed Dressing Room Lobby Builder:
+-- - Task 1: 112-stud-diameter circular room, split Red (-X) & Blue (+X) floor &
+--   walls, 6-tier ribbed dome ceiling with oculus halo, and interior lighting
+-- - Task 2: Traditional numbered lockers (1–11 per side), hanging numbered jerseys,
+--   sculpted football boots, benches, folded kits/towels, warm cubby lighting, and
+--   sideline tactical boards, ball racks & hydration coolers via LobbyPropsBuilder
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local LobbyPropsBuilder = require(script.Parent.LobbyPropsBuilder)
 
 local LobbyBuilder = {}
 
@@ -137,7 +133,6 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 	floorFolder.Name = "Floor"
 	floorFolder.Parent = parent
 
-	-- Solid seamless walking floor slab (top surface flush at center.Y)
 	local baseFloor = makePart({
 		Name = "MainFloorSlab",
 		Shape = Enum.PartType.Cylinder,
@@ -151,7 +146,6 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 	})
 	baseFloor.CustomPhysicalProperties = PhysicalProperties.new(0.8, 0.45, 0.1, 1, 1)
 
-	-- Split semicircular Red (-X) and Blue (+X) floor zone inlays & outer locker carpet track
 	local dTheta = (2 * math.pi) / segments
 	local outerInnerR = 35.5
 	local outerOuterR = radius - 0.6
@@ -164,7 +158,6 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 		local radial = Vector3.new(math.sin(theta), 0, -math.cos(theta))
 		local right = Vector3.new(math.cos(theta), 0, math.sin(theta))
 
-		-- Outer locker-bay carpet track (deeper Red/Blue tone)
 		local rMidOut = (outerInnerR + outerOuterR) * 0.5
 		local outWidth = 2 * outerOuterR * math.tan(dTheta * 0.5) + 0.35
 		local outDepth = outerOuterR - outerInnerR
@@ -178,7 +171,6 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 			Parent = floorFolder,
 		})
 
-		-- Subtle team accent trim line separating the outer locker track from inner slate ring
 		local trimWidth = 2 * outerInnerR * math.tan(dTheta * 0.5) + 0.25
 		local trimPos = center + radial * (outerInnerR - 0.30) + Vector3.new(0, 0.04, 0)
 		makePart({
@@ -190,7 +182,6 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 			Parent = floorFolder,
 		})
 
-		-- Inner subtle charcoal slate walkway ring
 		local rMidIn = (innerInnerR + innerOuterR) * 0.5
 		local inWidth = 2 * innerOuterR * math.tan(dTheta * 0.5) + 0.35
 		local inDepth = innerOuterR - innerInnerR
@@ -205,7 +196,6 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 		})
 	end
 
-	-- Crisp center dividing line running along X = 0 (split around the circular center dais)
 	local daisR = cfg.CenterDaisRadius
 	local halfSpan = (radius - 1.2) - (daisR + 0.6)
 	local divCenterOffset = daisR + 0.6 + halfSpan * 0.5
@@ -220,7 +210,6 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 		})
 	end
 
-	-- Central circular dais pad (ready for Task 3 circular center table)
 	makePart({
 		Name = "CenterDaisRim",
 		Shape = Enum.PartType.Cylinder,
@@ -240,7 +229,6 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 		Parent = floorFolder,
 	})
 
-	-- Split Red/Blue subtle floor half-arcs inside the center dais
 	makePart({
 		Name = "CenterDaisRedHalf",
 		Size = Vector3.new(0.45, 0.20, daisR * 1.92),
@@ -277,14 +265,12 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 	for i = 0, segments - 1 do
 		local theta = (i + 0.5) * dTheta
 		local isBlue = (i < segments / 2)
-		-- Feature bay at -Z spans segments 30, 31, 0, 1 (45° wide, ~42.8 studs chord)
 		local isTVDoorBay = (i <= 1 or i >= segments - 2)
 		local isRearBay = (i == (segments / 2 - 2) or i == (segments / 2 - 1) or i == (segments / 2) or i == (segments / 2 + 1))
 
 		local radial = Vector3.new(math.sin(theta), 0, -math.cos(theta))
 		local right = Vector3.new(math.cos(theta), 0, math.sin(theta))
 
-		-- Main structural perimeter wall (collidable)
 		local wallPos = center + radial * (radius + wallThick * 0.5) + Vector3.new(0, wallH * 0.5, 0)
 		makePart({
 			Name = "WallPanel_" .. tostring(i + 1),
@@ -297,7 +283,6 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 			Parent = wallFolder,
 		})
 
-		-- Baseboard trim along floor edge
 		local basePos = center + radial * (radius - 0.16) + Vector3.new(0, 0.55, 0)
 		makePart({
 			Name = "WallBaseboard_" .. tostring(i + 1),
@@ -308,7 +293,6 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 			Parent = wallFolder,
 		})
 
-		-- Upper cornice band (team colored on Red/Blue halves, neutral dark on TV bay)
 		local teamCol = if isBlue then cfg.BlueColor else cfg.RedColor
 		local teamAccent = if isBlue then cfg.BlueAccent else cfg.RedAccent
 
@@ -322,7 +306,6 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 			Parent = wallFolder,
 		})
 
-		-- Warm/team cove light strip tucked cleanly beneath the cornice
 		local covePos = center + radial * (radius - 0.65) + Vector3.new(0, wallH - 2.35, 0)
 		makePart({
 			Name = "WallCoveLight_" .. tostring(i + 1),
@@ -333,7 +316,6 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 			Parent = wallFolder,
 		})
 
-		-- Subtle team-tinted upper wall acoustic accent strip above locker height (skipped on TV/Door bay)
 		if not isTVDoorBay and not isRearBay then
 			local upperPos = center + radial * (radius - 0.12) + Vector3.new(0, 17.5, 0)
 			makePart({
@@ -345,7 +327,6 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 				Parent = wallFolder,
 			})
 		elseif isRearBay then
-			-- Warm fluted wood accent backing on the rear (+Z) feature wall
 			for slat = -2, 2 do
 				local slatPos = center
 					+ radial * (radius - 0.18)
@@ -362,7 +343,6 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 			end
 		end
 
-		-- Architectural pilasters at segment seams (skip interior seams of the -Z TV/Door bay)
 		local seamTheta = i * dTheta
 		local skipSeam = (i == 0 or i == 1 or i == segments - 1)
 		if not skipSeam then
@@ -391,8 +371,6 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		end
 	end
 
-	-- Flat recessed matte feature wall backing right inside the -Z TV/Door bay
-	-- (clean flat surface at Z = center.Z - radius + 2.6 for Task 4 TV & Task 5 Door)
 	local featureZ = center.Z - radius + 2.6
 	makePart({
 		Name = "TVDoorFeatureWall",
@@ -405,7 +383,6 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		Parent = wallFolder,
 	})
 
-	-- Clean Red Half & Blue Half architectural team headers mounted on the -X and +X midpoints
 	local redSignPos = center + Vector3.new(-(radius - 1.1), 19.6, 0)
 	addWallSign(
 		wallFolder,
@@ -430,7 +407,6 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		"AWAY SQUAD  •  1 – 11"
 	)
 
-	-- Rear (+Z) locker room emblem header facing the -Z TV wall
 	local rearSignPos = center + Vector3.new(0, 17.5, radius - 1.6)
 	addWallSign(
 		wallFolder,
@@ -458,7 +434,6 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 	local shellMid = Color3.fromRGB(34, 38, 48)
 	local ribColor = Color3.fromRGB(20, 24, 30)
 
-	-- 1. Curved dome shell built from 6 smooth concentric latitude bands
 	for band = 1, bands do
 		local phi0 = ((band - 1) / bands) * phiMax
 		local phi1 = (band / bands) * phiMax
@@ -493,7 +468,6 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 		end
 	end
 
-	-- 2. 16 structural curved dome ribs arching from perimeter up to the central oculus
 	for ribIdx = 0, segments - 1, 2 do
 		local seamTheta = ribIdx * dTheta
 		local rightVec = Vector3.new(math.cos(seamTheta), 0, math.sin(seamTheta))
@@ -538,7 +512,6 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 		end
 	end
 
-	-- 3. Central Oculus Skylight & Architectural Halo Chandelier at the Dome Apex
 	local oculusR = radius * math.cos(phiMax) + 0.6
 	local oculusY = center.Y + wallH + domeH * math.sin(phiMax)
 
@@ -611,7 +584,6 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 	lightFolder.Name = "Lighting"
 	lightFolder.Parent = parent
 
-	-- 1. Central apex soft overhead illumination
 	local apexAnchor = makePart({
 		Name = "ApexLightAnchor",
 		Size = Vector3.new(1, 1, 1),
@@ -627,7 +599,6 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 	apexLight.Shadows = false
 	apexLight.Parent = apexAnchor
 
-	-- 2. 8 architectural downlight fixtures arranged evenly around the mid-dome ring
 	local ringR = radius * 0.58
 	local ringY = center.Y + wallH + domeH * 0.42
 	for i = 0, 7 do
@@ -655,7 +626,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 		})
 
 		local spot = Instance.new("SpotLight")
-		spot.Face = Enum.NormalId.Left -- Cylinder rotated +90 deg on Z points local -X straight down
+		spot.Face = Enum.NormalId.Left
 		spot.Color = Color3.fromRGB(255, 248, 236)
 		spot.Brightness = 1.85
 		spot.Range = 54
@@ -664,7 +635,6 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 		spot.Parent = can
 	end
 
-	-- 3. Subtle Red-side (-X) and Blue-side (+X) ambient cove wash lights
 	for _, side in {
 		{ name = "RedWash", x = -radius * 0.72, z = -16, color = cfg.RedAccent },
 		{ name = "RedWashRear", x = -radius * 0.72, z = 16, color = cfg.RedAccent },
@@ -721,6 +691,9 @@ function LobbyBuilder.build(): LobbyRefs
 	for idx = 18, 28 do
 		table.insert(redIndices, idx)
 	end
+
+	-- Task 2: Populate numbered lockers (1–11), jerseys, boots, benches, and sideline props
+	LobbyPropsBuilder.build(root, center, radius, segments, redIndices, blueIndices)
 
 	local featureFrontZ = center.Z - radius + 3.4
 	local tvMountCF = CFrame.lookAt(
