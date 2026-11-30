@@ -1,14 +1,13 @@
 --!strict
 -- Server entry point:
 -- 1. Clears legacy scene objects & builds the football stadium + circular domed
---    dressing room lobby (shell, numbered lockers/props, center info table, huge live TV)
--- 2. Sets up shared RemoteEvents under ReplicatedStorage.Remotes
--- 3. Spawns connected mannequin footballers (offset cleanly for multiplayer,
---    with NoCollisionConstraint between HumanoidRootPart and Football),
+--    dressing room lobby (shell, numbered lockers/props, center info table,
+--    huge live TV, and illuminated ENTER doorway)
+-- 2. Sets up shared RemoteEvents under ReplicatedStorage.Remotes (including LobbyAction)
+-- 3. Spawns connected mannequin footballers (with NoCollisionConstraint to Football),
 --    32-panel ball, reactive goalkeeper, and practice tackle opponent
--- 4. Drives physics, possession, live player stats & ongoing match broadcast TV
---    feed, latency-compensated in-stride knock-ons & speed-scaled flick-ups,
---    Normal/Curve/Power Shots, tackles, keeper, opponent, and Goal-only banners
+-- 4. Handles live team kit switching (Red/Blue), player stats & lobby display
+--    sync, physics, possession, shots, tackles, keeper, opponent, and Goal banners
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -48,6 +47,7 @@ local ScoreUpdateRemote = makeRemote("ScoreUpdate")
 local DribbleTouchRemote = makeRemote("DribbleTouch")
 local LaunchPlayerRemote = makeRemote("LaunchPlayer")
 local ResetCameraRemote = makeRemote("ResetCamera")
+local LobbyActionRemote = makeRemote("LobbyAction")
 
 local pitchRefs = PitchBuilder.build()
 local lobbyRefs = LobbyBuilder.build()
@@ -59,6 +59,33 @@ type PlayerStats = {
 }
 
 local playerStats: { [Player]: PlayerStats } = {}
+
+local JERSEY_PART_NAMES: { [string]: boolean } = {
+	JerseyChestUpper = true,
+	JerseyShoulderL = true,
+	JerseyShoulderR = true,
+	JerseyTorsoMid = true,
+	JerseyWaistHem = true,
+	SleeveL = true,
+	SleeveR = true,
+}
+
+local function applyTeamKitToRig(rig: Model?, teamSide: string)
+	if not rig or not rig.Parent then
+		return
+	end
+	local jerseyColor = if teamSide == "Red"
+		then Color3.fromRGB(208, 44, 52)
+		elseif teamSide == "Blue" then Color3.fromRGB(30, 96, 214)
+		else Color3.fromRGB(64, 72, 86)
+
+	for _, desc in rig:GetDescendants() do
+		if desc:IsA("BasePart") and JERSEY_PART_NAMES[desc.Name] then
+			desc.Color = jerseyColor
+		end
+	end
+	rig:SetAttribute("TeamSide", teamSide)
+end
 
 local function ensurePlayerStats(player: Player): PlayerStats
 	local stats = playerStats[player]
@@ -208,11 +235,12 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 		player.Character:Destroy()
 	end
 
-	ensurePlayerStats(player)
+	local stats = ensurePlayerStats(player)
 
 	local idx = slotIndex or #Players:GetPlayers()
 	local spawnCF = getKickoffSpawnCF(idx)
 	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player")
+	applyTeamKitToRig(rig, stats.Team)
 	rig.Parent = workspace
 	player.Character = rig
 
@@ -232,6 +260,23 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 	ResetCameraRemote:FireClient(player)
 	refreshLobbyDisplays()
 end
+
+LobbyActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, payload: any)
+	if typeof(actionName) ~= "string" then
+		return
+	end
+
+	if actionName == "SelectTeam" then
+		if payload ~= "Red" and payload ~= "Blue" then
+			return
+		end
+		local stats = ensurePlayerStats(player)
+		stats.Team = payload
+		player:SetAttribute("TeamSide", payload)
+		applyTeamKitToRig(player.Character, payload)
+		refreshLobbyDisplays()
+	end
+end)
 
 Players.PlayerAdded:Connect(function(player: Player)
 	spawnFootballer(player, #Players:GetPlayers())

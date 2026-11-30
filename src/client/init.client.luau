@@ -2,7 +2,7 @@
 -- Client bootstrap:
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
 -- - Initializes centered mouse-look CameraController, HUDController,
---   PlayerController, NetSimulator, and live LobbyTVController
+--   PlayerController, NetSimulator, live LobbyTVController, and LobbyDoorController
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote
 --   friends), Goalkeeper, and OpponentDummy, plus dynamic goal-net cloth physics
 
@@ -14,6 +14,7 @@ local Workspace = game:GetService("Workspace")
 
 local CameraController = require(script.CameraController)
 local HUDController = require(script.HUDController)
+local LobbyDoorController = require(script.LobbyDoorController)
 local LobbyTVController = require(script.LobbyTVController)
 local NetSimulator = require(script.NetSimulator)
 local PlayerController = require(script.PlayerController)
@@ -51,12 +52,14 @@ local remotes = {
 	DribbleTouch = remotesFolder:WaitForChild("DribbleTouch") :: RemoteEvent,
 	LaunchPlayer = remotesFolder:WaitForChild("LaunchPlayer") :: RemoteEvent,
 	ResetCamera = remotesFolder:WaitForChild("ResetCamera") :: RemoteEvent,
+	LobbyAction = remotesFolder:WaitForChild("LobbyAction") :: RemoteEvent,
 }
 
 local cameraController = CameraController.new()
 local hudController = HUDController.new()
 local netSimulator = NetSimulator.new()
 local lobbyTVController = LobbyTVController.new()
+local lobbyDoorController = LobbyDoorController.new(remotes.LobbyAction, cameraController)
 local playerController = PlayerController.new({
 	Action = remotes.Action,
 	StateSync = remotes.StateSync,
@@ -199,6 +202,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	netSimulator:update(clampedDt, ball)
 	hudController:updateFrame(ball, localPlayer.Character)
 	lobbyTVController:update(clampedDt)
+	lobbyDoorController:update(clampedDt)
 
 	for model, animator in rigAnimators do
 		if model.Parent then

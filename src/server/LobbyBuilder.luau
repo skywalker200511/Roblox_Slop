@@ -8,13 +8,16 @@
 -- - Task 3: Circular center table with 4 angled 360-degree live Player Info
 --   consoles via LobbyCenterTable
 -- - Task 4: Huge match-end broadcast TV screen with live ongoing match feed via
---   LobbyMatchTV (mounted above the reserved Task 5 ENTER doorway)
+--   LobbyMatchTV (mounted above the Task 5 ENTER doorway)
+-- - Task 5: Illuminated "ENTER" tunnel doorway & walk-on trigger pad via
+--   LobbyEnterDoor directly beneath the huge TV
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local LobbyCenterTable = require(script.Parent.LobbyCenterTable)
+local LobbyEnterDoor = require(script.Parent.LobbyEnterDoor)
 local LobbyMatchTV = require(script.Parent.LobbyMatchTV)
 local LobbyPropsBuilder = require(script.Parent.LobbyPropsBuilder)
 
@@ -29,6 +32,7 @@ export type LobbyRefs = {
 	CenterTablePos: Vector3,
 	CenterTable: any,
 	MatchTV: any,
+	EnterDoor: any,
 	TVMountCF: CFrame,
 	DoorMountCF: CFrame,
 	RedLockerIndices: { number },
@@ -715,10 +719,12 @@ function LobbyBuilder.build(): LobbyRefs
 	)
 	local matchTV = LobbyMatchTV.build(root, tvMountCF)
 
+	-- Task 5: Illuminated "ENTER" doorway & walk-on trigger pad directly below the TV
 	local doorMountCF = CFrame.lookAt(
 		Vector3.new(center.X, center.Y + 4.8, featureFrontZ),
 		Vector3.new(center.X, center.Y + 4.8, center.Z)
 	)
+	local enterDoor = LobbyEnterDoor.build(root, doorMountCF)
 
 	return {
 		Root = root,
@@ -729,6 +735,7 @@ function LobbyBuilder.build(): LobbyRefs
 		CenterTablePos = centerTablePos,
 		CenterTable = centerTable,
 		MatchTV = matchTV,
+		EnterDoor = enterDoor,
 		TVMountCF = tvMountCF,
 		DoorMountCF = doorMountCF,
 		RedLockerIndices = redIndices,
