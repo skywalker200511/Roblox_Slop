@@ -1,6 +1,6 @@
 --!strict
 -- Smooth procedural Motor6D animation engine + ground-locked 2-bone leg IK
--- foot-planting with realistic brisk stride cadence, underdamped spring-damper
+-- foot-planting with calmer athletic stride cadence, underdamped spring-damper
 -- upper-body clumsiness on direction changes/starts/stops, natural one-footed
 -- running jump & two-footed stationary jump poses with IK landing absorption,
 -- multiplayer remote replication smoothing, Chest & Knee aerial ball control
@@ -139,7 +139,7 @@ local function makeFootState(sideSign: number, initialPos: Vector3): FootState
 		CurrentPos = initialPos,
 		IsStepping = false,
 		StepProgress = 0,
-		StepDuration = 0.15,
+		StepDuration = 0.17,
 		StepLiftHeight = 0.40,
 	}
 end
@@ -147,8 +147,8 @@ end
 -- Physics-driven one-footed running jump pose (plant foot pushes off straight,
 -- opposite knee drives high up with contralateral arm pump, then opens smoothly for landing)
 local function buildRunningJumpPose(vy: number, takeoffSide: number): PoseTable
-	local side = if takeoffSide ~= 0 then takeoffSide else 1 -- +1: right foot push / left knee drive; -1: left foot push / right knee drive
-	local riseT = math.clamp(vy / 20.5, -1, 1)
+	local side = if takeoffSide ~= 0 then takeoffSide else 1
+	local riseT = math.clamp(vy / 19.0, -1, 1)
 
 	local takeoffClimb: PoseTable = {
 		RootJoint = CFrame.new(0, 0.04, 0) * CFrame.Angles(rad(5), rad(-10 * side), rad(5 * side)),
@@ -199,10 +199,9 @@ local function buildRunningJumpPose(vy: number, takeoffSide: number): PoseTable
 	end
 end
 
--- Physics-driven stationary two-footed vertical jump pose (vertical extension + upward
--- arm swing on takeoff, subtle natural apex tuck, clean two-foot reach-down for landing)
+-- Physics-driven stationary two-footed vertical jump pose
 local function buildStandingJumpPose(vy: number): PoseTable
-	local riseT = math.clamp(vy / 21.5, -1, 1)
+	local riseT = math.clamp(vy / 20.0, -1, 1)
 
 	local takeoffClimb: PoseTable = {
 		RootJoint = CFrame.new(0, 0.05, 0) * CFrame.Angles(rad(5), 0, 0),
@@ -342,15 +341,15 @@ function ProceduralAnimator:_stepFootState(
 )
 	local isMoving = speed > 1.0
 	local stepDur = if isMoving
-		then math.clamp(0.185 - speed * 0.0022, 0.125, 0.185)
-		else 0.145
+		then math.clamp(0.205 - speed * 0.0025, 0.145, 0.205)
+		else 0.16
 	local leadDist = if isMoving
-		then math.clamp(speed * (stepDur * 0.52), 0.28, 1.05)
+		then math.clamp(speed * (stepDur * 0.52), 0.28, 1.02)
 		else 0.0
 	local liftHeight = if not isMoving
 		then 0.28
-		elseif isSprinting then math.clamp(0.56 + (speed - 16) * 0.024, 0.56, 0.82)
-		else math.clamp(0.30 + speed * 0.016, 0.30, 0.58)
+		elseif isSprinting then math.clamp(0.54 + (speed - 13.5) * 0.024, 0.54, 0.78)
+		else math.clamp(0.30 + speed * 0.016, 0.30, 0.54)
 
 	if foot.IsStepping then
 		foot.StepProgress += dt / math.max(foot.StepDuration, 0.05)
@@ -383,7 +382,7 @@ function ProceduralAnimator:_stepFootState(
 	local behindDist = if isMoving then -offset:Dot(moveDir) else 0
 
 	local triggerDist = if isMoving
-		then math.clamp(0.52 + speed * 0.018, 0.54, 1.04)
+		then math.clamp(0.52 + speed * 0.018, 0.54, 1.02)
 		else 0.32
 
 	local wantsStep = (distFromIdeal >= triggerDist) or (isMoving and behindDist >= (triggerDist * 0.88))
@@ -431,7 +430,7 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 		self.WasAirborne = true
 		self.FeetNeedReset = true
 		local vy = if math.abs(root.AssemblyLinearVelocity.Y) > 0.25 then root.AssemblyLinearVelocity.Y else self.SmoothedVelY
-		if animState == "JumpRun" or (not inJumpState and self.SmoothedVel.Magnitude > 3.2) then
+		if animState == "JumpRun" or (not inJumpState and self.SmoothedVel.Magnitude > 2.8) then
 			local side = if animDir ~= 0 then animDir else self.LastStepSide
 			return buildRunningJumpPose(vy, side), false
 		else
@@ -484,7 +483,7 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	end
 	local localAccel = rootCF:VectorToObjectSpace(rawAccel)
 
-	local speedNorm = clamp01(speed / 19.5)
+	local speedNorm = clamp01(speed / 17.2)
 	local baseForwardLean = if isGK and speed < 1.2
 		then -10
 		elseif isSprinting then -14

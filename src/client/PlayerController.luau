@@ -1,17 +1,17 @@
 --!strict
--- Weighty arcade football player movement with realistic walk/sprint pace,
--- subtle clumsiness on sharp direction cuts & start/stops, stamina/sprint,
--- zero-lag leading-foot ball possession with smooth Chest & Knee cushion drops
--- (clamped cleanly inside pitch lines while allowing walk-ins through the goal
--- mouth), Q/E curve toggles, LMB+RMB Power Shot with heavy follow-through &
--- camera shake, loose-ball shot/volley pre-loading when looking at a nearby
--- loose ball (with distance-fading trajectory line, W ball-homing while loading
--- a shot, and first-time strike/volley on release), off-ball LMB Standing
--- Tackle / Poke when not looking at a nearby loose ball, Space = instant-predicted
--- speed-scaled Flick-Up when in possession (no jumping while holding the ball)
--- and natural vertical Jump when off the ball, camera toggle on V, heavy player
--- transparency while charging/shooting, tackles disabled while in possession,
--- true physical ragdoll on launch/impacts, and smooth recovery.
+-- Weighty arcade football player movement with calmer walk/sprint pace,
+-- deliberate turning & acceleration, subtle clumsiness on sharp direction cuts,
+-- stamina/sprint, zero-lag leading-foot ball possession with smooth Chest & Knee
+-- cushion drops (clamped cleanly inside pitch lines while allowing walk-ins
+-- through the goal mouth), Q/E curve toggles, LMB+RMB Power Shot with heavy
+-- follow-through & camera shake, loose-ball shot/volley pre-loading when looking
+-- at a nearby loose ball (with distance-fading trajectory line, W ball-homing
+-- while loading a shot, and first-time strike/volley on release), off-ball LMB
+-- Standing Tackle / Poke when not looking at a nearby loose ball, Space =
+-- instant-predicted speed-scaled Flick-Up when in possession (no jumping while
+-- holding the ball) and natural vertical Jump when off the ball, camera toggle
+-- on V, heavy player transparency while charging/shooting, tackles disabled
+-- while in possession, true physical ragdoll on launch/impacts, and recovery.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -156,7 +156,7 @@ function PlayerController.new(remotes: {
 	self.JumpHeightOffset = 0
 	self.LastJumpTime = 0
 	self.LastJumpFoot = 1
-	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 11.2
+	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 9.8
 	self.ActiveJumpAnim = nil :: string?
 	self.FlickAnimEndTime = 0
 	self.FacingDir = Vector3.new(0, 0, -1)
@@ -226,7 +226,7 @@ function PlayerController:resetLocalState()
 	self.CurrentVel = Vector3.zero
 	self.VerticalVel = 0
 	self.JumpHeightOffset = 0
-	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 11.2
+	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 9.8
 	self.ActiveJumpAnim = nil
 	self.FlickAnimEndTime = 0
 	self.FacingDir = Vector3.new(0, 0, -1)
@@ -662,7 +662,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		self.State = "Action"
 		self.StateEndTime = now + 0.46
 		self.ActionCooldownUntil = now + Config.Actions.PowerShot.Cooldown
-		self.CurrentVel = flatAim * 13
+		self.CurrentVel = flatAim * 11
 		self.CameraController:triggerShake(0.42, 0.28)
 		self:_setAnim("PowerShot", 0)
 		self:_emitFootVFX("GrassFlecks", 14)
@@ -760,7 +760,7 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	self.PendingFirstTimeShot = nil
 	self:_hideTracer()
 
-	local leadForward = Config.Ball.FootLeadForward + 0.50 + math.min(playerSpeed * 0.09, 1.50)
+	local leadForward = Config.Ball.FootLeadForward + 0.60 + math.min(playerSpeed * 0.11, 1.75)
 	local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
 	local limitZ = (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.1
 	local launchOrigin = Vector3.new(
@@ -806,14 +806,14 @@ function PlayerController:_tryJump(now: number)
 	end
 	local onGround = (self.JumpHeightOffset <= 0.05) and (math.abs(self.VerticalVel) < 0.5)
 	local mCfg = Config.Movement
-	local jumpCd = mCfg.JumpCooldown or 0.38
+	local jumpCd = mCfg.JumpCooldown or 0.42
 	if not onGround or (now - self.LastJumpTime) < jumpCd then
 		return
 	end
 
 	local preJumpVel = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
 	local preJumpSpeed = preJumpVel.Magnitude
-	local isMovingJump = preJumpSpeed > 3.2
+	local isMovingJump = preJumpSpeed > 2.8
 
 	self.LastJumpTime = now
 	self.FlickAnimEndTime = 0
@@ -821,19 +821,19 @@ function PlayerController:_tryJump(now: number)
 
 	if isMovingJump then
 		local carryFactor = mCfg.JumpHorizontalCarry or 0.56
-		local maxAirSpeed = mCfg.JumpMaxHorizontalSpeed or 11.2
+		local maxAirSpeed = mCfg.JumpMaxHorizontalSpeed or 9.8
 		local launchHorizSpeed = math.min(preJumpSpeed * carryFactor, maxAirSpeed)
 		self.CurrentVel = preJumpVel.Unit * launchHorizSpeed
-		self.AirMaxSpeed = math.max(launchHorizSpeed, 5.5)
-		self.VerticalVel = mCfg.JumpVelocity or 20.5
+		self.AirMaxSpeed = math.max(launchHorizSpeed, 4.8)
+		self.VerticalVel = mCfg.JumpVelocity or 19.0
 
 		self.LastJumpFoot = -self.LastJumpFoot
 		self.ActiveJumpAnim = "JumpRun"
 		self:_setAnim("JumpRun", self.LastJumpFoot)
 	else
 		self.CurrentVel = preJumpVel * 0.45
-		self.AirMaxSpeed = mCfg.JumpStandingMaxAirSpeed or 4.5
-		self.VerticalVel = mCfg.StandingJumpVelocity or 21.5
+		self.AirMaxSpeed = mCfg.JumpStandingMaxAirSpeed or 4.0
+		self.VerticalVel = mCfg.StandingJumpVelocity or 20.0
 
 		self.ActiveJumpAnim = "JumpStand"
 		self:_setAnim("JumpStand", 0)
@@ -989,7 +989,7 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	local rightDir = Vector3.new(-leadDir.Z, 0, leadDir.X)
 
 	if pSpeed > 1.5 then
-		self.DribblePhase += dt * (4.6 + pSpeed * 0.22)
+		self.DribblePhase += dt * (4.2 + pSpeed * 0.20)
 	end
 
 	local sideWeave = if pSpeed > 1.5
@@ -1094,7 +1094,7 @@ end
 function PlayerController:_stepVerticalMotion(dt: number): number
 	if self.JumpHeightOffset > 0 or self.VerticalVel ~= 0 then
 		local wasAirborne = self.JumpHeightOffset > 0.08
-		local jumpGrav = Config.Movement.JumpGravity or 64
+		local jumpGrav = Config.Movement.JumpGravity or 58
 		self.JumpHeightOffset += self.VerticalVel * dt
 		self.VerticalVel -= jumpGrav * dt
 
@@ -1289,7 +1289,7 @@ function PlayerController:update(dt: number)
 		end
 
 		if isAirborne then
-			local airAccel = Config.Movement.JumpAirControlAccel or 14
+			local airAccel = Config.Movement.JumpAirControlAccel or 11
 			if moveDir.Magnitude > 0.1 then
 				local targetAirVel = moveDir * self.AirMaxSpeed
 				local diff = targetAirVel - self.CurrentVel
@@ -1323,14 +1323,14 @@ function PlayerController:update(dt: number)
 
 				if curSpeed > 1.0 and turnDot < 0.55 then
 					local cutSeverity = (0.55 - turnDot) / 1.55
-					self.CurrentVel *= math.exp(-(9.5 + cutSeverity * 14) * dt)
-					if cutSeverity > 0.65 and curSpeed > 12 and (now - self.LastCutFleckTime) >= 0.14 then
+					self.CurrentVel *= math.exp(-(7.5 + cutSeverity * 10.5) * dt)
+					if cutSeverity > 0.65 and curSpeed > 10.5 and (now - self.LastCutFleckTime) >= 0.14 then
 						self.LastCutFleckTime = now
 						self:_emitFootVFX("GrassFlecks", 3)
 					end
 				end
 
-				rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 1.65 else 1.0)
+				rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 1.45 else 1.0)
 			end
 
 			local diff = targetVel - self.CurrentVel
@@ -1352,7 +1352,7 @@ function PlayerController:update(dt: number)
 			desiredFace = rotateYawToward(self.FacingDir, faceGoal, turnRate, dt)
 			self.FacingDir = desiredFace
 		elseif self.IsChargingShot or hasBall then
-			desiredFace = rotateYawToward(self.FacingDir, self.CameraController:getPlanarForward(), if isAirborne then 10 else 20, dt)
+			desiredFace = rotateYawToward(self.FacingDir, self.CameraController:getPlanarForward(), if isAirborne then 7 else 13, dt)
 			self.FacingDir = desiredFace
 		end
 

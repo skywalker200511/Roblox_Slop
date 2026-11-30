@@ -68,8 +68,8 @@ function ShotPhysics.computeErrorAngleRad(chargeAlpha: number, shotKind: string,
 	end
 
 	local spd = moveSpeed or 0
-	if spd > 16 then
-		local sprintFactor = math.clamp((spd - 16) / 6, 0, 1)
+	if spd > 13.5 then
+		local sprintFactor = math.clamp((spd - 13.5) / 5, 0, 1)
 		deg += errCfg.SprintPenaltyDeg * sprintFactor
 	end
 
@@ -176,7 +176,7 @@ function ShotPhysics.computeFlickUp(facingDir: Vector3, carryVel: Vector3?): (Ve
 	local cfg = Config.Actions.FlickUp
 	local rawVel = carryVel or Vector3.zero
 	local flatCarry = Vector3.new(rawVel.X, 0, rawVel.Z)
-	local maxCarry = (Config.Movement.SprintSpeed or 19.5) + 1.5
+	local maxCarry = (Config.Movement.SprintSpeed or 17.2) + 1.5
 	local playerSpeed = math.min(flatCarry.Magnitude, maxCarry)
 
 	local dir = ShotPhysics.flatUnit(facingDir)
@@ -184,16 +184,16 @@ function ShotPhysics.computeFlickUp(facingDir: Vector3, carryVel: Vector3?): (Ve
 		dir = ShotPhysics.flatUnit(flatCarry:Lerp(dir * playerSpeed, 0.25))
 	end
 
-	local standFwd = cfg.StandingForwardVelocity or 2.4
-	local moveMult = cfg.MovingForwardMultiplier or 1.24
-	local moveBonus = cfg.MovingForwardBonus or 3.2
-	local maxFwd = cfg.MaxForwardVelocity or 27.0
+	local standFwd = cfg.StandingForwardVelocity or 4.8
+	local moveMult = cfg.MovingForwardMultiplier or 1.42
+	local moveBonus = cfg.MovingForwardBonus or 5.8
+	local maxFwd = cfg.MaxForwardVelocity or 30.0
 
-	local speedBlend = math.clamp(playerSpeed / 4.0, 0, 1)
+	local speedBlend = math.clamp(playerSpeed / 3.5, 0, 1)
 	local runningFwd = playerSpeed * moveMult + moveBonus
 	local forwardSpeed = math.clamp(standFwd + speedBlend * (runningFwd - standFwd), standFwd, maxFwd)
 
-	local sprintNorm = math.clamp(playerSpeed / math.max(Config.Movement.SprintSpeed or 19.5, 1), 0, 1)
+	local sprintNorm = math.clamp(playerSpeed / math.max(Config.Movement.SprintSpeed or 17.2, 1), 0, 1)
 	local upwardSpeed = (cfg.StandingUpwardVelocity or 13.8) + sprintNorm * (cfg.RunningUpwardBonus or 1.8)
 
 	local rightAxis = dir:Cross(Vector3.yAxis)

@@ -1,12 +1,12 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Scaled for ~6.8-stud lean athletic footballers with realistic walk/sprint
--- speeds, weighty acceleration/pivots, time-scaled ball speed + gravity + drag,
--- height-aware ball trapping (foot, knee/thigh, and chest control), natural
--- vertical off-ball jumps, latency-compensated speed-scaled on-ball flick-ups
--- (Space), loose-ball shot/volley pre-loading with W ball-homing, controlled
--- tackle knockback, balanced GK AI, ground through-ball curve, and mouse-pitch
--- elevation.
+-- Scaled for ~6.8-stud lean athletic footballers with calmer, weightier overall
+-- game pace (slower walk/sprint, gentler turning & acceleration, slightly slower
+-- on-ball dribbling), time-scaled ball speed + gravity + drag, height-aware ball
+-- trapping (foot, knee/thigh, and chest control), natural vertical off-ball jumps,
+-- latency-compensated speed-scaled on-ball flick-ups (Space) with stronger forward
+-- carry, loose-ball shot/volley pre-loading with W ball-homing, controlled tackle
+-- knockback, balanced GK AI, ground through-ball curve, and mouse-pitch elevation.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -48,7 +48,7 @@ local Config = {
 		MinPitchDeg = -28,
 		MaxPitchDeg = 46,
 		MouseSensitivity = 0.24,
-		FollowSmoothness = 26,
+		FollowSmoothness = 20,
 		FieldOfView = 72,
 
 		ShotZoomIn = 2.6,
@@ -61,26 +61,26 @@ local Config = {
 		CurveShootRollDeg = 5.0,
 	},
 
-	-- Toned-down sprint speed & vertical, athletic off-ball jump arc
+	-- Calmer, weightier overall pace: lower walk/sprint, gentler turning, slightly slower on-ball dribble
 	Movement = {
-		WalkSpeed = 14.0,
-		SprintSpeed = 19.5,
-		DribbleSpeedMultiplier = 0.94,
-		Acceleration = 86,
-		Deceleration = 84,
-		TurnResponsiveness = 18,
+		WalkSpeed = 12.2,
+		SprintSpeed = 17.2,
+		DribbleSpeedMultiplier = 0.89,
+		Acceleration = 64,
+		Deceleration = 64,
+		TurnResponsiveness = 11.5,
 		MaxStamina = 100,
-		StaminaDrainPerSec = 20,
-		StaminaRegenPerSec = 22,
+		StaminaDrainPerSec = 18,
+		StaminaRegenPerSec = 20,
 		StaminaExhaustCooldown = 1.0,
-		JumpVelocity = 20.5,
-		StandingJumpVelocity = 21.5,
-		JumpGravity = 64,
-		JumpCooldown = 0.38,
+		JumpVelocity = 19.0,
+		StandingJumpVelocity = 20.0,
+		JumpGravity = 58,
+		JumpCooldown = 0.42,
 		JumpHorizontalCarry = 0.56,
-		JumpMaxHorizontalSpeed = 11.2,
-		JumpStandingMaxAirSpeed = 4.5,
-		JumpAirControlAccel = 14,
+		JumpMaxHorizontalSpeed = 9.8,
+		JumpStandingMaxAirSpeed = 4.0,
+		JumpAirControlAccel = 11,
 	},
 
 	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay)
@@ -166,24 +166,24 @@ local Config = {
 			Cooldown = 0.50,
 		},
 
-		-- Speed-scaled flick-up with latency compensation so it never lags behind on handoff
+		-- Speed-scaled flick-up with stronger horizontal speed so the ball stays well ahead of the player
 		FlickUp = {
 			Range = 7.4,
 			MaxGroundBallY = 3.4,
 			StandingUpwardVelocity = 13.8,
 			RunningUpwardBonus = 1.8,
-			StandingForwardVelocity = 2.4,
-			MovingForwardMultiplier = 1.24,
-			MovingForwardBonus = 3.2,
-			MaxForwardVelocity = 27.0,
-			ServerLeadBuffer = 0.045,
+			StandingForwardVelocity = 4.8,
+			MovingForwardMultiplier = 1.42,
+			MovingForwardBonus = 5.8,
+			MaxForwardVelocity = 30.0,
+			ServerLeadBuffer = 0.065,
 			Backspin = 6,
 			Cooldown = 0.50,
 		},
 
 		DribbleMove = {
-			SideBurstSpeed = 24,
-			ForwardBurstSpeed = 16,
+			SideBurstSpeed = 20,
+			ForwardBurstSpeed = 14,
 			Duration = 0.24,
 			Cooldown = 0.38,
 			BallSideSnap = 1.15,
@@ -214,9 +214,9 @@ local Config = {
 			OpponentHitRange = 9.5,
 			PokePower = 14,
 			Lift = 0.04,
-			LungeSpeed = 21,
+			LungeSpeed = 18.5,
 			ActiveTime = 0.20,
-			RecoveryTime = 0.30,
+			RecoveryTime = 0.32,
 		},
 
 		SlideTackle = {
@@ -224,10 +224,10 @@ local Config = {
 			OpponentHitRange = 10.2,
 			DeflectPower = 20,
 			Lift = 0.06,
-			SlideSpeed = 36,
-			SlideDuration = 0.44,
-			FallDuration = 0.28,
-			StandUpDuration = 0.40,
+			SlideSpeed = 31,
+			SlideDuration = 0.46,
+			FallDuration = 0.30,
+			StandUpDuration = 0.42,
 		},
 
 		Launch = {
@@ -252,26 +252,26 @@ local Config = {
 		LandRollDuration = 0.36,
 		StandUpDuration = 0.45,
 		ReturnDelay = 0.45,
-		ReturnSpeed = 14,
+		ReturnSpeed = 12,
 	},
 
-	-- Slower, beatable Goalkeeper AI
+	-- Slower, beatable Goalkeeper AI matched to the calmer overall game tempo
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		MaxAdvanceZ = -179.5,
 		SlowGatherMaxZ = -168.0,
 		SlowGatherMaxSpeed = 42,
-		SlowGatherSpeed = 13.5,
+		SlowGatherSpeed = 12.2,
 		MaxPatrolX = 8.5,
 		MaxDiveX = 11.0,
-		ShuffleSpeed = 7.5,
+		ShuffleSpeed = 6.8,
 		DiveDistance = 8.5,
 		MaxAutoDiveDistance = 5.5,
 		DiveDuration = 0.68,
 		JumpDuration = 0.62,
 		LandDuration = 0.40,
 		StandUpDuration = 0.52,
-		ReturnSpeed = 12,
+		ReturnSpeed = 10.8,
 		BodyBlockRadius = 3.2,
 		SaveReachRadius = 3.4,
 		SlowGatherReachRadius = 4.2,
