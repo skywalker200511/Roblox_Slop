@@ -5,9 +5,9 @@
 --   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
 --   ReplayController (cinematic 3D goal replays + 75% skip voting),
 --   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
--- - Balances indoor lighting in the lobby so grey textures read clearly without
---   white-out glare or specular shine on the player, and restores stadium daylight
---   when on the pitch
+-- - Balances indoor lighting in the lobby (lowers sun bleed-through & ambient
+--   so ceiling downlights light the grey textures cleanly without overexposure)
+--   and restores full stadium daylight when on the pitch
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
 --   and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
 
@@ -81,8 +81,8 @@ local playerController = PlayerController.new({
 
 local _ = matchSummaryController
 
--- Calibrated grey-lobby lighting: enough brightness to read Concrete/Slate/Wood/Fabric
--- grain without blowing out light surfaces or adding specular/neon glow to the player.
+-- Indoor lobby lighting: lowers outdoor sun bleed-through and ambient so the
+-- ceiling downlights provide clean, soft illumination without overexposure.
 local lastLightingLobbyMode: boolean? = nil
 local function syncEnvironmentLighting()
 	local char = localPlayer.Character
@@ -96,12 +96,12 @@ local function syncEnvironmentLighting()
 	lastLightingLobbyMode = inLobby
 
 	if inLobby then
-		Lighting.Brightness = 0.92
-		Lighting.Ambient = Color3.fromRGB(112, 116, 124)
-		Lighting.OutdoorAmbient = Color3.fromRGB(96, 100, 108)
-		Lighting.EnvironmentDiffuseScale = 0.22
+		Lighting.Brightness = 0.15
+		Lighting.Ambient = Color3.fromRGB(58, 62, 70)
+		Lighting.OutdoorAmbient = Color3.fromRGB(48, 52, 60)
+		Lighting.EnvironmentDiffuseScale = 0.10
 		Lighting.EnvironmentSpecularScale = 0
-		Lighting.ExposureCompensation = -0.05
+		Lighting.ExposureCompensation = -0.15
 	else
 		Lighting.Brightness = 2.4
 		Lighting.Ambient = Color3.fromRGB(118, 134, 152)

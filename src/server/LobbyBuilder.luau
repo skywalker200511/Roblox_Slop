@@ -2,9 +2,8 @@
 -- Grey-Textured Circular Domed Dressing Room Lobby Builder:
 -- - Medium-grey architectural dressing room (Concrete walls & dome, Slate floor,
 --   Wood slats & pilasters, Fabric floor tracks) with soft light Red (-X) &
---   Blue (+X) team accents, zero neon glare, and a multi-ring ceiling lighting
---   rig (center halo downlights + 8-lamp inner ring + 12-lamp outer locker ring)
---   that evenly lights up the entire 112-stud room.
+--   Blue (+X) team accents, zero neon glare, and low-overlap ceiling downlights
+--   that illuminate the room naturally without blowing out surfaces.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -538,8 +537,8 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(0.4, (oculusR - 0.5) * 2, (oculusR - 0.5) * 2),
 		CFrame = CFrame.new(center.X, oculusY + 0.25, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(224, 222, 214),
-		Material = Enum.Material.SmoothPlastic,
+		Color = Color3.fromRGB(186, 184, 178),
+		Material = Enum.Material.Concrete,
 		Parent = domeFolder,
 	})
 
@@ -565,7 +564,7 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 			Name = "HaloDiffuser_" .. tostring(i + 1),
 			Size = Vector3.new(hSegW - 0.1, 0.22, 0.72),
 			CFrame = CFrame.fromMatrix(pos + Vector3.new(0, -0.45, 0), right, Vector3.yAxis, radial),
-			Color = Color3.fromRGB(238, 234, 222),
+			Color = Color3.fromRGB(204, 200, 192),
 			Material = Enum.Material.SmoothPlastic,
 			Parent = domeFolder,
 		})
@@ -592,16 +591,15 @@ local function buildCeilingLamp(
 	pos: Vector3,
 	domeRoofY: number,
 	canDiameter: number,
+	emitLight: boolean,
 	spotBrightness: number,
-	spotAngle: number,
-	fillBrightness: number,
-	fillRange: number
+	spotRange: number,
+	spotAngle: number
 )
-	local warmColor = Color3.fromRGB(252, 246, 234)
+	local warmColor = Color3.fromRGB(246, 240, 228)
 	local housingColor = Color3.fromRGB(76, 82, 94)
-	local lensColor = Color3.fromRGB(246, 242, 230)
+	local lensColor = Color3.fromRGB(216, 212, 202)
 
-	-- Thin matte suspension stem connecting cleanly up into the dome ceiling
 	local stemLen = math.max(0.6, domeRoofY - (pos.Y + 0.55))
 	makePart({
 		Name = name .. "_Stem",
@@ -613,7 +611,6 @@ local function buildCeilingLamp(
 		Parent = parent,
 	})
 
-	-- Ceiling mount collar where stem meets the dome
 	makePart({
 		Name = name .. "_Canopy",
 		Shape = Enum.PartType.Cylinder,
@@ -624,7 +621,6 @@ local function buildCeilingLamp(
 		Parent = parent,
 	})
 
-	-- Matte drum fixture housing
 	makePart({
 		Name = name .. "_Housing",
 		Shape = Enum.PartType.Cylinder,
@@ -635,7 +631,6 @@ local function buildCeilingLamp(
 		Parent = parent,
 	})
 
-	-- Warm off-white matte diffuser lens (clearly reads as a lit lamp without Neon bloom)
 	makePart({
 		Name = name .. "_Lens",
 		Shape = Enum.PartType.Cylinder,
@@ -646,32 +641,24 @@ local function buildCeilingLamp(
 		Parent = parent,
 	})
 
-	-- Unrotated emitter anchor directly beneath the lens so SpotLight Bottom aims straight down
-	local emitter = makePart({
-		Name = name .. "_Emitter",
-		Size = Vector3.new(0.5, 0.2, 0.5),
-		Position = Vector3.new(pos.X, pos.Y - 0.72, pos.Z),
-		Color = lensColor,
-		Transparency = 1,
-		Parent = parent,
-	})
+	if emitLight then
+		local emitter = makePart({
+			Name = name .. "_Emitter",
+			Size = Vector3.new(0.5, 0.2, 0.5),
+			Position = Vector3.new(pos.X, pos.Y - 0.72, pos.Z),
+			Color = lensColor,
+			Transparency = 1,
+			Parent = parent,
+		})
 
-	local spot = Instance.new("SpotLight")
-	spot.Face = Enum.NormalId.Bottom
-	spot.Color = warmColor
-	spot.Brightness = spotBrightness
-	spot.Range = 60
-	spot.Angle = spotAngle
-	spot.Shadows = false
-	spot.Parent = emitter
-
-	if fillBrightness > 0 then
-		local fill = Instance.new("PointLight")
-		fill.Color = warmColor
-		fill.Brightness = fillBrightness
-		fill.Range = fillRange
-		fill.Shadows = false
-		fill.Parent = emitter
+		local spot = Instance.new("SpotLight")
+		spot.Face = Enum.NormalId.Bottom
+		spot.Color = warmColor
+		spot.Brightness = spotBrightness
+		spot.Range = spotRange
+		spot.Angle = spotAngle
+		spot.Shadows = false
+		spot.Parent = emitter
 	end
 end
 
@@ -683,7 +670,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 	local phiMax = math.rad(78)
 	local oculusY = center.Y + wallH + domeH * math.sin(phiMax)
 	local haloY = oculusY - 5.0
-	local warmColor = Color3.fromRGB(252, 246, 234)
+	local warmColor = Color3.fromRGB(246, 240, 228)
 
 	local function domeRoofYAtRadius(r: number): number
 		local cosPhi = math.clamp(r / radius, 0, 1)
@@ -691,7 +678,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 		return center.Y + wallH + domeH * sinPhi
 	end
 
-	-- 1. Center Halo Overhead Lights (center + 4 downlights along the suspended halo ring)
+	-- 1. Single gentle center downlight directly under the halo (lights center table cleanly)
 	local centerEmitter = makePart({
 		Name = "CenterHaloMainEmitter",
 		Size = Vector3.new(1, 0.4, 1),
@@ -703,42 +690,13 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 	local centerSpot = Instance.new("SpotLight")
 	centerSpot.Face = Enum.NormalId.Bottom
 	centerSpot.Color = warmColor
-	centerSpot.Brightness = 1.9
-	centerSpot.Range = 60
-	centerSpot.Angle = 125
+	centerSpot.Brightness = 0.45
+	centerSpot.Range = 46
+	centerSpot.Angle = 95
 	centerSpot.Shadows = false
 	centerSpot.Parent = centerEmitter
 
-	local centerFill = Instance.new("PointLight")
-	centerFill.Color = warmColor
-	centerFill.Brightness = 0.85
-	centerFill.Range = 54
-	centerFill.Shadows = false
-	centerFill.Parent = centerEmitter
-
-	for i = 0, 3 do
-		local a = (i + 0.5) * (math.pi * 2 / 4)
-		local hx = center.X + math.sin(a) * 13.5
-		local hz = center.Z - math.cos(a) * 13.5
-		local haloEmitter = makePart({
-			Name = "HaloDownlight_" .. tostring(i + 1),
-			Size = Vector3.new(0.6, 0.2, 0.6),
-			Position = Vector3.new(hx, haloY - 0.7, hz),
-			Color = warmColor,
-			Transparency = 1,
-			Parent = lightFolder,
-		})
-		local hSpot = Instance.new("SpotLight")
-		hSpot.Face = Enum.NormalId.Bottom
-		hSpot.Color = warmColor
-		hSpot.Brightness = 1.45
-		hSpot.Range = 60
-		hSpot.Angle = 115
-		hSpot.Shadows = false
-		hSpot.Parent = haloEmitter
-	end
-
-	-- 2. Inner Ceiling Ring: 8 suspended drum downlights evenly illuminating the central walkway
+	-- 2. Inner Ceiling Ring: 8 visual drum fixtures, 4 alternating active downlights (prevents additive overexposure)
 	local innerR = 25.0
 	local innerY = center.Y + 34.0
 	local innerRoofY = domeRoofYAtRadius(innerR)
@@ -752,14 +710,14 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 			Vector3.new(px, innerY, pz),
 			innerRoofY,
 			2.6,
-			1.55,
-			120,
-			0.45,
-			40
+			(i % 2 == 0),
+			0.32,
+			42,
+			82
 		)
 	end
 
-	-- 3. Outer Ceiling Ring: 12 ceiling downlights directly above the Red/Blue locker bays, TV, and benches
+	-- 3. Outer Ceiling Ring: 12 visual drum fixtures, 6 alternating active downlights over the locker bays
 	local outerR = 44.5
 	local outerY = center.Y + 27.5
 	local outerRoofY = domeRoofYAtRadius(outerR)
@@ -773,10 +731,10 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 			Vector3.new(px, outerY, pz),
 			outerRoofY,
 			2.2,
-			1.45,
-			125,
-			0.38,
-			34
+			(i % 2 == 0),
+			0.28,
+			36,
+			85
 		)
 	end
 end
