@@ -4,7 +4,8 @@
 -- lobby with soft light Red & Blue palette, 5-minute 2-half match & skippable
 -- goal replay rules, calmer movement & dribbling, time-scaled ball physics,
 -- speed-scaled flick-ups, quick-tap knock-on push touches, loose-ball shot/volley
--- pre-loading with W ball-homing, balanced action cooldowns, and dual GK AI.
+-- pre-loading with W ball-homing, balanced action cooldowns, and aggressive
+-- box-rushing dual Goalkeeper AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -281,7 +282,8 @@ local Config = {
 		ReturnSpeed = 12,
 	},
 
-	-- Dual Goalkeeper AI (one guarding each goal; launches to farthest teammate capped at halfway line Z = 0)
+	-- Dual Goalkeeper AI (one guarding each goal; rushes aggressively when an attacker
+	-- or loose ball enters the penalty box; launches catches to farthest teammate capped at Z = 0)
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		HomeOffsetFromGoal = 7.0,
@@ -291,6 +293,13 @@ local Config = {
 		SlowGatherMaxZ = -168.0,
 		SlowGatherMaxSpeed = 42,
 		SlowGatherSpeed = 12.2,
+		BoxRushTriggerDepth = 56.0, -- Full penalty box depth (matches Pitch.PenaltyBoxDepth)
+		BoxRushTriggerHalfW = 63.0, -- Full penalty box half-width (matches Pitch.PenaltyBoxWidth / 2)
+		MaxRushFromGoal = 50.0, -- Stays legal inside the penalty box while closing down attackers
+		MaxRushX = 48.0,
+		RushSpeed = 16.0, -- Closes down sprinting dribblers (~15.3 studs/s) inside the box
+		BoxReturnSpeed = 13.0, -- Hustles back to goal line when attacker retreats out of the box
+		RushDiveDist = 8.5, -- Launches smother dive at attacker's feet when closing in
 		MaxPatrolX = 8.5,
 		MaxDiveX = 11.0,
 		ShuffleSpeed = 6.8,
@@ -300,7 +309,7 @@ local Config = {
 		JumpDuration = 0.62,
 		LandDuration = 0.40,
 		StandUpDuration = 0.52,
-		ReturnSpeed = 10.8,
+		ReturnSpeed = 12.0,
 		BodyBlockRadius = 3.2,
 		SaveReachRadius = 3.4,
 		SlowGatherReachRadius = 4.2,
@@ -308,8 +317,8 @@ local Config = {
 		JumpSaveReachRadius = 3.9,
 		PowerShotReachScale = 0.78,
 		PowerShotSpeedThreshold = 82,
-		StealRadius = 3.6,
-		DiveStealRadius = 4.5,
+		StealRadius = 4.2,
+		DiveStealRadius = 4.8,
 		CatchMaxSpeed = 46,
 		HoldDuration = 1.35,
 		ReactionDelay = 0.36,
