@@ -1,10 +1,9 @@
 --!strict
--- Task 4 (Server): Huge Match-End Broadcast TV Assembly & Live State Sync.
+-- Huge Match-End Broadcast TV Assembly & Live State Sync (100% Matte Housing):
 -- Mounts a 28x11.8-stud widescreen jumbotron TV on the -Z feature wall directly
--- above the reserved Task 5 ENTER doorway, with heavy steel wall mounts, top
--- broadcast LIVE lightbar, speaker soundbar, ambient screen glow, replicated
--- match state attributes for the client 3D ViewportFrame live feed, and a
--- server-side fallback SurfaceGui for Studio Server view.
+-- above the ENTER doorway, with matte steel wall mounts, top broadcast header,
+-- speaker soundbar, replicated match state attributes for the client 3D
+-- ViewportFrame live feed, and a matte server-side fallback SurfaceGui.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -30,6 +29,7 @@ local function makePart(props: {
 	p.Anchored = true
 	p.Color = props.Color
 	p.Material = props.Material or Enum.Material.SmoothPlastic
+	p.Reflectance = 0
 	p.Transparency = props.Transparency or 0
 	p.CanCollide = if props.CanCollide ~= nil then props.CanCollide else false
 	p.CanQuery = if props.CanQuery ~= nil then props.CanQuery else false
@@ -60,49 +60,46 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 	model:SetAttribute("GoalFlashText", "")
 	model:SetAttribute("GoalFlashTime", 0)
 
-	local matteBlack = Color3.fromRGB(18, 22, 28)
-	local steelTrim = Color3.fromRGB(68, 76, 90)
-	local screenDark = Color3.fromRGB(12, 16, 24)
+	local matteBlack = Color3.fromRGB(22, 26, 32)
+	local bezelGrey = Color3.fromRGB(58, 66, 78)
+	local screenDark = Color3.fromRGB(16, 20, 28)
 
-	-- 1. Heavy Wall Mounting Brackets (anchors cleanly into TVDoorFeatureWall behind)
 	for _, xOff in { -9.5, 0, 9.5 } do
 		makePart({
 			Name = "MountBracket",
 			Size = Vector3.new(1.1, 8.8, 0.85),
 			CFrame = tvMountCF * CFrame.new(xOff, 0, 0.45),
 			Color = matteBlack,
-			Material = Enum.Material.Metal,
+			Material = Enum.Material.SmoothPlastic,
 			Parent = model,
 		})
 	end
 
-	-- 2. Huge Widescreen Chassis & Brushed Steel Bezel (28.0 x 11.8 studs)
 	makePart({
 		Name = "TVChassis",
 		Size = Vector3.new(28.0, 11.8, 0.72),
 		CFrame = tvMountCF * CFrame.new(0, 0, 0.05),
 		Color = matteBlack,
-		Material = Enum.Material.Metal,
+		Material = Enum.Material.SmoothPlastic,
 		CanCollide = true,
 		CanQuery = true,
 		Parent = model,
 	})
 
-	-- Perimeter metallic bezel frame strips
 	makePart({
 		Name = "BezelTop",
 		Size = Vector3.new(28.2, 0.42, 0.90),
 		CFrame = tvMountCF * CFrame.new(0, 5.90, -0.05),
-		Color = steelTrim,
-		Material = Enum.Material.Metal,
+		Color = bezelGrey,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
 	makePart({
 		Name = "BezelBottom",
 		Size = Vector3.new(28.2, 0.56, 0.96),
 		CFrame = tvMountCF * CFrame.new(0, -5.92, -0.08),
-		Color = steelTrim,
-		Material = Enum.Material.Metal,
+		Color = bezelGrey,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
 	for _, xSide in { -1, 1 } do
@@ -110,67 +107,65 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 			Name = if xSide < 0 then "BezelLeft" else "BezelRight",
 			Size = Vector3.new(0.45, 11.9, 0.90),
 			CFrame = tvMountCF * CFrame.new(xSide * 14.0, 0, -0.05),
-			Color = steelTrim,
-			Material = Enum.Material.Metal,
+			Color = bezelGrey,
+			Material = Enum.Material.SmoothPlastic,
 			Parent = model,
 		})
 	end
 
-	-- Split Red / Blue subtle LED accent bars framing left & right edges of the screen
+	-- Matte side accent trims (zero Neon glow)
 	makePart({
 		Name = "TVAccentRed",
 		Size = Vector3.new(0.14, 10.6, 0.16),
 		CFrame = tvMountCF * CFrame.new(-13.70, 0, -0.45),
-		Color = cfg.RedAccent,
-		Material = Enum.Material.Neon,
+		Color = cfg.RedColor,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
 	makePart({
 		Name = "TVAccentBlue",
 		Size = Vector3.new(0.14, 10.6, 0.16),
 		CFrame = tvMountCF * CFrame.new(13.70, 0, -0.45),
-		Color = cfg.BlueAccent,
-		Material = Enum.Material.Neon,
+		Color = cfg.BlueColor,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
 
-	-- Top broadcast header bar ("LIVE MATCH BROADCAST")
 	local topHeader = makePart({
 		Name = "BroadcastHeaderBar",
 		Size = Vector3.new(11.6, 0.96, 0.42),
 		CFrame = tvMountCF * CFrame.new(0, 6.55, -0.10),
 		Color = matteBlack,
-		Material = Enum.Material.Metal,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
 	local headerGui = Instance.new("SurfaceGui")
 	headerGui.Name = "BroadcastHeaderGui"
 	headerGui.Face = Enum.NormalId.Front
 	headerGui.CanvasSize = Vector2.new(580, 56)
-	headerGui.LightInfluence = 0.10
+	headerGui.LightInfluence = 0.75
+	headerGui.Brightness = 0.85
 	headerGui.Parent = topHeader
 
 	local headerLbl = Instance.new("TextLabel")
 	headerLbl.Size = UDim2.fromScale(1, 1)
-	headerLbl.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
+	headerLbl.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
 	headerLbl.BorderSizePixel = 0
 	headerLbl.Font = Enum.Font.GothamBlack
 	headerLbl.Text = "●  LIVE STADIUM BROADCAST  •  PITCH CAM 1"
-	headerLbl.TextColor3 = Color3.fromRGB(244, 246, 252)
+	headerLbl.TextColor3 = Color3.fromRGB(228, 232, 238)
 	headerLbl.TextSize = 24
 	headerLbl.Parent = headerGui
 
-	-- Bottom stadium soundbar grille tucked neatly above the Task 5 doorway
 	makePart({
 		Name = "TVSoundbar",
 		Size = Vector3.new(18.0, 0.62, 0.72),
 		CFrame = tvMountCF * CFrame.new(0, -6.50, -0.18),
 		Color = Color3.fromRGB(28, 32, 40),
-		Material = Enum.Material.Metal,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
 
-	-- 3. Active Widescreen Display Surface (Client LobbyTVController attaches live 3D ViewportFrame here)
 	local screenPart = makePart({
 		Name = "TVScreen",
 		Size = Vector3.new(26.8, 10.7, 0.16),
@@ -181,27 +176,18 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 	})
 	screenPart:SetAttribute("IsMatchTVScreen", true)
 
-	local screenGlow = Instance.new("SurfaceLight")
-	screenGlow.Face = Enum.NormalId.Front
-	screenGlow.Color = Color3.fromRGB(214, 232, 255)
-	screenGlow.Brightness = 0.75
-	screenGlow.Range = 24
-	screenGlow.Angle = 115
-	screenGlow.Shadows = false
-	screenGlow.Parent = screenPart
-
-	-- 4. Server-side Fallback SurfaceGui (visible in Studio Server view; client replaces with live 3D feed)
 	local fallbackGui = Instance.new("SurfaceGui")
 	fallbackGui.Name = "ServerFallbackGui"
 	fallbackGui.Face = Enum.NormalId.Front
 	fallbackGui.CanvasSize = Vector2.new(1280, 520)
-	fallbackGui.LightInfluence = 0.08
+	fallbackGui.LightInfluence = 0.65
+	fallbackGui.Brightness = 0.85
 	fallbackGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 	fallbackGui.Parent = screenPart
 
 	local bg = Instance.new("Frame")
 	bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = Color3.fromRGB(16, 28, 22)
+	bg.BackgroundColor3 = Color3.fromRGB(20, 30, 26)
 	bg.BorderSizePixel = 0
 	bg.Parent = fallbackGui
 
@@ -211,7 +197,7 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 	scoreLbl.BackgroundTransparency = 1
 	scoreLbl.Font = Enum.Font.GothamBlack
 	scoreLbl.Text = "RED  0  -  0  BLUE"
-	scoreLbl.TextColor3 = Color3.fromRGB(248, 250, 254)
+	scoreLbl.TextColor3 = Color3.fromRGB(234, 238, 244)
 	scoreLbl.TextSize = 72
 	scoreLbl.Parent = bg
 
@@ -221,7 +207,7 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 	timerLbl.BackgroundTransparency = 1
 	timerLbl.Font = Enum.Font.GothamBold
 	timerLbl.Text = "LIVE MATCH  •  00:00"
-	timerLbl.TextColor3 = Color3.fromRGB(238, 198, 72)
+	timerLbl.TextColor3 = Color3.fromRGB(214, 180, 72)
 	timerLbl.TextSize = 34
 	timerLbl.Parent = bg
 
@@ -231,7 +217,7 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 	rosterLbl.BackgroundTransparency = 1
 	rosterLbl.Font = Enum.Font.GothamBold
 	rosterLbl.Text = "STEP THROUGH THE TUNNEL BELOW TO JOIN THE MATCH"
-	rosterLbl.TextColor3 = Color3.fromRGB(186, 200, 218)
+	rosterLbl.TextColor3 = Color3.fromRGB(178, 190, 208)
 	rosterLbl.TextSize = 24
 	rosterLbl.Parent = bg
 

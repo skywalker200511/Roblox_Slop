@@ -1,10 +1,9 @@
 --!strict
--- Task 4 (Client): Live 3D Ongoing Match Broadcast Feed for the Lobby TV.
+-- Live 3D Ongoing Match Broadcast Feed for the Lobby TV (Matte Display Finish):
 -- Attaches a PlayerGui SurfaceGui (Adornee = LobbyDressingRoom.MatchTV.TVScreen)
 -- with a live 3D ViewportFrame rendering the stadium pitch, both goals, the real
 -- Football, BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth with team-synced
--- kits), and all on-pitch Red/Blue players synced in real time, framed by a
--- smooth broadcast camera and live scorebug (with 1ST/2ND/HT/FT timer) + lineup ticker.
+-- kits), and all on-pitch Red/Blue players synced in real time.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -46,6 +45,7 @@ local function makeVPPart(props: {
 	p.CastShadow = false
 	p.Color = props.Color
 	p.Material = props.Material or Enum.Material.SmoothPlastic
+	p.Reflectance = 0
 	p.Transparency = props.Transparency or 0
 	p.TopSurface = Enum.SurfaceType.Smooth
 	p.BottomSurface = Enum.SurfaceType.Smooth
@@ -91,7 +91,7 @@ local function buildMiniaturePitch(worldModel: WorldModel)
 		})
 	end
 
-	local lineCol = Color3.fromRGB(246, 248, 252)
+	local lineCol = Color3.fromRGB(232, 236, 242)
 	local lw = 1.6
 	local ly = 0.08
 
@@ -140,10 +140,10 @@ local function buildMiniaturePitch(worldModel: WorldModel)
 		makeVPPart({ Name = "PostL", Size = Vector3.new(postT, gH, postT), CFrame = CFrame.new(-gHalfW, gH * 0.5, gZ), Color = lineCol, Parent = pitchFolder })
 		makeVPPart({ Name = "PostR", Size = Vector3.new(postT, gH, postT), CFrame = CFrame.new(gHalfW, gH * 0.5, gZ), Color = lineCol, Parent = pitchFolder })
 		makeVPPart({ Name = "Crossbar", Size = Vector3.new(gCfg.Width + postT, postT, postT), CFrame = CFrame.new(0, gH, gZ), Color = lineCol, Parent = pitchFolder })
-		makeVPPart({ Name = "BackNet", Size = Vector3.new(gCfg.Width, gH, 0.35), CFrame = CFrame.new(0, gH * 0.5, backZ), Color = Color3.fromRGB(228, 236, 246), Transparency = 0.65, Parent = pitchFolder })
-		makeVPPart({ Name = "RoofNet", Size = Vector3.new(gCfg.Width, 0.35, gD), CFrame = CFrame.new(0, gH, (gZ + backZ) * 0.5), Color = Color3.fromRGB(228, 236, 246), Transparency = 0.65, Parent = pitchFolder })
-		makeVPPart({ Name = "SideNetL", Size = Vector3.new(0.35, gH, gD), CFrame = CFrame.new(-gHalfW, gH * 0.5, (gZ + backZ) * 0.5), Color = Color3.fromRGB(228, 236, 246), Transparency = 0.68, Parent = pitchFolder })
-		makeVPPart({ Name = "SideNetR", Size = Vector3.new(0.35, gH, gD), CFrame = CFrame.new(gHalfW, gH * 0.5, (gZ + backZ) * 0.5), Color = Color3.fromRGB(228, 236, 246), Transparency = 0.68, Parent = pitchFolder })
+		makeVPPart({ Name = "BackNet", Size = Vector3.new(gCfg.Width, gH, 0.35), CFrame = CFrame.new(0, gH * 0.5, backZ), Color = Color3.fromRGB(220, 228, 238), Transparency = 0.65, Parent = pitchFolder })
+		makeVPPart({ Name = "RoofNet", Size = Vector3.new(gCfg.Width, 0.35, gD), CFrame = CFrame.new(0, gH, (gZ + backZ) * 0.5), Color = Color3.fromRGB(220, 228, 238), Transparency = 0.65, Parent = pitchFolder })
+		makeVPPart({ Name = "SideNetL", Size = Vector3.new(0.35, gH, gD), CFrame = CFrame.new(-gHalfW, gH * 0.5, (gZ + backZ) * 0.5), Color = Color3.fromRGB(220, 228, 238), Transparency = 0.68, Parent = pitchFolder })
+		makeVPPart({ Name = "SideNetR", Size = Vector3.new(0.35, gH, gD), CFrame = CFrame.new(gHalfW, gH * 0.5, (gZ + backZ) * 0.5), Color = Color3.fromRGB(220, 228, 238), Transparency = 0.68, Parent = pitchFolder })
 	end
 
 	local standX = -(halfW + 30)
@@ -182,21 +182,21 @@ local function createProxyRig(parent: Instance, name: string, jerseyColor: Color
 		Shape = Enum.PartType.Ball,
 		Size = Vector3.new(1.55, 1.55, 1.55),
 		CFrame = CFrame.new(0, -100, 0),
-		Color = Color3.fromRGB(246, 248, 252),
+		Color = Color3.fromRGB(234, 238, 244),
 		Parent = model,
 	})
 	local leftLeg = makeVPPart({
 		Name = "LeftLeg",
 		Size = Vector3.new(0.75, 2.6, 0.80),
 		CFrame = CFrame.new(0, -100, 0),
-		Color = Color3.fromRGB(240, 244, 250),
+		Color = Color3.fromRGB(230, 234, 240),
 		Parent = model,
 	})
 	local rightLeg = makeVPPart({
 		Name = "RightLeg",
 		Size = Vector3.new(0.75, 2.6, 0.80),
 		CFrame = CFrame.new(0, -100, 0),
-		Color = Color3.fromRGB(240, 244, 250),
+		Color = Color3.fromRGB(230, 234, 240),
 		Parent = model,
 	})
 	local ring = makeVPPart({
@@ -340,7 +340,8 @@ function LobbyTVController:_initialize()
 	surfaceGui.Face = Enum.NormalId.Front
 	surfaceGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 	surfaceGui.CanvasSize = Vector2.new(1280, 520)
-	surfaceGui.LightInfluence = 0.08
+	surfaceGui.LightInfluence = 0.58
+	surfaceGui.Brightness = 0.88
 	surfaceGui.AlwaysOnTop = false
 	surfaceGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	surfaceGui.ResetOnSpawn = false
@@ -351,8 +352,8 @@ function LobbyTVController:_initialize()
 	viewport.Size = UDim2.fromScale(1, 1)
 	viewport.BackgroundColor3 = Color3.fromRGB(16, 26, 40)
 	viewport.BorderSizePixel = 0
-	viewport.Ambient = Color3.fromRGB(196, 206, 222)
-	viewport.LightColor = Color3.fromRGB(255, 250, 238)
+	viewport.Ambient = Color3.fromRGB(184, 194, 210)
+	viewport.LightColor = Color3.fromRGB(238, 234, 224)
 	viewport.LightDirection = Vector3.new(-0.45, -1, -0.30)
 	viewport.Parent = surfaceGui
 
@@ -374,7 +375,7 @@ function LobbyTVController:_initialize()
 		Shape = Enum.PartType.Ball,
 		Size = Vector3.new(3.1, 3.1, 3.1),
 		CFrame = CFrame.new(0, 1.5, 0),
-		Color = Color3.fromRGB(255, 255, 255),
+		Color = Color3.fromRGB(234, 238, 244),
 		Material = Enum.Material.SmoothPlastic,
 		Parent = worldModel,
 	})
@@ -383,7 +384,7 @@ function LobbyTVController:_initialize()
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(0.18, 7.2, 7.2),
 		CFrame = CFrame.new(0, 0.20, 0) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(250, 214, 62),
+		Color = Color3.fromRGB(224, 190, 58),
 		Transparency = 0.25,
 		Parent = worldModel,
 	})
@@ -423,7 +424,7 @@ function LobbyTVController:_initialize()
 	local liveDot = Instance.new("Frame")
 	liveDot.Size = UDim2.new(0, 10, 0, 10)
 	liveDot.Position = UDim2.new(0, 10, 0.5, -5)
-	liveDot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	liveDot.BackgroundColor3 = Color3.fromRGB(238, 242, 248)
 	liveDot.BorderSizePixel = 0
 	liveDot.Parent = liveBadge
 	local ldCorner = Instance.new("UICorner")
@@ -436,7 +437,7 @@ function LobbyTVController:_initialize()
 	liveTxt.BackgroundTransparency = 1
 	liveTxt.Font = Enum.Font.GothamBlack
 	liveTxt.Text = "LIVE"
-	liveTxt.TextColor3 = Color3.fromRGB(255, 255, 255)
+	liveTxt.TextColor3 = Color3.fromRGB(238, 242, 248)
 	liveTxt.TextSize = 18
 	liveTxt.Parent = liveBadge
 
@@ -447,7 +448,7 @@ function LobbyTVController:_initialize()
 	redTag.BorderSizePixel = 0
 	redTag.Font = Enum.Font.GothamBlack
 	redTag.Text = "RED"
-	redTag.TextColor3 = Color3.fromRGB(255, 255, 255)
+	redTag.TextColor3 = Color3.fromRGB(238, 242, 248)
 	redTag.TextSize = 18
 	redTag.Parent = scorebug
 	local rtC = Instance.new("UICorner")
@@ -460,7 +461,7 @@ function LobbyTVController:_initialize()
 	redScoreLbl.BackgroundTransparency = 1
 	redScoreLbl.Font = Enum.Font.GothamBlack
 	redScoreLbl.Text = "0"
-	redScoreLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	redScoreLbl.TextColor3 = Color3.fromRGB(238, 242, 248)
 	redScoreLbl.TextSize = 28
 	redScoreLbl.Parent = scorebug
 
@@ -480,7 +481,7 @@ function LobbyTVController:_initialize()
 	blueScoreLbl.BackgroundTransparency = 1
 	blueScoreLbl.Font = Enum.Font.GothamBlack
 	blueScoreLbl.Text = "0"
-	blueScoreLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	blueScoreLbl.TextColor3 = Color3.fromRGB(238, 242, 248)
 	blueScoreLbl.TextSize = 28
 	blueScoreLbl.Parent = scorebug
 
@@ -491,7 +492,7 @@ function LobbyTVController:_initialize()
 	blueTag.BorderSizePixel = 0
 	blueTag.Font = Enum.Font.GothamBlack
 	blueTag.Text = "BLUE"
-	blueTag.TextColor3 = Color3.fromRGB(255, 255, 255)
+	blueTag.TextColor3 = Color3.fromRGB(238, 242, 248)
 	blueTag.TextSize = 18
 	blueTag.Parent = scorebug
 	local btC = Instance.new("UICorner")
@@ -504,7 +505,7 @@ function LobbyTVController:_initialize()
 	timerLbl.BackgroundTransparency = 1
 	timerLbl.Font = Enum.Font.GothamBlack
 	timerLbl.Text = "WAIT 2:30"
-	timerLbl.TextColor3 = Color3.fromRGB(246, 206, 74)
+	timerLbl.TextColor3 = Color3.fromRGB(218, 184, 68)
 	timerLbl.TextSize = 20
 	timerLbl.Parent = scorebug
 
@@ -516,7 +517,7 @@ function LobbyTVController:_initialize()
 	pitchPill.BorderSizePixel = 0
 	pitchPill.Font = Enum.Font.GothamBold
 	pitchPill.Text = "0 ON PITCH  •  0 IN LOBBY"
-	pitchPill.TextColor3 = Color3.fromRGB(224, 234, 248)
+	pitchPill.TextColor3 = Color3.fromRGB(214, 224, 238)
 	pitchPill.TextSize = 18
 	pitchPill.Parent = overlay
 	local ppCorner = Instance.new("UICorner")
@@ -540,7 +541,7 @@ function LobbyTVController:_initialize()
 	tickerLbl.BackgroundTransparency = 1
 	tickerLbl.Font = Enum.Font.GothamBold
 	tickerLbl.Text = "ON PITCH  •  RED: OPEN   |   BLUE: OPEN"
-	tickerLbl.TextColor3 = Color3.fromRGB(236, 242, 250)
+	tickerLbl.TextColor3 = Color3.fromRGB(224, 230, 240)
 	tickerLbl.TextSize = 19
 	tickerLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	tickerLbl.Parent = tickerBar
@@ -558,7 +559,7 @@ function LobbyTVController:_initialize()
 	gbCorner.CornerRadius = UDim.new(0, 14)
 	gbCorner.Parent = goalBanner
 	local gbStroke = Instance.new("UIStroke")
-	gbStroke.Color = Color3.fromRGB(246, 206, 74)
+	gbStroke.Color = Color3.fromRGB(218, 184, 68)
 	gbStroke.Thickness = 4
 	gbStroke.Parent = goalBanner
 
@@ -567,7 +568,7 @@ function LobbyTVController:_initialize()
 	goalBannerTxt.BackgroundTransparency = 1
 	goalBannerTxt.Font = Enum.Font.GothamBlack
 	goalBannerTxt.Text = "GOAL!"
-	goalBannerTxt.TextColor3 = Color3.fromRGB(246, 206, 74)
+	goalBannerTxt.TextColor3 = Color3.fromRGB(218, 184, 68)
 	goalBannerTxt.TextSize = 54
 	goalBannerTxt.Parent = goalBanner
 

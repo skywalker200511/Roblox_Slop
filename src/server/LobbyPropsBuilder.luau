@@ -1,6 +1,6 @@
 --!strict
--- Task 2: Traditional Numbered Lockers (1–11 per side), Hanging Numbered Jerseys,
--- Football Boots, Folded Kits/Towels, Warm Cubby Accent Lights, and Sideline
+-- Traditional Numbered Lockers (1–11 per side), Hanging Numbered Jerseys,
+-- Football Boots, Folded Kits/Towels, Matte Cubby Trim, and Sideline
 -- Dressing Room Props (Tactical Whiteboards, Ball Racks, and Hydration Coolers).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -24,12 +24,12 @@ local SQUAD_ROLES: { { Number: number, Role: string } } = {
 }
 
 local BOOT_PALETTES: { { Upper: Color3, Accent: Color3, Sole: Color3 } } = {
-	{ Upper = Color3.fromRGB(242, 244, 248), Accent = Color3.fromRGB(238, 192, 48), Sole = Color3.fromRGB(28, 32, 38) },
-	{ Upper = Color3.fromRGB(24, 28, 36), Accent = Color3.fromRGB(240, 244, 250), Sole = Color3.fromRGB(16, 18, 22) },
-	{ Upper = Color3.fromRGB(210, 232, 46), Accent = Color3.fromRGB(22, 26, 32), Sole = Color3.fromRGB(20, 24, 30) },
-	{ Upper = Color3.fromRGB(218, 48, 56), Accent = Color3.fromRGB(246, 248, 252), Sole = Color3.fromRGB(26, 28, 34) },
-	{ Upper = Color3.fromRGB(48, 158, 246), Accent = Color3.fromRGB(246, 248, 252), Sole = Color3.fromRGB(22, 26, 34) },
-	{ Upper = Color3.fromRGB(244, 132, 38), Accent = Color3.fromRGB(22, 26, 34), Sole = Color3.fromRGB(20, 22, 28) },
+	{ Upper = Color3.fromRGB(218, 222, 228), Accent = Color3.fromRGB(204, 166, 52), Sole = Color3.fromRGB(28, 32, 38) },
+	{ Upper = Color3.fromRGB(26, 30, 38), Accent = Color3.fromRGB(214, 220, 228), Sole = Color3.fromRGB(18, 20, 24) },
+	{ Upper = Color3.fromRGB(184, 204, 52), Accent = Color3.fromRGB(24, 28, 34), Sole = Color3.fromRGB(22, 26, 32) },
+	{ Upper = Color3.fromRGB(196, 48, 56), Accent = Color3.fromRGB(222, 226, 232), Sole = Color3.fromRGB(26, 28, 34) },
+	{ Upper = Color3.fromRGB(48, 136, 214), Accent = Color3.fromRGB(222, 226, 232), Sole = Color3.fromRGB(22, 26, 34) },
+	{ Upper = Color3.fromRGB(214, 120, 42), Accent = Color3.fromRGB(24, 28, 36), Sole = Color3.fromRGB(20, 22, 28) },
 }
 
 local function makePart(props: {
@@ -50,6 +50,7 @@ local function makePart(props: {
 	p.Anchored = true
 	p.Color = props.Color
 	p.Material = props.Material or Enum.Material.SmoothPlastic
+	p.Reflectance = 0
 	p.Transparency = props.Transparency or 0
 	p.CanCollide = if props.CanCollide ~= nil then props.CanCollide else false
 	p.CanQuery = if props.CanQuery ~= nil then props.CanQuery else false
@@ -71,7 +72,6 @@ local function makeBayCFrame(center: Vector3, radius: number, segments: number, 
 	local radial = Vector3.new(math.sin(theta), 0, -math.cos(theta))
 	local r = radius - radialInset
 	local origin = Vector3.new(center.X + radial.X * r, center.Y, center.Z + radial.Z * r)
-	-- LookVector (-Z) points cleanly INWARD toward room center; Front SurfaceGuis face inward.
 	return CFrame.lookAt(origin, Vector3.new(center.X, center.Y, center.Z))
 end
 
@@ -86,7 +86,8 @@ local function addNumberPlateGui(
 	gui.Name = "LockerNumberPlate"
 	gui.Face = Enum.NormalId.Front
 	gui.CanvasSize = Vector2.new(420, 110)
-	gui.LightInfluence = 0.18
+	gui.LightInfluence = 0.78
+	gui.Brightness = 0.85
 	gui.Parent = parent
 
 	local bg = Instance.new("Frame")
@@ -108,7 +109,7 @@ local function addNumberPlateGui(
 	numBadge.BackgroundColor3 = accentColor
 	numBadge.Font = Enum.Font.GothamBlack
 	numBadge.Text = tostring(squadNum)
-	numBadge.TextColor3 = Color3.fromRGB(16, 20, 28)
+	numBadge.TextColor3 = Color3.fromRGB(18, 22, 30)
 	numBadge.TextScaled = true
 	numBadge.Parent = bg
 
@@ -123,7 +124,7 @@ local function addNumberPlateGui(
 	roleLabel.Font = Enum.Font.GothamBlack
 	roleLabel.TextXAlignment = Enum.TextXAlignment.Left
 	roleLabel.Text = roleText
-	roleLabel.TextColor3 = Color3.fromRGB(246, 248, 252)
+	roleLabel.TextColor3 = Color3.fromRGB(228, 232, 238)
 	roleLabel.TextScaled = true
 	roleLabel.Parent = bg
 
@@ -134,7 +135,7 @@ local function addNumberPlateGui(
 	subLabel.Font = Enum.Font.GothamBold
 	subLabel.TextXAlignment = Enum.TextXAlignment.Left
 	subLabel.Text = string.format("NO. %02d  •  MATCHDAY KIT", squadNum)
-	subLabel.TextColor3 = Color3.fromRGB(184, 194, 210)
+	subLabel.TextColor3 = Color3.fromRGB(168, 178, 194)
 	subLabel.TextScaled = true
 	subLabel.Parent = bg
 end
@@ -149,15 +150,14 @@ local function buildHangingJersey(
 	isGoalkeeper: boolean
 )
 	local zHang = -1.80
-	local chrome = Color3.fromRGB(196, 204, 216)
+	local hangerGrey = Color3.fromRGB(148, 156, 168)
 
-	-- Hanger hook & shoulders
 	makePart({
 		Name = "HangerHook",
 		Size = Vector3.new(0.10, 0.44, 0.10),
 		CFrame = bayCF * CFrame.new(0, 8.22, zHang),
-		Color = chrome,
-		Material = Enum.Material.Metal,
+		Color = hangerGrey,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = parent,
 	})
 	makePart({
@@ -169,7 +169,6 @@ local function buildHangingJersey(
 		Parent = parent,
 	})
 
-	-- Sculpted jersey torso hanging vertically
 	local torso = makePart({
 		Name = "JerseyTorso",
 		Size = Vector3.new(2.25, 3.05, 0.46),
@@ -179,7 +178,6 @@ local function buildHangingJersey(
 		Parent = parent,
 	})
 
-	-- Collar band & bottom hem trim
 	makePart({
 		Name = "JerseyCollar",
 		Size = Vector3.new(0.95, 0.22, 0.50),
@@ -197,7 +195,6 @@ local function buildHangingJersey(
 		Parent = parent,
 	})
 
-	-- Left & right sleeves (long sleeves for #1 Goalkeeper, short sleeves for outfield 2–11)
 	local sleeveLen = if isGoalkeeper then 2.15 else 1.22
 	local sleeveDropY = if isGoalkeeper then 6.62 else 7.04
 	local sleeveOutX = if isGoalkeeper then 1.48 else 1.40
@@ -214,12 +211,12 @@ local function buildHangingJersey(
 		})
 	end
 
-	-- Bold traditional squad number printed on the visible front/back face of the hanging shirt
 	local numGui = Instance.new("SurfaceGui")
 	numGui.Name = "JerseyNumberGui"
 	numGui.Face = Enum.NormalId.Front
 	numGui.CanvasSize = Vector2.new(256, 320)
-	numGui.LightInfluence = 0.25
+	numGui.LightInfluence = 0.80
+	numGui.Brightness = 0.85
 	numGui.Parent = torso
 
 	local numText = Instance.new("TextLabel")
@@ -232,7 +229,6 @@ local function buildHangingJersey(
 	numText.TextScaled = true
 	numText.Parent = numGui
 
-	-- Subtle crest / manufacturer stripe near collar
 	local stripe = Instance.new("Frame")
 	stripe.Size = UDim2.new(0.64, 0, 0.05, 0)
 	stripe.Position = UDim2.new(0.18, 0, 0.14, 0)
@@ -254,7 +250,6 @@ local function buildBootPair(
 			* CFrame.new(localX + side * 0.46, localY, localZ)
 			* CFrame.Angles(0, math.rad(side * -7), 0)
 
-		-- Cleat soleplate
 		makePart({
 			Name = "BootSole",
 			Size = Vector3.new(0.54, 0.14, 1.44),
@@ -263,7 +258,6 @@ local function buildBootPair(
 			Material = Enum.Material.SmoothPlastic,
 			Parent = parent,
 		})
-		-- Boot upper body (toe toward -Z)
 		makePart({
 			Name = "BootUpper",
 			Size = Vector3.new(0.50, 0.34, 1.32),
@@ -272,7 +266,6 @@ local function buildBootPair(
 			Material = Enum.Material.Leather,
 			Parent = parent,
 		})
-		-- Sculpted ankle collar at heel (+Z)
 		makePart({
 			Name = "BootCollar",
 			Size = Vector3.new(0.46, 0.34, 0.48),
@@ -281,7 +274,6 @@ local function buildBootPair(
 			Material = Enum.Material.Fabric,
 			Parent = parent,
 		})
-		-- Side accent flash
 		makePart({
 			Name = "BootStripe",
 			Size = Vector3.new(0.53, 0.11, 0.62),
@@ -311,9 +303,8 @@ local function buildLockerBay(
 	local woodMid = Color3.fromRGB(102, 74, 52)
 	local slateFrame = Color3.fromRGB(30, 34, 42)
 	local leatherCushion = if isBlue then Color3.fromRGB(24, 36, 58) else Color3.fromRGB(54, 24, 28)
-	local chrome = Color3.fromRGB(196, 204, 216)
+	local railGrey = Color3.fromRGB(148, 156, 168)
 
-	-- 1. Locker Cabinet Back & Side Dividers
 	makePart({
 		Name = "CabinetBack",
 		Size = Vector3.new(8.2, 11.8, 0.35),
@@ -335,13 +326,12 @@ local function buildLockerBay(
 		})
 	end
 
-	-- 2. Canopy Roof, Traditional Squad Number Fascia & Warm/Team Accent Lighting
 	makePart({
 		Name = "CabinetCanopy",
 		Size = Vector3.new(8.64, 0.52, 4.15),
 		CFrame = bayCF * CFrame.new(0, 12.06, -2.02),
 		Color = slateFrame,
-		Material = Enum.Material.Metal,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
 
@@ -350,37 +340,27 @@ local function buildLockerBay(
 		Size = Vector3.new(8.10, 1.95, 0.32),
 		CFrame = bayCF * CFrame.new(0, 11.05, -3.95),
 		Color = slateFrame,
-		Material = Enum.Material.Metal,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
 	addNumberPlateGui(
 		headerPlate,
 		squadNum,
 		roleText,
-		if isBlue then Color3.fromRGB(18, 30, 50) else Color3.fromRGB(46, 18, 22),
-		teamAccent
+		if isBlue then Color3.fromRGB(20, 32, 52) else Color3.fromRGB(48, 20, 24),
+		if isBlue then Color3.fromRGB(72, 134, 214) else Color3.fromRGB(204, 68, 74)
 	)
 
-	-- Recessed cubby LED accent strip under upper shelf
-	local ledStrip = makePart({
-		Name = "CubbyLightStrip",
+	-- Matte trim strip under upper shelf (zero Neon glow / no extra stacked point lights)
+	makePart({
+		Name = "CubbyTrimStrip",
 		Size = Vector3.new(7.4, 0.14, 0.22),
 		CFrame = bayCF * CFrame.new(0, 9.22, -3.45),
-		Color = Color3.fromRGB(255, 242, 214),
-		Material = Enum.Material.Neon,
+		Color = Color3.fromRGB(184, 178, 166),
+		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
-	-- Subtle warm PointLight on alternating lockers to illuminate jerseys & boots cleanly
-	if squadNum % 2 == 1 then
-		local cubbyLight = Instance.new("PointLight")
-		cubbyLight.Color = Color3.fromRGB(255, 240, 212)
-		cubbyLight.Brightness = 0.65
-		cubbyLight.Range = 13
-		cubbyLight.Shadows = false
-		cubbyLight.Parent = ledStrip
-	end
 
-	-- Vertical subtle team-colored side accent strips on the back panel
 	for _, side in { -1, 1 } do
 		makePart({
 			Name = "BackTeamStripe",
@@ -392,7 +372,6 @@ local function buildLockerBay(
 		})
 	end
 
-	-- 3. Upper Shelf & Top Cubby Props (folded kit/towels, or GK gloves on #1)
 	makePart({
 		Name = "UpperShelf",
 		Size = Vector3.new(7.85, 0.28, 3.35),
@@ -402,7 +381,6 @@ local function buildLockerBay(
 		Parent = model,
 	})
 
-	-- Folded spare kit stack on left side of upper shelf
 	makePart({
 		Name = "FoldedKitBase",
 		Size = Vector3.new(1.85, 0.36, 1.35),
@@ -415,14 +393,13 @@ local function buildLockerBay(
 		Name = "FoldedTowelTop",
 		Size = Vector3.new(1.55, 0.28, 1.15),
 		CFrame = bayCF * CFrame.new(-2.05, 10.06, -2.02) * CFrame.Angles(0, math.rad(-5), 0),
-		Color = Color3.fromRGB(242, 244, 248),
+		Color = Color3.fromRGB(216, 220, 226),
 		Material = Enum.Material.Fabric,
 		Parent = model,
 	})
 
 	if squadNum == 1 then
-		-- Padded Goalkeeper gloves resting on the right side of the upper shelf
-		local gloveCol = if isBlue then Color3.fromRGB(210, 232, 46) else Color3.fromRGB(244, 200, 48)
+		local gloveCol = if isBlue then Color3.fromRGB(186, 206, 52) else Color3.fromRGB(208, 172, 52)
 		for _, gSide in { -1, 1 } do
 			makePart({
 				Name = "GKGlove",
@@ -434,43 +411,40 @@ local function buildLockerBay(
 			})
 		end
 	else
-		-- Rolled match socks / shin guard bundle on right side of upper shelf
 		makePart({
 			Name = "RolledSocks",
 			Shape = Enum.PartType.Cylinder,
 			Size = Vector3.new(1.15, 0.44, 0.44),
 			CFrame = bayCF * CFrame.new(2.1, 9.78, -2.05) * CFrame.Angles(0, math.rad(12), 0),
-			Color = Color3.fromRGB(240, 244, 248),
+			Color = Color3.fromRGB(216, 220, 226),
 			Material = Enum.Material.Fabric,
 			Parent = model,
 		})
 	end
 
-	-- 4. Chrome Hanging Rail & Hanging Numbered Jersey
 	makePart({
 		Name = "HangingRail",
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(7.8, 0.16, 0.16),
 		CFrame = bayCF * CFrame.new(0, 8.48, -1.80),
-		Color = chrome,
-		Material = Enum.Material.Metal,
+		Color = railGrey,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
 
 	local isGK = (squadNum == 1)
 	local jerseyColor = if isGK
-		then (if isBlue then Color3.fromRGB(208, 224, 42) else Color3.fromRGB(36, 40, 48))
+		then (if isBlue then Color3.fromRGB(184, 200, 48) else Color3.fromRGB(36, 40, 48))
 		else teamColor
 	local trimColor = if isGK
-		then (if isBlue then Color3.fromRGB(24, 30, 40) else Color3.fromRGB(242, 198, 46))
-		else Color3.fromRGB(246, 248, 252)
+		then (if isBlue then Color3.fromRGB(24, 30, 40) else Color3.fromRGB(208, 170, 52))
+		else Color3.fromRGB(224, 228, 234)
 	local numColor = if isGK and isBlue
 		then Color3.fromRGB(22, 26, 34)
-		else Color3.fromRGB(248, 250, 254)
+		else Color3.fromRGB(228, 232, 238)
 
 	buildHangingJersey(model, bayCF, squadNum, jerseyColor, trimColor, numColor, isGK)
 
-	-- 5. Built-In Cushioned Locker Bench (collidable) & Lower Shoe Rack
 	makePart({
 		Name = "BenchSeat",
 		Size = Vector3.new(8.2, 0.42, 4.4),
@@ -495,28 +469,25 @@ local function buildLockerBay(
 			Size = Vector3.new(0.42, 1.82, 4.15),
 			CFrame = bayCF * CFrame.new(side * 3.88, 0.91, -2.35),
 			Color = slateFrame,
-			Material = Enum.Material.Metal,
+			Material = Enum.Material.SmoothPlastic,
 			CanCollide = true,
 			CanQuery = true,
 			Parent = model,
 		})
 	end
 
-	-- Lower slatted boot rack beneath the bench
 	makePart({
 		Name = "BootRackShelf",
 		Size = Vector3.new(7.35, 0.14, 2.2),
 		CFrame = bayCF * CFrame.new(0, 0.28, -2.25),
 		Color = Color3.fromRGB(56, 62, 74),
-		Material = Enum.Material.Metal,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
 
-	-- 6. Pair of Sculpted Football Boots on the Lower Rack
 	local paletteIndex = ((squadNum + (if isBlue then 2 else 0) - 1) % #BOOT_PALETTES) + 1
 	buildBootPair(model, bayCF, -1.25, 0.35, -2.42, BOOT_PALETTES[paletteIndex])
 
-	-- Secondary sports gear under bench right side (shin guards / kit bag)
 	makePart({
 		Name = "KitDuffelBag",
 		Size = Vector3.new(1.85, 0.88, 1.20),
@@ -526,7 +497,6 @@ local function buildLockerBay(
 		Parent = model,
 	})
 
-	-- 7. Benchtop Details: Sports Water Bottle + Folded Towel (varied subtly per stall)
 	local bottleX = if squadNum % 2 == 0 then 2.85 else -2.85
 	makePart({
 		Name = "WaterBottleBody",
@@ -553,7 +523,7 @@ local function buildLockerBay(
 			Name = "BenchTowel",
 			Size = Vector3.new(1.45, 0.16, 1.15),
 			CFrame = bayCF * CFrame.new(towelX, 2.56, -2.75) * CFrame.Angles(0, math.rad(if isBlue then 6 else -6), 0),
-			Color = Color3.fromRGB(242, 244, 248),
+			Color = Color3.fromRGB(216, 220, 226),
 			Material = Enum.Material.Fabric,
 			Parent = model,
 		})
@@ -573,7 +543,6 @@ local function buildSidelineFlankProps(
 
 	local steel = Color3.fromRGB(32, 36, 44)
 
-	-- 1. Tactical Strategy Whiteboard on Easel (left side of bay)
 	local boardCF = bayCF * CFrame.new(-1.85, 0, -2.65) * CFrame.Angles(0, math.rad(10), 0)
 	for _, legX in { -2.1, 2.1 } do
 		makePart({
@@ -581,7 +550,7 @@ local function buildSidelineFlankProps(
 			Size = Vector3.new(0.24, 6.2, 0.24),
 			CFrame = boardCF * CFrame.new(legX, 3.1, 0),
 			Color = steel,
-			Material = Enum.Material.Metal,
+			Material = Enum.Material.SmoothPlastic,
 			CanCollide = true,
 			Parent = flankFolder,
 		})
@@ -590,7 +559,7 @@ local function buildSidelineFlankProps(
 			Size = Vector3.new(0.28, 0.22, 1.8),
 			CFrame = boardCF * CFrame.new(legX, 0.11, 0),
 			Color = steel,
-			Material = Enum.Material.Metal,
+			Material = Enum.Material.SmoothPlastic,
 			Parent = flankFolder,
 		})
 	end
@@ -599,8 +568,8 @@ local function buildSidelineFlankProps(
 		Name = "TacticalBoard",
 		Size = Vector3.new(4.6, 3.1, 0.24),
 		CFrame = boardCF * CFrame.new(0, 5.15, 0),
-		Color = Color3.fromRGB(232, 238, 246),
-		Material = Enum.Material.Metal,
+		Color = Color3.fromRGB(204, 210, 218),
+		Material = Enum.Material.SmoothPlastic,
 		CanCollide = true,
 		Parent = flankFolder,
 	})
@@ -609,7 +578,8 @@ local function buildSidelineFlankProps(
 	boardGui.Name = "TacticalPitchGui"
 	boardGui.Face = Enum.NormalId.Front
 	boardGui.CanvasSize = Vector2.new(460, 310)
-	boardGui.LightInfluence = 0.20
+	boardGui.LightInfluence = 0.78
+	boardGui.Brightness = 0.85
 	boardGui.Parent = boardPanel
 
 	local pitchBg = Instance.new("Frame")
@@ -620,15 +590,14 @@ local function buildSidelineFlankProps(
 	pitchBg.Parent = boardGui
 
 	local boardStroke = Instance.new("UIStroke")
-	boardStroke.Color = Color3.fromRGB(246, 248, 252)
+	boardStroke.Color = Color3.fromRGB(224, 228, 234)
 	boardStroke.Thickness = 3
 	boardStroke.Parent = pitchBg
 
-	-- Halfway line & tactical header
 	local halfLine = Instance.new("Frame")
 	halfLine.Size = UDim2.new(0, 3, 1, 0)
 	halfLine.Position = UDim2.new(0.5, -1, 0, 0)
-	halfLine.BackgroundColor3 = Color3.fromRGB(242, 246, 250)
+	halfLine.BackgroundColor3 = Color3.fromRGB(224, 228, 234)
 	halfLine.BorderSizePixel = 0
 	halfLine.Parent = pitchBg
 
@@ -638,11 +607,10 @@ local function buildSidelineFlankProps(
 	formLabel.BackgroundTransparency = 1
 	formLabel.Font = Enum.Font.GothamBlack
 	formLabel.Text = string.upper(teamName) .. "  4-3-3  GAMEPLAN"
-	formLabel.TextColor3 = Color3.fromRGB(248, 250, 254)
+	formLabel.TextColor3 = Color3.fromRGB(234, 238, 244)
 	formLabel.TextSize = 16
 	formLabel.Parent = pitchBg
 
-	-- Formation dots (1 GK + 4 DEF + 3 MID + 3 FWD)
 	local dots = {
 		{ 0.10, 0.50 },
 		{ 0.28, 0.20 }, { 0.25, 0.40 }, { 0.25, 0.60 }, { 0.28, 0.80 },
@@ -664,7 +632,6 @@ local function buildSidelineFlankProps(
 		dc.Parent = dot
 	end
 
-	-- 2. Matchday Football Rack holding 3 display balls (right side of bay)
 	local rackCF = bayCF * CFrame.new(2.2, 0, -2.2) * CFrame.Angles(0, math.rad(-8), 0)
 	for _, railX in { -0.82, 0.82 } do
 		makePart({
@@ -672,7 +639,7 @@ local function buildSidelineFlankProps(
 			Size = Vector3.new(0.18, 5.4, 0.18),
 			CFrame = rackCF * CFrame.new(railX, 2.7, 0),
 			Color = steel,
-			Material = Enum.Material.Metal,
+			Material = Enum.Material.SmoothPlastic,
 			CanCollide = true,
 			Parent = flankFolder,
 		})
@@ -682,7 +649,7 @@ local function buildSidelineFlankProps(
 		Size = Vector3.new(2.0, 0.20, 1.6),
 		CFrame = rackCF * CFrame.new(0, 0.10, 0),
 		Color = steel,
-		Material = Enum.Material.Metal,
+		Material = Enum.Material.SmoothPlastic,
 		Parent = flankFolder,
 	})
 	for tier = 1, 3 do
@@ -692,7 +659,7 @@ local function buildSidelineFlankProps(
 			Size = Vector3.new(1.75, 0.12, 1.1),
 			CFrame = rackCF * CFrame.new(0, yBall - 0.65, 0),
 			Color = steel,
-			Material = Enum.Material.Metal,
+			Material = Enum.Material.SmoothPlastic,
 			Parent = flankFolder,
 		})
 		makePart({
@@ -700,20 +667,19 @@ local function buildSidelineFlankProps(
 			Shape = Enum.PartType.Ball,
 			Size = Vector3.new(1.68, 1.68, 1.68),
 			CFrame = rackCF * CFrame.new(0, yBall, 0),
-			Color = Color3.fromRGB(246, 248, 252),
+			Color = Color3.fromRGB(222, 226, 232),
 			Material = Enum.Material.Leather,
 			Parent = flankFolder,
 		})
 	end
 
-	-- 3. Team Hydration Cooler & Stand (center-right)
 	local coolerCF = bayCF * CFrame.new(0.45, 0, -4.35)
 	makePart({
 		Name = "CoolerStand",
 		Size = Vector3.new(1.85, 2.1, 1.85),
 		CFrame = coolerCF * CFrame.new(0, 1.05, 0),
 		Color = steel,
-		Material = Enum.Material.Metal,
+		Material = Enum.Material.SmoothPlastic,
 		CanCollide = true,
 		Parent = flankFolder,
 	})
@@ -731,7 +697,7 @@ local function buildSidelineFlankProps(
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(0.26, 1.76, 1.76),
 		CFrame = coolerCF * CFrame.new(0, 4.40, 0) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(242, 245, 250),
+		Color = Color3.fromRGB(220, 224, 230),
 		Material = Enum.Material.SmoothPlastic,
 		Parent = flankFolder,
 	})
@@ -751,7 +717,6 @@ function LobbyPropsBuilder.build(
 	lockersFolder.Name = "LockersAndProps"
 	lockersFolder.Parent = lobbyRoot
 
-	-- Build Blue side numbered lockers 1–11 (curving cleanly from TV bay toward rear along +X)
 	local blueFolder = Instance.new("Folder")
 	blueFolder.Name = "BlueLockers"
 	blueFolder.Parent = lockersFolder
@@ -764,13 +729,11 @@ function LobbyPropsBuilder.build(
 		buildLockerBay(blueFolder, bayCF, "Blue", info.Number, info.Role, cfg.BlueColor, cfg.BlueAccent, true)
 	end
 
-	-- Build Red side numbered lockers 1–11 (mirror-symmetrical from TV bay toward rear along -X)
 	local redFolder = Instance.new("Folder")
 	redFolder.Name = "RedLockers"
 	redFolder.Parent = lockersFolder
 	local redCount = #redLockerIndices
 	for orderIdx = 1, redCount do
-		-- Walk from segment 28 down to 18 so #1 starts closest to the TV/Door bay on both halves
 		local segIdx = redLockerIndices[redCount - orderIdx + 1]
 		local info = SQUAD_ROLES[orderIdx]
 		if not info then
@@ -780,7 +743,6 @@ function LobbyPropsBuilder.build(
 		buildLockerBay(redFolder, bayCF, "Red", info.Number, info.Role, cfg.RedColor, cfg.RedAccent, false)
 	end
 
-	-- Build sideline tactical boards, football racks & hydration coolers in the open transition bays (2 = Blue, 29 = Red)
 	local blueFlankCF = makeBayCFrame(center, radius, segments, 2, 0.55)
 	buildSidelineFlankProps(lockersFolder, blueFlankCF, "Blue", cfg.BlueColor, cfg.BlueAccent)
 

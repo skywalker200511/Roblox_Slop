@@ -5,9 +5,12 @@
 --   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
 --   ReplayController (cinematic 3D goal replays + 75% skip voting),
 --   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
+-- - Switches Lighting cleanly between matte indoor dressing room lighting (zero
+--   specular/outdoor sky glow on the player) and daylight stadium lighting on pitch
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
 --   and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
 
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -76,6 +79,37 @@ local playerController = PlayerController.new({
 }, cameraController, hudController)
 
 local _ = matchSummaryController
+
+-- Keep character & surfaces completely matte inside the enclosed dressing room,
+-- and restore full daylight stadium lighting when out on the pitch.
+local lastLightingLobbyMode: boolean? = nil
+local function syncEnvironmentLighting()
+	local char = localPlayer.Character
+	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+	local inLobby = (localPlayer:GetAttribute("InLobby") == true)
+		or (root ~= nil and root.Position.Y >= 60)
+
+	if inLobby == lastLightingLobbyMode then
+		return
+	end
+	lastLightingLobbyMode = inLobby
+
+	if inLobby then
+		Lighting.Brightness = 0.85
+		Lighting.Ambient = Color3.fromRGB(78, 82, 90)
+		Lighting.OutdoorAmbient = Color3.fromRGB(64, 68, 76)
+		Lighting.EnvironmentDiffuseScale = 0.15
+		Lighting.EnvironmentSpecularScale = 0
+		Lighting.ExposureCompensation = -0.10
+	else
+		Lighting.Brightness = 2.4
+		Lighting.Ambient = Color3.fromRGB(118, 134, 152)
+		Lighting.OutdoorAmbient = Color3.fromRGB(136, 154, 174)
+		Lighting.EnvironmentDiffuseScale = 0.80
+		Lighting.EnvironmentSpecularScale = 0.38
+		Lighting.ExposureCompensation = 0.04
+	end
+end
 
 -- Unified rig animator map covering LocalPlayer, all remote Players, and both Goalkeepers
 local rigAnimators: { [Model]: any } = {}
@@ -155,6 +189,7 @@ local function syncTrackedRigs()
 end
 
 syncTrackedRigs()
+syncEnvironmentLighting()
 local lastRigScan = os.clock()
 
 remotes.ScoreUpdate.OnClientEvent:Connect(function(
@@ -210,6 +245,8 @@ RunService.RenderStepped:Connect(function(dt: number)
 		lastRigScan = now
 		syncTrackedRigs()
 	end
+
+	syncEnvironmentLighting()
 
 	local realBall = Workspace:FindFirstChild("Football") :: BasePart?
 	local activeNetBall = replayController:getReplayBall() or realBall
