@@ -3,11 +3,12 @@
 -- deliberate turning & acceleration, subtle clumsiness on sharp direction cuts,
 -- stamina/sprint, zero-lag leading-foot ball possession with smooth Chest & Knee
 -- cushion drops, quick LMB tap in-stride knock-on push touches, Q/E curve
--- toggles, LMB+RMB Power Shot with heavy follow-through & camera shake,
--- loose-ball shot/volley pre-loading with W ball-homing, off-ball tackles,
--- speed-scaled Flick-Up (Space on-ball) / vertical Jump (Space off-ball),
--- directional kickoff facing for both halves, and clean freeze during Halftime,
--- Fulltime, and Goal Replays while keeping Lobby movement unrestricted.
+-- toggles, LMB+RMB Power Shot (20s reuse cooldown) with heavy follow-through &
+-- camera shake, loose-ball shot/volley pre-loading with W ball-homing, off-ball
+-- tackles (3s Slide Tackle cooldown, 1.5s Standing Poke cooldown), speed-scaled
+-- Flick-Up (Space on-ball) / vertical Jump (Space off-ball), directional kickoff
+-- facing for both halves, and clean freeze during Halftime, Fulltime, and Goal
+-- Replays while keeping Lobby movement unrestricted.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -163,6 +164,9 @@ function PlayerController.new(remotes: {
 	self.State = "Free"
 	self.StateEndTime = 0
 	self.ActionCooldownUntil = 0
+	self.PowerShotReadyAt = 0
+	self.StandingTackleReadyAt = 0
+	self.SlideTackleReadyAt = 0
 	self.SlideDir = Vector3.new(0, 0, -1)
 	self.LaunchStartTime = 0
 	self.LastSlideFleckTime = 0
@@ -211,6 +215,12 @@ function PlayerController:_isPitchFrozen(): boolean
 	return workspace:GetAttribute("MatchFrozen") == true or workspace:GetAttribute("ReplayPlaying") == true
 end
 
+function PlayerController:resetAbilityCooldowns()
+	self.PowerShotReadyAt = 0
+	self.StandingTackleReadyAt = 0
+	self.SlideTackleReadyAt = 0
+end
+
 function PlayerController:setCharacter(character: Model?)
 	self.Character = character
 	if not character then
@@ -221,6 +231,7 @@ function PlayerController:setCharacter(character: Model?)
 
 	self.Humanoid = character:WaitForChild("Humanoid") :: Humanoid
 	self.Root = character:WaitForChild("HumanoidRootPart") :: BasePart
+	self:resetAbilityCooldowns()
 	self:resetLocalState()
 end
 
@@ -599,6 +610,9 @@ function PlayerController:_triggerStandingTackle(now: number)
 	if not self.Root or self:_isInLobby() or self:_isPitchFrozen() then
 		return
 	end
+	if now < self.StandingTackleReadyAt then
+		return
+	end
 	local cfg = Config.Actions.StandingTackle
 	local moveDir = self:_getMoveInput()
 	local tackleDir = if moveDir.Magnitude > 0.1 then moveDir else self.CameraController:getPlanarForward()
@@ -614,6 +628,7 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self.State = "Action"
 	self.StateEndTime = now + cfg.ActiveTime + cfg.RecoveryTime
 	self.ActionCooldownUntil = self.StateEndTime
+	self.StandingTackleReadyAt = now + (cfg.Cooldown or 1.5)
 	self.CurrentVel = tackleDir * cfg.LungeSpeed
 	self:_setAnim("StandingTackle", 0)
 	self:_emitFootVFX("GrassFlecks", 8)
@@ -623,6 +638,11 @@ end
 function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, curveSign: number, isPower: boolean, now: number): boolean
 	if not self.Root or self:_isInLobby() or self:_isPitchFrozen() then
 		return false
+	end
+
+	-- Enforce 20s Power Shot reuse cooldown (smoothly falls back to normal/curve shot)
+	if isPower and now < self.PowerShotReadyAt then
+		isPower = false
 	end
 
 	local camAimDir = self.CameraController:getAimDirection()
@@ -759,6 +779,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		self.State = "Action"
 		self.StateEndTime = now + 0.46
 		self.ActionCooldownUntil = now + Config.Actions.PowerShot.Cooldown
+		self.PowerShotReadyAt = now + (Config.Actions.PowerShot.ReuseCooldown or 20.0)
 		self.CurrentVel = flatAim * 11
 		self.CameraController:triggerShake(0.42, 0.28)
 		self:_setAnim("PowerShot", 0)
@@ -827,7 +848,7 @@ function PlayerController:_releaseShot()
 			self.PendingFirstTimeShot = {
 				ChargeAlpha = chargeAlpha,
 				CurveSign = curveSign,
-				IsPower = isPower,
+				IsPower = isPower and (now >= self.PowerShotReadyAt),
 				ExpiresAt = now + (Config.Actions.FirstTimeQueueWindow or 1.15),
 			}
 		end
@@ -991,7 +1012,7 @@ function PlayerController:_bindInputs()
 		if InputConfig.matchesInput("PowerShotMod", input) then
 			self.RmbDown = true
 			self.LastRmbDownTime = now
-			if self.State == "Free" and self.IsChargingShot then
+			if self.State == "Free" and self.IsChargingShot and now >= self.PowerShotReadyAt then
 				self.IsPowerShot = true
 			end
 			return
@@ -1009,7 +1030,8 @@ function PlayerController:_bindInputs()
 			if now < self.ActionCooldownUntil then
 				return
 			end
-			local isPowerChord = self.RmbDown or ((now - self.LastRmbDownTime) <= 0.16)
+			local isPowerChord = (self.RmbDown or ((now - self.LastRmbDownTime) <= 0.16))
+				and (now >= self.PowerShotReadyAt)
 			if hasBall then
 				self.IsChargingShot = true
 				self.IsPreloadingLoose = false
@@ -1036,7 +1058,7 @@ function PlayerController:_bindInputs()
 		end
 
 		if InputConfig.matchesInput("StandingTackle", input) then
-			if hasBall or now < self.ActionCooldownUntil then
+			if hasBall or now < self.ActionCooldownUntil or now < self.StandingTackleReadyAt then
 				return
 			end
 			self:_triggerStandingTackle(now)
@@ -1044,7 +1066,7 @@ function PlayerController:_bindInputs()
 		end
 
 		if InputConfig.matchesInput("SlideTackle", input) then
-			if hasBall or now < self.ActionCooldownUntil then
+			if hasBall or now < self.ActionCooldownUntil or now < self.SlideTackleReadyAt then
 				return
 			end
 			local cfg = Config.Actions.SlideTackle
@@ -1062,6 +1084,7 @@ function PlayerController:_bindInputs()
 			self:_hideTracer()
 			self.State = "Slide"
 			self.StateEndTime = now + cfg.SlideDuration
+			self.SlideTackleReadyAt = now + (cfg.Cooldown or 3.0)
 			self.LastSlideFleckTime = now
 			self:_setAnim("SlideTackle", 0)
 			self:_emitFootVFX("GrassFlecks", 14)
@@ -1249,7 +1272,12 @@ function PlayerController:update(dt: number)
 
 	local inLobby = self:_isInLobby()
 	local pitchFrozen = self:_isPitchFrozen()
+	local matchPhase = (workspace:GetAttribute("MatchPhase") :: string?) or ""
 	local baseGroundY = if inLobby then ((Config.Lobby.Center.Y or 120) + STANDING_GROUND_Y) else STANDING_GROUND_Y
+
+	if inLobby or matchPhase == "Halftime" or matchPhase == "Fulltime" or matchPhase == "Waiting" then
+		self:resetAbilityCooldowns()
+	end
 
 	if inLobby or pitchFrozen then
 		self.IsChargingShot = false
@@ -1569,6 +1597,10 @@ function PlayerController:update(dt: number)
 	end
 
 	local aerialOption = if (self.State == "Free" and not inLobby) then self:_getAerialOption(ball) else nil
+	local powerRemain = math.max(0, self.PowerShotReadyAt - now)
+	local slideRemain = math.max(0, self.SlideTackleReadyAt - now)
+	local pokeRemain = math.max(0, self.StandingTackleReadyAt - now)
+
 	self.HUD:updateMeters(
 		self.Stamina / Config.Movement.MaxStamina,
 		isExhausted,
@@ -1576,7 +1608,10 @@ function PlayerController:update(dt: number)
 		curveSign ~= 0,
 		self.IsPowerShot,
 		aerialOption,
-		hasBall
+		hasBall,
+		powerRemain,
+		slideRemain,
+		pokeRemain
 	)
 
 	if ball and not inLobby then

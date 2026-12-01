@@ -4,7 +4,8 @@
 -- 5-minute 2-half match & skippable goal replay rules, calmer movement &
 -- dribbling, time-scaled ball physics, speed-scaled flick-ups, quick-tap
 -- knock-on push touches, loose-ball shot/volley pre-loading with W ball-homing,
--- tackles, and dual Goalkeeper AI.
+-- balanced action cooldowns (20s Power Shot, 3s Slide Tackle, 1.5s Poke), and
+-- dual Goalkeeper AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -186,6 +187,7 @@ local Config = {
 			SpinAmount = 12,
 			CounterAimOffset = 0.06,
 			Cooldown = 0.50,
+			ReuseCooldown = 20.0, -- 1 Power Shot every 20 seconds
 		},
 
 		-- Speed-scaled flick-up with stronger horizontal speed so the ball stays well ahead of the player
@@ -239,6 +241,7 @@ local Config = {
 			LungeSpeed = 18.5,
 			ActiveTime = 0.20,
 			RecoveryTime = 0.32,
+			Cooldown = 1.5, -- 1.5s cooldown on Standing Tackle / Poke
 		},
 
 		SlideTackle = {
@@ -250,6 +253,7 @@ local Config = {
 			SlideDuration = 0.46,
 			FallDuration = 0.30,
 			StandUpDuration = 0.42,
+			Cooldown = 3.0, -- 3.0s cooldown on Slide Tackle
 		},
 
 		Launch = {

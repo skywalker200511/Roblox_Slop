@@ -3,7 +3,8 @@
 -- - Broadcast-style top-center Scoreboard (RED [score] - [score] BLUE | 1ST/2ND clock)
 -- - Compact top-right "EXIT TO LOBBY" button during active match play
 -- - Sleek bottom-center meters (Stamina, Shot Charge, Curve active indicator,
---   Power Shot indicator, and contextual Volley / Bicycle indicator)
+--   Power Shot indicator with live 20s cooldown timer, contextual Volley /
+--   Bicycle badge, and compact Slide Tackle / Poke cooldown pills)
 -- - Auto-hides cleanly in the Lobby, during Goal Replays, and during Halftime/Fulltime screens
 -- - Collapsible Controls Guide (toggleable via H or click)
 
@@ -31,6 +32,8 @@ local THEME = {
 	ChargeHigh = Color3.fromRGB(255, 76, 54),
 	Curve = Color3.fromRGB(116, 178, 255),
 	Power = Color3.fromRGB(255, 148, 52),
+	CooldownBg = Color3.fromRGB(40, 24, 28),
+	CooldownText = Color3.fromRGB(238, 134, 124),
 	Volley = Color3.fromRGB(250, 204, 72),
 	Bicycle = Color3.fromRGB(248, 118, 62),
 	Goal = Color3.fromRGB(255, 214, 78),
@@ -303,8 +306,8 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 
 	local powerBadge = Instance.new("TextLabel")
 	powerBadge.Name = "PowerBadge"
-	powerBadge.Size = UDim2.new(0, 94, 0, 16)
-	powerBadge.Position = UDim2.new(1, -106, 0, 8)
+	powerBadge.Size = UDim2.new(0, 96, 0, 16)
+	powerBadge.Position = UDim2.new(1, -108, 0, 8)
 	powerBadge.BackgroundColor3 = THEME.Panel
 	powerBadge.BorderSizePixel = 0
 	powerBadge.Font = Enum.Font.GothamBold
@@ -314,10 +317,48 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	powerBadge.Parent = meterCluster
 	Instance.new("UICorner", powerBadge).CornerRadius = UDim.new(0, 5)
 
+	-- Compact cooldown pills for Slide Tackle (3s) & Poke (1.5s), visible only while cooling down
+	local tackleCooldownRow = Instance.new("Frame")
+	tackleCooldownRow.Name = "TackleCooldownRow"
+	tackleCooldownRow.Size = UDim2.new(0, 220, 0, 22)
+	tackleCooldownRow.Position = UDim2.new(0.5, -110, 1, -100)
+	tackleCooldownRow.BackgroundTransparency = 1
+	tackleCooldownRow.Parent = gui
+
+	local cdLayout = Instance.new("UIListLayout")
+	cdLayout.FillDirection = Enum.FillDirection.Horizontal
+	cdLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	cdLayout.Padding = UDim.new(0, 8)
+	cdLayout.Parent = tackleCooldownRow
+
+	local function makeCooldownPill(name: string): TextLabel
+		local pill = Instance.new("TextLabel")
+		pill.Name = name
+		pill.Size = UDim2.new(0, 98, 0, 20)
+		pill.BackgroundColor3 = THEME.Bg
+		pill.BackgroundTransparency = 0.12
+		pill.BorderSizePixel = 0
+		pill.Font = Enum.Font.GothamBold
+		pill.Text = ""
+		pill.TextColor3 = THEME.CooldownText
+		pill.TextSize = 10
+		pill.Visible = false
+		pill.Parent = tackleCooldownRow
+		Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 6)
+		local st = Instance.new("UIStroke")
+		st.Color = Color3.fromRGB(98, 56, 62)
+		st.Thickness = 1.2
+		st.Parent = pill
+		return pill
+	end
+
+	local slideCooldownPill = makeCooldownPill("SlideCooldownPill")
+	local pokeCooldownPill = makeCooldownPill("PokeCooldownPill")
+
 	local airBadge = Instance.new("TextLabel")
 	airBadge.Name = "AirBadge"
 	airBadge.Size = UDim2.new(0, 180, 0, 24)
-	airBadge.Position = UDim2.new(0.5, -90, 1, -104)
+	airBadge.Position = UDim2.new(0.5, -90, 1, -126)
 	airBadge.BackgroundColor3 = THEME.Bg
 	airBadge.BackgroundTransparency = 0.12
 	airBadge.BorderSizePixel = 0
@@ -423,6 +464,8 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.ChargeFill = chargeFill
 	self.CurveBadge = curveBadge
 	self.PowerBadge = powerBadge
+	self.SlideCooldownPill = slideCooldownPill
+	self.PokeCooldownPill = pokeCooldownPill
 	self.AirBadge = airBadge
 	self.AirStroke = airStroke
 	self.HelpContainer = helpContainer
@@ -461,6 +504,8 @@ function HUDController:_syncVisibility()
 	self.MeterCluster.Visible = not hideHUD
 	if hideHUD then
 		self.AirBadge.Visible = false
+		self.SlideCooldownPill.Visible = false
+		self.PokeCooldownPill.Visible = false
 		if self:_isInLobby() or workspace:GetAttribute("ReplayPlaying") == true then
 			self.BannerFrame.Visible = false
 		end
@@ -527,11 +572,16 @@ function HUDController:updateMeters(
 	curveActive: boolean,
 	powerActive: boolean,
 	aerialOption: string?,
-	_hasBall: boolean
+	_hasBall: boolean,
+	powerCooldownRemain: number?,
+	slideCooldownRemain: number?,
+	pokeCooldownRemain: number?
 )
 	if self:_shouldHideMatchHUD() then
 		self.MeterCluster.Visible = false
 		self.AirBadge.Visible = false
+		self.SlideCooldownPill.Visible = false
+		self.PokeCooldownPill.Visible = false
 		return
 	end
 
@@ -563,12 +613,35 @@ function HUDController:updateMeters(
 		self.CurveBadge.BackgroundColor3 = THEME.Panel
 	end
 
-	if powerActive then
+	local pRemain = powerCooldownRemain or 0
+	if pRemain > 0.05 then
+		self.PowerBadge.BackgroundColor3 = THEME.CooldownBg
+		self.PowerBadge.TextColor3 = THEME.CooldownText
+		self.PowerBadge.Text = string.format("POWER: %ds", math.ceil(pRemain))
+	elseif powerActive then
 		self.PowerBadge.BackgroundColor3 = Color3.fromRGB(68, 38, 18)
 		self.PowerBadge.TextColor3 = THEME.Power
+		self.PowerBadge.Text = "POWER SHOT"
 	else
 		self.PowerBadge.BackgroundColor3 = THEME.Panel
 		self.PowerBadge.TextColor3 = THEME.Muted
+		self.PowerBadge.Text = "POWER READY"
+	end
+
+	local sRemain = slideCooldownRemain or 0
+	if sRemain > 0.05 then
+		self.SlideCooldownPill.Text = string.format("TACKLE %.1fs", sRemain)
+		self.SlideCooldownPill.Visible = true
+	else
+		self.SlideCooldownPill.Visible = false
+	end
+
+	local kRemain = pokeCooldownRemain or 0
+	if kRemain > 0.05 then
+		self.PokeCooldownPill.Text = string.format("POKE %.1fs", kRemain)
+		self.PokeCooldownPill.Visible = true
+	else
+		self.PokeCooldownPill.Visible = false
 	end
 
 	if aerialOption == "BicycleKick" then

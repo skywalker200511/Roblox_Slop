@@ -7,6 +7,8 @@
 -- 3. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
 --    5s halftime stats/ratings screen, fulltime stats/ratings + Exit to Lobby)
 -- 4. Runs the 20Hz Goal Replay recorder + 75% player skip voting system
+-- 5. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
+--    1.5s Standing Tackle / Poke)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -56,6 +58,42 @@ local lobbyRefs = LobbyBuilder.build()
 
 local matchManager = MatchManager.new(MatchStateRemote)
 local replayManager = ReplayManager.new(ReplayRemote)
+
+type PlayerCooldowns = {
+	powerShotReadyAt: number,
+	standingTackleReadyAt: number,
+	slideTackleReadyAt: number,
+}
+
+local playerCooldowns: { [Player]: PlayerCooldowns } = {}
+
+local function getCooldowns(player: Player): PlayerCooldowns
+	local cd = playerCooldowns[player]
+	if not cd then
+		cd = {
+			powerShotReadyAt = 0,
+			standingTackleReadyAt = 0,
+			slideTackleReadyAt = 0,
+		}
+		playerCooldowns[player] = cd
+	end
+	return cd
+end
+
+local function resetPlayerCooldowns(player: Player)
+	local cd = getCooldowns(player)
+	cd.powerShotReadyAt = 0
+	cd.standingTackleReadyAt = 0
+	cd.slideTackleReadyAt = 0
+end
+
+local function resetAllCooldowns()
+	for _, cd in playerCooldowns do
+		cd.powerShotReadyAt = 0
+		cd.standingTackleReadyAt = 0
+		cd.slideTackleReadyAt = 0
+	end
+end
 
 local JERSEY_PART_NAMES: { [string]: boolean } = {
 	JerseyChestUpper = true,
@@ -320,6 +358,7 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 	end
 
 	local st = matchManager:ensurePlayer(player)
+	resetPlayerCooldowns(player)
 	local idx = slotIndex or #Players:GetPlayers()
 	local spawnCF = if st.Team == "Red" or st.Team == "Blue"
 		then getPitchSpawnCF(player, st.Team)
@@ -349,6 +388,7 @@ end
 
 local function enterMatchOnTeam(player: Player, teamSide: string)
 	matchManager:setPlayerTeam(player, teamSide)
+	resetPlayerCooldowns(player)
 	activeSlides[player] = nil
 
 	local spawnCF = getPitchSpawnCF(player, teamSide)
@@ -376,6 +416,7 @@ local function exitMatchToLobby(player: Player)
 	end
 	activeSlides[player] = nil
 	matchManager:setPlayerTeam(player, "Lobby")
+	resetPlayerCooldowns(player)
 
 	local lobbyCF = getLobbySpawnCF(#Players:GetPlayers())
 	local char = player.Character
@@ -429,6 +470,7 @@ Players.PlayerRemoving:Connect(function(player: Player)
 		ballController.PrevTouchPlayer = nil
 	end
 	activeSlides[player] = nil
+	playerCooldowns[player] = nil
 	matchManager:removePlayer(player)
 	task.defer(function()
 		replayManager:handleVoterPoolChange(getActivePitchPlayers())
@@ -500,6 +542,8 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		return
 	end
 
+	local now = os.clock()
+	local cd = getCooldowns(player)
 	local aimDir = if typeof(data.aimDir) == "Vector3" and data.aimDir.Magnitude > 0.001
 		then data.aimDir.Unit
 		else root.CFrame.LookVector
@@ -516,12 +560,22 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 
 		local curveSign = if typeof(data.curveSign) == "number" then math.clamp(math.round(data.curveSign), -1, 1) else 0
 		local isPowerShot = data.isPowerShot == true
+		if isPowerShot and now < (cd.powerShotReadyAt - 0.12) then
+			-- Authoritative 20s Power Shot limit: downgrade to normal/curve shot if still cooling down
+			isPowerShot = false
+		end
+
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
 		local pressTime = if typeof(data.pressTime) == "number" then data.pressTime else nil
 		local ok, kickType = ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin, carryVel, pressTime)
-		if ok and kickType ~= "KnockOn" then
-			matchManager:recordShot(player)
+		if ok then
+			if kickType == "PowerShot" then
+				cd.powerShotReadyAt = now + (Config.Actions.PowerShot.ReuseCooldown or 20.0)
+			end
+			if kickType ~= "KnockOn" then
+				matchManager:recordShot(player)
+			end
 		end
 	elseif actionName == "FlickUp" then
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
@@ -534,18 +588,20 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 			ballController:performDribbleMoveTouch(player, root, aimDir, sideSign)
 		end
 	elseif actionName == "StandingTackle" then
-		if ballController.Owner == player then
+		if ballController.Owner == player or now < (cd.standingTackleReadyAt - 0.08) then
 			return
 		end
+		cd.standingTackleReadyAt = now + (Config.Actions.StandingTackle.Cooldown or 1.5)
 		if ballController:performStandingTackle(player, root, aimDir) then
 			matchManager:recordTackle(player)
 		end
 	elseif actionName == "SlideTackle" then
-		if ballController.Owner == player then
+		if ballController.Owner == player or now < (cd.slideTackleReadyAt - 0.08) then
 			return
 		end
+		cd.slideTackleReadyAt = now + (Config.Actions.SlideTackle.Cooldown or 3.0)
 		activeSlides[player] = {
-			endTime = os.clock() + Config.Actions.SlideTackle.SlideDuration,
+			endTime = now + Config.Actions.SlideTackle.SlideDuration,
 			dir = aimDir,
 			hitBall = false,
 		}
@@ -572,12 +628,15 @@ RunService.Heartbeat:Connect(function(dt: number)
 			table.clear(activeSlides)
 		end,
 		onStartHalf = function()
+			resetAllCooldowns()
 			resetPitchForKickoff(false)
 		end,
 		onSwapSidesAndStartSecondHalf = function()
+			resetAllCooldowns()
 			resetPitchForKickoff(false)
 		end,
 		onNextMatchReset = function()
+			resetAllCooldowns()
 			resetPitchForKickoff(false)
 		end,
 	})
