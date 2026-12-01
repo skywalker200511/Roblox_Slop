@@ -1,16 +1,16 @@
 --!strict
 -- Client 2D HUD & Controls Guide:
--- - Compact top-center Scoreboard ("HOME - AWAY" + match clock) when in match
--- - Compact top-right "EXIT TO LOBBY" button during active match play so
---   players can return to the dressing room lobby anytime
+-- - Broadcast-style top-center Scoreboard (RED [score] - [score] BLUE | 1ST/2ND clock)
+-- - Compact top-right "EXIT TO LOBBY" button during active match play
 -- - Sleek bottom-center meters (Stamina, Shot Charge, Curve active indicator,
 --   Power Shot indicator, and contextual Volley / Bicycle indicator)
+-- - Auto-hides cleanly in the Lobby, during Goal Replays, and during Halftime/Fulltime screens
 -- - Collapsible Controls Guide (toggleable via H or click)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
 
+local Config = require(ReplicatedStorage.Shared.Config)
 local InputConfig = require(ReplicatedStorage.Shared.InputConfig)
 
 local HUDController = {}
@@ -58,13 +58,13 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.Parent = playerGui
 
-	-- Top-center Scoreboard
+	-- Top-center Broadcast Scoreboard (RED 0 - 0 BLUE | 1ST 2:30)
 	local scoreFrame = Instance.new("Frame")
 	scoreFrame.Name = "Scoreboard"
-	scoreFrame.Size = UDim2.new(0, 236, 0, 44)
-	scoreFrame.Position = UDim2.new(0.5, -118, 0, 12)
+	scoreFrame.Size = UDim2.new(0, 344, 0, 46)
+	scoreFrame.Position = UDim2.new(0.5, -172, 0, 12)
 	scoreFrame.BackgroundColor3 = THEME.Bg
-	scoreFrame.BackgroundTransparency = 0.16
+	scoreFrame.BackgroundTransparency = 0.14
 	scoreFrame.BorderSizePixel = 0
 	scoreFrame.Parent = gui
 
@@ -77,28 +77,94 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	scoreStroke.Thickness = 1.5
 	scoreStroke.Parent = scoreFrame
 
-	local scoreText = Instance.new("TextLabel")
-	scoreText.Name = "ScoreText"
-	scoreText.Size = UDim2.new(0.62, 0, 1, 0)
-	scoreText.Position = UDim2.new(0, 10, 0, 0)
-	scoreText.BackgroundTransparency = 1
-	scoreText.Font = Enum.Font.GothamBlack
-	scoreText.Text = "0  -  0"
-	scoreText.TextColor3 = THEME.Text
-	scoreText.TextSize = 18
-	scoreText.TextXAlignment = Enum.TextXAlignment.Left
-	scoreText.Parent = scoreFrame
+	local redBadge = Instance.new("TextLabel")
+	redBadge.Name = "RedBadge"
+	redBadge.Size = UDim2.new(0, 52, 0, 28)
+	redBadge.Position = UDim2.new(0, 10, 0.5, -14)
+	redBadge.BackgroundColor3 = Config.Lobby.RedColor
+	redBadge.BorderSizePixel = 0
+	redBadge.Font = Enum.Font.GothamBlack
+	redBadge.Text = "RED"
+	redBadge.TextColor3 = Color3.fromRGB(255, 255, 255)
+	redBadge.TextSize = 13
+	redBadge.Parent = scoreFrame
+	Instance.new("UICorner", redBadge).CornerRadius = UDim.new(0, 6)
+
+	local redScoreLbl = Instance.new("TextLabel")
+	redScoreLbl.Name = "RedScore"
+	redScoreLbl.Size = UDim2.new(0, 28, 1, 0)
+	redScoreLbl.Position = UDim2.new(0, 66, 0, 0)
+	redScoreLbl.BackgroundTransparency = 1
+	redScoreLbl.Font = Enum.Font.GothamBlack
+	redScoreLbl.Text = "0"
+	redScoreLbl.TextColor3 = THEME.Text
+	redScoreLbl.TextSize = 20
+	redScoreLbl.Parent = scoreFrame
+
+	local dashLbl = Instance.new("TextLabel")
+	dashLbl.Size = UDim2.new(0, 14, 1, 0)
+	dashLbl.Position = UDim2.new(0, 94, 0, 0)
+	dashLbl.BackgroundTransparency = 1
+	dashLbl.Font = Enum.Font.GothamBold
+	dashLbl.Text = "-"
+	dashLbl.TextColor3 = THEME.Muted
+	dashLbl.TextSize = 18
+	dashLbl.Parent = scoreFrame
+
+	local blueScoreLbl = Instance.new("TextLabel")
+	blueScoreLbl.Name = "BlueScore"
+	blueScoreLbl.Size = UDim2.new(0, 28, 1, 0)
+	blueScoreLbl.Position = UDim2.new(0, 108, 0, 0)
+	blueScoreLbl.BackgroundTransparency = 1
+	blueScoreLbl.Font = Enum.Font.GothamBlack
+	blueScoreLbl.Text = "0"
+	blueScoreLbl.TextColor3 = THEME.Text
+	blueScoreLbl.TextSize = 20
+	blueScoreLbl.Parent = scoreFrame
+
+	local blueBadge = Instance.new("TextLabel")
+	blueBadge.Name = "BlueBadge"
+	blueBadge.Size = UDim2.new(0, 56, 0, 28)
+	blueBadge.Position = UDim2.new(0, 140, 0.5, -14)
+	blueBadge.BackgroundColor3 = Config.Lobby.BlueColor
+	blueBadge.BorderSizePixel = 0
+	blueBadge.Font = Enum.Font.GothamBlack
+	blueBadge.Text = "BLUE"
+	blueBadge.TextColor3 = Color3.fromRGB(255, 255, 255)
+	blueBadge.TextSize = 13
+	blueBadge.Parent = scoreFrame
+	Instance.new("UICorner", blueBadge).CornerRadius = UDim.new(0, 6)
+
+	local divider = Instance.new("Frame")
+	divider.Size = UDim2.new(0, 1, 0, 26)
+	divider.Position = UDim2.new(0, 206, 0.5, -13)
+	divider.BackgroundColor3 = THEME.Stroke
+	divider.BorderSizePixel = 0
+	divider.Parent = scoreFrame
+
+	local halfBadge = Instance.new("TextLabel")
+	halfBadge.Name = "HalfBadge"
+	halfBadge.Size = UDim2.new(0, 48, 0, 24)
+	halfBadge.Position = UDim2.new(0, 216, 0.5, -12)
+	halfBadge.BackgroundColor3 = THEME.Panel
+	halfBadge.BorderSizePixel = 0
+	halfBadge.Font = Enum.Font.GothamBlack
+	halfBadge.Text = "1ST"
+	halfBadge.TextColor3 = THEME.Goal
+	halfBadge.TextSize = 12
+	halfBadge.Parent = scoreFrame
+	Instance.new("UICorner", halfBadge).CornerRadius = UDim.new(0, 6)
 
 	local timerText = Instance.new("TextLabel")
 	timerText.Name = "TimerText"
-	timerText.Size = UDim2.new(0.32, 0, 1, 0)
-	timerText.Position = UDim2.new(0.66, 0, 0, 0)
+	timerText.Size = UDim2.new(0, 68, 1, 0)
+	timerText.Position = UDim2.new(0, 268, 0, 0)
 	timerText.BackgroundTransparency = 1
-	timerText.Font = Enum.Font.GothamBold
-	timerText.Text = "00:00"
-	timerText.TextColor3 = THEME.Muted
-	timerText.TextSize = 14
-	timerText.TextXAlignment = Enum.TextXAlignment.Right
+	timerText.Font = Enum.Font.GothamBlack
+	timerText.Text = "2:30"
+	timerText.TextColor3 = THEME.Text
+	timerText.TextSize = 17
+	timerText.TextXAlignment = Enum.TextXAlignment.Center
 	timerText.Parent = scoreFrame
 
 	-- Top-right Exit to Lobby button (shown while playing a match)
@@ -135,8 +201,8 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	-- Goal celebration banner (only shown on GOAL!)
 	local bannerFrame = Instance.new("Frame")
 	bannerFrame.Name = "Banner"
-	bannerFrame.Size = UDim2.new(0, 310, 0, 46)
-	bannerFrame.Position = UDim2.new(0.5, -155, 0, 66)
+	bannerFrame.Size = UDim2.new(0, 340, 0, 50)
+	bannerFrame.Position = UDim2.new(0.5, -170, 0, 68)
 	bannerFrame.BackgroundColor3 = THEME.Bg
 	bannerFrame.BackgroundTransparency = 0.12
 	bannerFrame.BorderSizePixel = 0
@@ -159,7 +225,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	bannerLabel.Font = Enum.Font.GothamBlack
 	bannerLabel.Text = "GOAL!"
 	bannerLabel.TextColor3 = THEME.Goal
-	bannerLabel.TextSize = 17
+	bannerLabel.TextSize = 22
 	bannerLabel.Parent = bannerFrame
 
 	-- Bottom-center Stamina, Power & Mode cluster
@@ -248,7 +314,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	powerBadge.Parent = meterCluster
 	Instance.new("UICorner", powerBadge).CornerRadius = UDim.new(0, 5)
 
-	-- Contextual Volley / Bicycle badge just above the bottom meter cluster
 	local airBadge = Instance.new("TextLabel")
 	airBadge.Name = "AirBadge"
 	airBadge.Size = UDim2.new(0, 180, 0, 24)
@@ -268,7 +333,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	airStroke.Thickness = 1.5
 	airStroke.Parent = airBadge
 
-	-- Collapsible Controls Guide (left side, toggled with H or header button)
+	-- Collapsible Controls Guide (left side, toggled with H or click)
 	local helpContainer = Instance.new("Frame")
 	helpContainer.Name = "ControlsGuide"
 	helpContainer.Size = UDim2.new(0, 232, 0, 24)
@@ -346,7 +411,9 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.Gui = gui
 	self.Player = player
 	self.ScoreFrame = scoreFrame
-	self.ScoreText = scoreText
+	self.RedScoreLabel = redScoreLbl
+	self.BlueScoreLabel = blueScoreLbl
+	self.HalfBadge = halfBadge
 	self.TimerText = timerText
 	self.ExitButton = exitBtn
 	self.BannerFrame = bannerFrame
@@ -369,7 +436,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 		self:toggleHelp()
 	end)
 
-	self:_syncLobbyVisibility()
+	self:_syncVisibility()
 	return self
 end
 
@@ -380,14 +447,23 @@ function HUDController:_isInLobby(): boolean
 	return false
 end
 
-function HUDController:_syncLobbyVisibility()
-	local inLobby = self:_isInLobby()
-	self.ScoreFrame.Visible = not inLobby
-	self.ExitButton.Visible = not inLobby
-	self.MeterCluster.Visible = not inLobby
-	if inLobby then
+function HUDController:_shouldHideMatchHUD(): boolean
+	if self:_isInLobby() then
+		return true
+	end
+	return workspace:GetAttribute("ReplayPlaying") == true or workspace:GetAttribute("MatchFrozen") == true
+end
+
+function HUDController:_syncVisibility()
+	local hideHUD = self:_shouldHideMatchHUD()
+	self.ScoreFrame.Visible = not hideHUD
+	self.ExitButton.Visible = not hideHUD
+	self.MeterCluster.Visible = not hideHUD
+	if hideHUD then
 		self.AirBadge.Visible = false
-		self.BannerFrame.Visible = false
+		if self:_isInLobby() or workspace:GetAttribute("ReplayPlaying") == true then
+			self.BannerFrame.Visible = false
+		end
 	end
 end
 
@@ -400,9 +476,22 @@ function HUDController:toggleHelp()
 	self.ToggleBtn.TextColor3 = if self.HelpOpen then THEME.Text else THEME.Muted
 end
 
-function HUDController:updateScore(home: number, away: number, timerStr: string)
-	self.ScoreText.Text = string.format("%d  -  %d", home, away)
-	self.TimerText.Text = timerStr
+function HUDController:updateScore(
+	redScore: number,
+	blueScore: number,
+	timerStr: string,
+	halfLabel: string?,
+	clockOnly: string?
+)
+	self.RedScoreLabel.Text = tostring(redScore)
+	self.BlueScoreLabel.Text = tostring(blueScore)
+	if halfLabel and clockOnly then
+		self.HalfBadge.Text = halfLabel
+		self.TimerText.Text = clockOnly
+	else
+		self.HalfBadge.Text = "MATCH"
+		self.TimerText.Text = timerStr
+	end
 end
 
 function HUDController:showBanner(text: string, style: string?)
@@ -415,7 +504,7 @@ function HUDController:showBanner(text: string, style: string?)
 	self.BannerLabel.Text = text
 	self.BannerLabel.TextColor3 = THEME.Goal
 	self.BannerFrame.Visible = true
-	self.BannerHideAt = os.clock() + 2.6
+	self.BannerHideAt = os.clock() + 2.4
 end
 
 function HUDController:updateCurveMode(mode: string)
@@ -440,7 +529,7 @@ function HUDController:updateMeters(
 	aerialOption: string?,
 	_hasBall: boolean
 )
-	if self:_isInLobby() then
+	if self:_shouldHideMatchHUD() then
 		self.MeterCluster.Visible = false
 		self.AirBadge.Visible = false
 		return
@@ -506,11 +595,10 @@ function HUDController:updateMeters(
 end
 
 function HUDController:updateFrame(_ball: BasePart?, _character: Model?)
-	self:_syncLobbyVisibility()
+	self:_syncVisibility()
 	if self.BannerFrame.Visible and os.clock() >= self.BannerHideAt then
 		self.BannerFrame.Visible = false
 	end
-	local _ = UserInputService
 end
 
 return HUDController
