@@ -1,6 +1,6 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Includes pitch/stadium geometry, white-themed circular domed dressing room
+-- Includes pitch/stadium geometry, grey-textured circular domed dressing room
 -- lobby with soft light Red & Blue palette, 5-minute 2-half match & skippable
 -- goal replay rules, calmer movement & dribbling, time-scaled ball physics,
 -- speed-scaled flick-ups, quick-tap knock-on push touches, loose-ball shot/volley
@@ -25,8 +25,7 @@ local Config = {
 		CornerArcRadius = 7.0,
 	},
 
-	-- White-themed circular domed dressing room lobby + soft light Red & Blue palette
-	-- (shared across lobby, jerseys, HUD scoreboard, side picker, replays, and summary UI)
+	-- Grey-textured circular domed dressing room lobby + soft light Red & Blue palette
 	Lobby = {
 		Center = Vector3.new(0, 120, 700), -- Floor top sits at Y = 120.0
 		Radius = 56, -- 112-stud diameter circular room
@@ -35,12 +34,12 @@ local Config = {
 		Segments = 32,
 		CenterDaisRadius = 11.5,
 		SpawnPos = Vector3.new(0, 123.65, 722),
-		RedColor = Color3.fromRGB(224, 96, 102), -- Soft coral-rose red
-		RedAccent = Color3.fromRGB(238, 134, 138), -- Light rose highlight
-		RedFloorTint = Color3.fromRGB(236, 206, 208), -- Soft blush floor track
-		BlueColor = Color3.fromRGB(88, 156, 232), -- Soft sky-cerulean blue
-		BlueAccent = Color3.fromRGB(132, 184, 244), -- Light powder-sky highlight
-		BlueFloorTint = Color3.fromRGB(206, 222, 240), -- Soft ice-blue floor track
+		RedColor = Color3.fromRGB(214, 104, 110), -- Soft light coral-red
+		RedAccent = Color3.fromRGB(228, 138, 142), -- Soft rose trim
+		RedFloorTint = Color3.fromRGB(138, 108, 112), -- Muted dusty-rose grey track
+		BlueColor = Color3.fromRGB(98, 158, 224), -- Soft light sky-blue
+		BlueAccent = Color3.fromRGB(138, 184, 236), -- Soft powder-blue trim
+		BlueFloorTint = Color3.fromRGB(106, 122, 142), -- Muted slate-blue grey track
 	},
 
 	Goal = {
