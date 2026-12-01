@@ -6,7 +6,7 @@
 -- floor-elevation-aware IK & airborne detection (works seamlessly on both the
 -- Y = 0 stadium pitch and the Y = 120 dressing room lobby), multiplayer remote
 -- replication smoothing, Chest & Knee aerial ball control poses, heavy
--- PowerShot follow-through, and GK Jump / Catch poses.
+-- PowerShot follow-through, and GK Spread ("make yourself big") / Jump / Catch poses.
 
 local Players = game:GetService("Players")
 
@@ -156,7 +156,6 @@ local function makeFootState(sideSign: number, initialPos: Vector3): FootState
 	}
 end
 
--- Physics-driven one-footed running jump pose
 local function buildRunningJumpPose(vy: number, takeoffSide: number): PoseTable
 	local side = if takeoffSide ~= 0 then takeoffSide else 1
 	local riseT = math.clamp(vy / 19.0, -1, 1)
@@ -210,7 +209,6 @@ local function buildRunningJumpPose(vy: number, takeoffSide: number): PoseTable
 	end
 end
 
--- Physics-driven stationary two-footed vertical jump pose
 local function buildStandingJumpPose(vy: number): PoseTable
 	local riseT = math.clamp(vy / 20.0, -1, 1)
 
@@ -273,6 +271,7 @@ function ProceduralAnimator.new(character: Model)
 	self.WasRagdolled = false
 	self.WasAirborne = false
 	self.LandingDip = 0
+	self.GKSpreadAlpha = 0
 	self.FeetNeedReset = true
 	self.DribbleTapTimer = 0
 	self.DribbleFootSide = 1
@@ -332,7 +331,7 @@ function ProceduralAnimator:_resetFeetToRoot(root: BasePart, isGK: boolean, ankl
 	else
 		right = right.Unit
 	end
-	local stanceHalfW = if isGK then 0.54 else 0.42
+	local stanceHalfW = if isGK then 0.56 else 0.42
 	local groundBase = Vector3.new(pos.X, ankleGroundY, pos.Z)
 	local leftSpot = groundBase - right * stanceHalfW
 	local rightSpot = groundBase + right * stanceHalfW
@@ -430,6 +429,7 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	timeNow: number,
 	isSprinting: boolean,
 	isGK: boolean,
+	isGKSpread: boolean,
 	chargeAlpha: number,
 	animState: string,
 	animDir: number,
@@ -455,7 +455,6 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 		end
 	end
 
-	-- Trigger soft knee-bend absorption right when landing from a jump
 	if self.WasAirborne then
 		self.WasAirborne = false
 		self.LandingDip = 1.0
@@ -466,6 +465,10 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	if self.LandingDip > 0 then
 		self.LandingDip = math.max(0, self.LandingDip - dt * 5.2)
 	end
+
+	local spreadGoal = if (isGK and isGKSpread) then 1 else 0
+	self.GKSpreadAlpha += (spreadGoal - self.GKSpreadAlpha) * (1 - math.exp(-10 * dt))
+	local spread = self.GKSpreadAlpha
 
 	if self.FeetNeedReset then
 		self:_resetFeetToRoot(root, isGK, ankleGroundY)
@@ -481,7 +484,8 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 		flatRight = flatRight.Unit
 	end
 
-	local stanceHalfW = if isGK then 0.54 else 0.42
+	-- Goalkeeper widens stance significantly when in "make yourself big" spread stance
+	local stanceHalfW = if isGK then (0.54 + spread * 0.28) else 0.42
 	local groundBase = Vector3.new(rootPos.X, ankleGroundY, rootPos.Z)
 	local leftIdeal = groundBase - flatRight * stanceHalfW
 	local rightIdeal = groundBase + flatRight * stanceHalfW
@@ -501,8 +505,9 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	local localAccel = rootCF:VectorToObjectSpace(rawAccel)
 
 	local speedNorm = clamp01(speed / 17.2)
-	local baseForwardLean = if isGK and speed < 1.2
-		then -10
+	local baseForwardLean = if isGK and spread > 0.25
+		then (-12 - speedNorm * 4)
+		elseif isGK and speed < 1.2 then -10
 		elseif isSprinting then -14
 		else (-2 - speedNorm * 7)
 
@@ -531,14 +536,14 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	).Magnitude
 
 	local breathe = if speed < 1.2 then math.sin(timeNow * 2.5) * 0.025 else 0
-	local basePelvisDrop = if isGK then -0.34 else -0.22
+	local basePelvisDrop = if isGK then (-0.34 - spread * (if speed < 4.0 then 0.14 else 0.06)) else -0.22
 	local strideDip = math.clamp((footSpread - 0.85) * 0.16, 0, 0.34)
 	local landingCushion = self.LandingDip * self.LandingDip * 0.42
 	local flightBounce = if (self.LeftFoot.IsStepping and self.RightFoot.IsStepping) then 0.14 else 0
 	local pelvisY = basePelvisDrop - strideDip - landingCushion + flightBounce + breathe
 
-	local hipYaw = strideSwing * (if isSprinting then 9 else 5.5)
-	local torsoCounterYaw = -strideSwing * (if isSprinting then 14 else 9)
+	local hipYaw = strideSwing * (if isSprinting then 9 else 5.5) * (1 - spread * 0.45)
+	local torsoCounterYaw = -strideSwing * (if isSprinting then 14 else 9) * (1 - spread * 0.45)
 
 	local rootOffsetCF = CFrame.new(0, pelvisY, 0)
 		* CFrame.Angles(rad(self.SpringLeanPitch * 0.65), rad(hipYaw), rad(self.SpringLeanRoll * 0.65))
@@ -566,15 +571,23 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 	local leftHipRot, leftKneeRot = solveLegIK(lowerTorsoCF, leftHipRest, leftTargetWorld, -1)
 	local rightHipRot, rightKneeRot = solveLegIK(lowerTorsoCF, rightHipRest, rightTargetWorld, 1)
 
-	local armSwingDeg = strideSwing * (if isSprinting then 56 else (24 + speedNorm * 28))
-	local armOutDeg = if isGK and speed < 1.2
+	local normalArmSwing = strideSwing * (if isSprinting then 56 else (24 + speedNorm * 28))
+	local normalArmOut = if isGK and speed < 1.2
 		then 22
 		else (7 + math.abs(self.SpringLeanRoll) * 0.65 + self.ClumsyFlail * 22 + self.LandingDip * 14)
-	local elbowBendDeg = if isGK and speed < 1.2
+	local normalElbow = if isGK and speed < 1.2
 		then 48
 		elseif speed < 1.2 then 16
 		elseif isSprinting then 82
 		else (26 + speedNorm * 44)
+
+	-- In GKSpread ("make yourself big"), arms open wide (74 deg set / 58 deg advancing)
+	-- with gloves extended slightly forward to visually & physically cover maximum goal area.
+	local spreadArmOut = if speed < 6.0 then 76 else 58
+	local armOutDeg = normalArmOut + (spreadArmOut - normalArmOut) * spread
+	local armSwingDeg = normalArmSwing * (1 - spread * 0.72)
+	local armForwardBias = 16 * spread
+	local elbowBendDeg = normalElbow + (20 - normalElbow) * spread
 
 	local pose: PoseTable = {
 		RootJoint = rootOffsetCF,
@@ -588,10 +601,10 @@ function ProceduralAnimator:_buildGroundedLocomotionPose(
 		LeftKnee = leftKneeRot,
 		RightHip = rightHipRot,
 		RightKnee = rightKneeRot,
-		LeftShoulder = CFrame.Angles(rad(-armSwingDeg), 0, rad(-armOutDeg)),
-		RightShoulder = CFrame.Angles(rad(armSwingDeg), 0, rad(armOutDeg)),
-		LeftElbow = CFrame.Angles(rad(elbowBendDeg + math.max(0, -strideSwing) * 14), 0, 0),
-		RightElbow = CFrame.Angles(rad(elbowBendDeg + math.max(0, strideSwing) * 14), 0, 0),
+		LeftShoulder = CFrame.Angles(rad(armForwardBias - armSwingDeg), 0, rad(-armOutDeg)),
+		RightShoulder = CFrame.Angles(rad(armForwardBias + armSwingDeg), 0, rad(armOutDeg)),
+		LeftElbow = CFrame.Angles(rad(elbowBendDeg + math.max(0, -strideSwing) * 14 * (1 - spread)), 0, 0),
+		RightElbow = CFrame.Angles(rad(elbowBendDeg + math.max(0, strideSwing) * 14 * (1 - spread)), 0, 0),
 	}
 
 	if chargeAlpha > 0.02 then
@@ -1524,6 +1537,7 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 	local animDir = (char:GetAttribute("AnimDir") :: number?) or 0
 	local isSprinting = (char:GetAttribute("IsSprinting") :: boolean?) or false
 	local isGK = (char:GetAttribute("IsGoalkeeper") :: boolean?) or false
+	local isGKSpread = isGK and ((char:GetAttribute("GKSpread") :: boolean?) == true)
 	local chargeAlpha = (char:GetAttribute("ChargeAlpha") :: number?) or 0
 
 	local elapsed = math.max(0, timeNow - animStart)
@@ -1535,7 +1549,7 @@ function ProceduralAnimator:update(dt: number, timeNow: number)
 		targetPose = actionPose
 		self.FeetNeedReset = true
 	else
-		targetPose, usingIK = self:_buildGroundedLocomotionPose(root, stepDt, timeNow, isSprinting, isGK, chargeAlpha, animState, animDir, floorY)
+		targetPose, usingIK = self:_buildGroundedLocomotionPose(root, stepDt, timeNow, isSprinting, isGK, isGKSpread, chargeAlpha, animState, animDir, floorY)
 	end
 
 	local defaultBlendRate = if actionPose then 26 elseif not usingIK then 20 else 22

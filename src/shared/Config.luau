@@ -4,8 +4,8 @@
 -- lobby with soft light Red & Blue palette, 5-minute 2-half match & skippable
 -- goal replay rules, calmer movement & dribbling, time-scaled ball physics,
 -- speed-scaled flick-ups, quick-tap knock-on push touches, loose-ball shot/volley
--- pre-loading with W ball-homing, balanced action cooldowns, and aggressive
--- box-rushing dual Goalkeeper AI.
+-- pre-loading with W ball-homing, balanced action cooldowns, and angle-covering
+-- dual Goalkeeper AI with capped box rush and wide spread stance.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -282,8 +282,10 @@ local Config = {
 		ReturnSpeed = 12,
 	},
 
-	-- Dual Goalkeeper AI (one guarding each goal; rushes aggressively when an attacker
-	-- or loose ball enters the penalty box; launches catches to farthest teammate capped at Z = 0)
+	-- Dual Goalkeeper AI (one guarding each goal):
+	-- Steps out along the goal-to-ball shooting line up to a tight central limit
+	-- (MaxRushFromGoal / MaxRushX) while holding a wide "make yourself big" spread
+	-- stance so the keeper covers the goal and near post without getting dragged wide.
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		HomeOffsetFromGoal = 7.0,
@@ -293,16 +295,19 @@ local Config = {
 		SlowGatherMaxZ = -168.0,
 		SlowGatherMaxSpeed = 42,
 		SlowGatherSpeed = 12.2,
-		BoxRushTriggerDepth = 56.0, -- Full penalty box depth (matches Pitch.PenaltyBoxDepth)
-		BoxRushTriggerHalfW = 63.0, -- Full penalty box half-width (matches Pitch.PenaltyBoxWidth / 2)
-		MaxRushFromGoal = 50.0, -- Stays legal inside the penalty box while closing down attackers
-		MaxRushX = 48.0,
-		RushSpeed = 16.0, -- Closes down sprinting dribblers (~15.3 studs/s) inside the box
-		BoxReturnSpeed = 13.0, -- Hustles back to goal line when attacker retreats out of the box
-		RushDiveDist = 8.5, -- Launches smother dive at attacker's feet when closing in
+		BoxRushTriggerDepth = 56.0, -- Watches attackers entering the penalty box
+		BoxRushTriggerHalfW = 63.0, -- Full penalty box half-width
+		MaxRushFromGoal = 24.0, -- Steps out just past the 6-yard box centrally, never chases to edge of 18
+		WideMaxAdvanceFromGoal = 11.5, -- Pulls back toward near post when attacker drifts wide
+		MaxRushX = 16.0, -- Stays strictly inside the ±19 goal posts to protect the net
+		LooseBoxGatherDepth = 30.0, -- Only rushes out for loose balls within 30 studs centrally
+		LooseBoxGatherHalfW = 24.0,
+		RushSpeed = 14.5, -- Briskly claims the angle & closes down central threats
+		BoxReturnSpeed = 13.0, -- Hustles back to goal line when threat clears
+		RushDiveDist = 7.2, -- Smother dive only when attacker closes right into the goal-mouth zone
 		MaxPatrolX = 8.5,
-		MaxDiveX = 11.0,
-		ShuffleSpeed = 6.8,
+		MaxDiveX = 14.5,
+		ShuffleSpeed = 7.4,
 		DiveDistance = 8.5,
 		MaxAutoDiveDistance = 5.5,
 		DiveDuration = 0.68,
@@ -311,6 +316,7 @@ local Config = {
 		StandUpDuration = 0.52,
 		ReturnSpeed = 12.0,
 		BodyBlockRadius = 3.2,
+		SpreadBlockRadius = 3.85, -- Wider close-range block hitbox when in "make yourself big" spread stance
 		SaveReachRadius = 3.4,
 		SlowGatherReachRadius = 4.2,
 		DiveSaveReachRadius = 3.9,

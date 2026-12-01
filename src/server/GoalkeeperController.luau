@@ -1,14 +1,16 @@
 --!strict
 -- Dual-Goal Goalkeeper AI Controller (supports both North -Z and South +Z goals):
--- - Aggressively rushes out at sprint speed whenever an opposing attacker (or a
---   playable loose ball/knock-on) enters the penalty box, cutting down the angle
---   and launching a smother dive at the attacker's feet when closing in
--- - Walks/jogs across the full goal mouth to intercept slow rollers / weak shots
--- - Swept full-height feet-to-head body capsule collision prevents fast central
---   Power Shots from phasing through while keeping well-placed corners scoreable
+-- - Covers the goal first: steps out along the goal-center-to-ball shooting line
+--   up to a capped central rush limit (MaxRushFromGoal / MaxRushX) while pulling
+--   back to seal the near post if the attacker drifts wide—never chased out into
+--   the corner leaving an empty net
+-- - Enters a wide "make yourself big" GKSpread stance (arms stretched wide,
+--   low wide base, expanded close-range SpreadBlockRadius) whenever facing an
+--   attacker or danger ball inside the box
+-- - Smother-dives only when an attacker enters the immediate goal-mouth danger
+--   corridor, while keeping swept feet-to-head body capsule saves & corner dives
 -- - On catch/steal, launches the ball ballistically to the farthest teammate on
---   its defending team, strictly capped at the halfway line (Z = 0)
--- - Updates defending team & soft Red/Blue team accents seamlessly at halftime swap.
+--   its defending team, strictly capped at the halfway line (Z = 0).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -116,6 +118,7 @@ function GoalkeeperController.new(
 	self.LastActivePlayers = {} :: { Player }
 
 	self:setDefendingTeam(team)
+	self.Model:SetAttribute("GKSpread", false)
 	self:_setAnim("Idle", 0)
 	return self
 end
@@ -177,6 +180,7 @@ function GoalkeeperController:reset()
 	self.Root.CFrame = CFrame.lookAt(self.HomePos, self.HomePos + Vector3.new(0, 0, self.InwardZ * 10))
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self.Model:SetAttribute("IsSprinting", false)
+	self.Model:SetAttribute("GKSpread", false)
 	if self.BallController.Ball then
 		self.LastBallPos = self.BallController.Ball.Position
 	end
@@ -192,7 +196,7 @@ function GoalkeeperController:_startDive(
 )
 	local curPos = self.Root.Position
 	local animDir = -worldSign * self.InwardZ
-	local maxDiveX = maxClampXOverride or (Config.Goalkeeper.MaxDiveX or 11.0)
+	local maxDiveX = maxClampXOverride or (Config.Goalkeeper.MaxDiveX or 14.5)
 	local clampedX = math.clamp(targetX, -maxDiveX, maxDiveX)
 
 	self.State = if worldSign < 0 then "DiveLeft" else "DiveRight"
@@ -203,6 +207,7 @@ function GoalkeeperController:_startDive(
 	self.DiveWorldSign = worldSign
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self.Model:SetAttribute("IsSprinting", false)
+	self.Model:SetAttribute("GKSpread", false)
 	self:_setAnim(if animDir > 0 then "GKDiveLeft" else "GKDiveRight", animDir)
 	self:_emitDust(7)
 end
@@ -214,7 +219,7 @@ function GoalkeeperController:_startJump(
 	maxClampXOverride: number?
 )
 	local curPos = self.Root.Position
-	local maxDiveX = maxClampXOverride or (Config.Goalkeeper.MaxDiveX or 11.0)
+	local maxDiveX = maxClampXOverride or (Config.Goalkeeper.MaxDiveX or 14.5)
 	local clampedX = math.clamp(targetX, -maxDiveX, maxDiveX)
 	local leanDir = if clampedX < curPos.X - 0.3
 		then self.InwardZ
@@ -229,19 +234,20 @@ function GoalkeeperController:_startJump(
 	self.DiveWorldSign = -leanDir * self.InwardZ
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self.Model:SetAttribute("IsSprinting", false)
+	self.Model:SetAttribute("GKSpread", false)
 	self:_setAnim("GKJump", leanDir)
 	self:_emitDust(6)
 end
 
-function GoalkeeperController:_clampInBoxPosition(pos: Vector3): Vector3
+function GoalkeeperController:_clampInGoalZone(pos: Vector3): Vector3
 	local cfg = Config.Goalkeeper
 	local homeOffset = cfg.HomeOffsetFromGoal or 7.0
-	local boxClampX = (Config.Pitch.PenaltyBoxWidth * 0.5) - 2.5
-	local boxMaxDistZ = Config.Pitch.PenaltyBoxDepth - 2.5
+	local maxX = (cfg.MaxRushX or 16.0) + 1.5
+	local maxDistZ = (cfg.MaxRushFromGoal or 24.0) + 2.0
 	local curDistZ = (pos.Z - self.GoalZ) * self.InwardZ
-	local clampedDistZ = math.clamp(curDistZ, homeOffset, boxMaxDistZ)
+	local clampedDistZ = math.clamp(curDistZ, homeOffset, maxDistZ)
 	return Vector3.new(
-		math.clamp(pos.X, -boxClampX, boxClampX),
+		math.clamp(pos.X, -maxX, maxX),
 		self.HomePos.Y,
 		self.GoalZ + self.InwardZ * clampedDistZ
 	)
@@ -254,10 +260,11 @@ function GoalkeeperController:_catchBall(feedbackText: string)
 	self.State = "HoldBall"
 	self.StateStart = now
 
-	local holdPos = self:_clampInBoxPosition(self.Root.Position)
+	local holdPos = self:_clampInGoalZone(self.Root.Position)
 	self.Root.CFrame = CFrame.lookAt(holdPos, holdPos + Vector3.new(0, 0, self.InwardZ * 20))
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self.Model:SetAttribute("IsSprinting", false)
+	self.Model:SetAttribute("GKSpread", false)
 	self:_setAnim("GKCatch", 0)
 
 	self.BallController:setGKPossession(true, self.Model)
@@ -363,9 +370,10 @@ function GoalkeeperController:triggerLongBall()
 	self.StateStart = os.clock()
 	self.Model:SetAttribute("MoveSpeed", 0)
 	self.Model:SetAttribute("IsSprinting", false)
+	self.Model:SetAttribute("GKSpread", false)
 	self:_setAnim("GKClear", 0)
 
-	local curPos = self:_clampInBoxPosition(self.Root.Position)
+	local curPos = self:_clampInGoalZone(self.Root.Position)
 	local launchOrigin = curPos + Vector3.new(0, -1.1, self.InwardZ * 3.4)
 	local clearVel = self:_computeTeammateLaunch(launchOrigin)
 	local faceFlat = ShotPhysics.flatUnit(clearVel)
@@ -421,8 +429,6 @@ function GoalkeeperController:_predictShotIntercept(ballPos: Vector3, ballVel: V
 	return nil, 999
 end
 
--- Checks if a defending teammate is right on top of a loose ball inside the box
--- so the GK lets their own defender clear instead of colliding with them.
 function GoalkeeperController:_isDefenderControllingLooseBall(ballPos: Vector3): boolean
 	local playersToCheck = if #self.LastActivePlayers > 0 then self.LastActivePlayers else Players:GetPlayers()
 	local closestDef = math.huge
@@ -562,6 +568,7 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 		local curPos = root.Position
 		local toHome = self.HomePos - curPos
 		local dist = toHome.Magnitude
+		self.Model:SetAttribute("GKSpread", false)
 		if dist <= 0.4 then
 			root.CFrame = CFrame.lookAt(self.HomePos, self.HomePos + Vector3.new(0, 0, inwardZ * 10))
 			self.Model:SetAttribute("MoveSpeed", 0)
@@ -584,24 +591,27 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 		local slowGatherCap = cfg.SlowGatherMaxSpeed or 42
 		local rushTriggerDepth = cfg.BoxRushTriggerDepth or Config.Pitch.PenaltyBoxDepth
 		local rushTriggerHalfW = cfg.BoxRushTriggerHalfW or (Config.Pitch.PenaltyBoxWidth * 0.5)
-		local maxRushFromGoal = cfg.MaxRushFromGoal or 50.0
-		local maxRushX = cfg.MaxRushX or 48.0
-		local rushSpeed = cfg.RushSpeed or 16.0
+		local maxRushFromGoal = cfg.MaxRushFromGoal or 24.0
+		local wideMaxAdvance = cfg.WideMaxAdvanceFromGoal or 11.5
+		local maxRushX = cfg.MaxRushX or 16.0
+		local rushSpeed = cfg.RushSpeed or 14.5
 
-		local distBallToGoalZ = math.max((ballPos.Z - goalZ) * inwardZ, 6.0)
 		local rawBallFromGoalZ = (ballPos.Z - goalZ) * inwardZ
+		local distBallToGoalZ = math.max(rawBallFromGoalZ, 6.0)
 		local keeperFromGoalNow = (curPos.Z - goalZ) * inwardZ
 
+		-- Default patrol along the goal mouth cutting the shooting angle
 		local boxProgress = math.clamp((58 - distBallToGoalZ) / 42, 0, 1)
 		local desiredZ = self.HomePos.Z + (self.MaxAdvanceZ - self.HomePos.Z) * boxProgress
-
 		local keeperFromGoal = math.abs(desiredZ - goalZ)
 		local angleX = ballPos.X * (keeperFromGoal / distBallToGoalZ)
 		local closeWeight = math.clamp(1 - (distBallToGoalZ - 14) / 48, 0.25, 0.85)
 		local desiredX = math.clamp(angleX * (1 - closeWeight) + ballPos.X * closeWeight, -maxPatrolX, maxPatrolX)
-		local moveSpeed = if keeperFromGoalNow > ((cfg.MaxAdvanceFromGoal or 10.5) + 3.0)
+		local moveSpeed = if keeperFromGoalNow > ((cfg.MaxAdvanceFromGoal or 10.5) + 2.5)
 			then (cfg.BoxReturnSpeed or 13.0)
-			else (cfg.ShuffleSpeed or 6.8)
+			else (cfg.ShuffleSpeed or 7.4)
+
+		local isCoveringBox = false
 		local isRushing = false
 
 		local isLooseBall = (self.BallController.Owner == nil)
@@ -616,34 +626,43 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 
 		local velTowardGoal = -(ballVel.Z * inwardZ)
 
-		-- 1. Opposing attacker with the ball enters the penalty box -> RUSH OUT aggressively!
+		-- 1. Opposing attacker inside the penalty box:
+		--    Step out along the goal-center -> ball bisector up to MaxRushFromGoal (capped
+		--    inside ±MaxRushX so the keeper NEVER gets dragged wide out of the goal!),
+		--    pull back to seal the near post if the attacker goes wide, and hold a wide
+		--    "make yourself big" spread stance covering the net.
 		local owner = self.BallController.Owner
 		local isOpposingAttacker = owner ~= nil and ((owner:GetAttribute("TeamSide") :: string?) ~= self.DefendingTeam)
 		if isOpposingAttacker and ballInPenaltyBox then
 			self.ShotDetectedAt = 0
-			isRushing = true
+			isCoveringBox = true
 			handledSpecial = true
 
-			-- Project along the goal-center -> ball line clamped inside the penalty box so the
-			-- GK cuts down the shooting angle and closes straight into the attacker's feet.
-			local toBallX = ballPos.X
-			local toBallDistZ = math.max(rawBallFromGoalZ - 0.8, homeOffset)
-			local scale = 1.0
-			if toBallDistZ > maxRushFromGoal then
-				scale = math.min(scale, maxRushFromGoal / toBallDistZ)
-			end
-			if math.abs(toBallX) > maxRushX then
-				scale = math.min(scale, maxRushX / math.abs(toBallX))
-			end
-			desiredX = toBallX * scale
-			desiredZ = goalZ + inwardZ * math.max(toBallDistZ * scale, homeOffset)
-			moveSpeed = rushSpeed
+			local absBallX = math.abs(ballPos.X)
+			local wideFactor = math.clamp((absBallX - 14.0) / 34.0, 0, 1)
+			local effectiveMaxAdvance = maxRushFromGoal - (maxRushFromGoal - wideMaxAdvance) * wideFactor
 
-			-- Launch a smother dive right at the attacker's feet when closing inside RushDiveDist
+			local targetDistZ = math.clamp(rawBallFromGoalZ - 1.5, homeOffset, effectiveMaxAdvance)
+			local rayX = ballPos.X * (targetDistZ / math.max(rawBallFromGoalZ, 4.0))
+			local nearPostX = math.clamp(ballPos.X, -maxRushX, maxRushX)
+			desiredX = math.clamp(rayX * 0.72 + nearPostX * 0.28, -maxRushX, maxRushX)
+			desiredZ = goalZ + inwardZ * targetDistZ
+
+			local distToSpot = Vector3.new(desiredX - curPos.X, 0, desiredZ - curPos.Z).Magnitude
+			if distToSpot > 2.2 then
+				moveSpeed = rushSpeed
+				isRushing = true
+			else
+				moveSpeed = cfg.ShuffleSpeed or 7.4
+			end
+
+			-- Only smother-dive when the attacker is right inside the central danger corridor
+			-- (never bait the keeper into diving away from the goal mouth when attacker is wide)
+			local inCentralDanger = (rawBallFromGoalZ <= (maxRushFromGoal + 3.0)) and (absBallX <= (halfGoal + 2.0))
 			local flatDistToBall = Vector3.new(ballPos.X - curPos.X, 0, ballPos.Z - curPos.Z).Magnitude
-			local rushDiveDist = cfg.RushDiveDist or 8.5
+			local rushDiveDist = cfg.RushDiveDist or 7.2
 			local stealRadius = cfg.StealRadius or 4.2
-			if flatDistToBall <= rushDiveDist and flatDistToBall >= stealRadius and math.abs(ballPos.X) <= maxRushX then
+			if inCentralDanger and flatDistToBall <= rushDiveDist and flatDistToBall >= stealRadius then
 				local diveSign = if ballPos.X < curPos.X then -1 else 1
 				local maxAutoDive = cfg.MaxAutoDiveDistance or 5.5
 				local diveX = curPos.X + diveSign * math.min(math.abs(ballPos.X - curPos.X), maxAutoDive)
@@ -655,25 +674,24 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 			end
 		end
 
-		-- 2. Slow/loose ball or knock-on inside the penalty box -> rush out to smother & gather
+		-- 2. Slow/loose ball inside the central box -> rush out up to limit to gather;
+		--    wide loose balls still keep the keeper covering the goal angle & looking big.
 		if not handledSpecial and isSlowBall then
 			local slowRollingTowardGoal = (velTowardGoal > 1.2) and (distBallToGoalZ < 140)
-			local looseInPenaltyBox = ballInPenaltyBox and (not self:_isDefenderControllingLooseBall(ballPos))
+			local looseDepth = cfg.LooseBoxGatherDepth or 30.0
+			local looseHalfW = cfg.LooseBoxGatherHalfW or 24.0
+			local looseInDangerZone = ballInFrontOfGoal
+				and (rawBallFromGoalZ <= looseDepth)
+				and (math.abs(ballPos.X) <= looseHalfW)
+				and (not self:_isDefenderControllingLooseBall(ballPos))
 
-			if looseInPenaltyBox then
-				local toBallX = ballPos.X
-				local toBallDistZ = math.max(rawBallFromGoalZ - 0.4, homeOffset)
-				local scale = 1.0
-				if toBallDistZ > maxRushFromGoal then
-					scale = math.min(scale, maxRushFromGoal / toBallDistZ)
-				end
-				if math.abs(toBallX) > maxRushX then
-					scale = math.min(scale, maxRushX / math.abs(toBallX))
-				end
-				desiredX = toBallX * scale
-				desiredZ = goalZ + inwardZ * math.max(toBallDistZ * scale, homeOffset)
+			if looseInDangerZone then
+				local targetDistZ = math.clamp(rawBallFromGoalZ - 0.4, homeOffset, maxRushFromGoal)
+				desiredX = math.clamp(ballPos.X, -maxRushX, maxRushX)
+				desiredZ = goalZ + inwardZ * targetDistZ
 				moveSpeed = rushSpeed
 				isRushing = true
+				isCoveringBox = true
 				handledSpecial = true
 			elseif slowRollingTowardGoal then
 				local hitPos = self:_predictShotIntercept(ballPos, ballVel, self.HomePos.Z, 4.5)
@@ -693,6 +711,14 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 					moveSpeed = cfg.SlowGatherSpeed or 12.2
 					handledSpecial = true
 				end
+			elseif ballInPenaltyBox then
+				-- Wide loose ball in box: hold near-post angle & look big without chasing into the corner
+				isCoveringBox = true
+				local targetDistZ = math.clamp(rawBallFromGoalZ * 0.45, homeOffset, wideMaxAdvance)
+				local rayX = ballPos.X * (targetDistZ / math.max(rawBallFromGoalZ, 4.0))
+				desiredX = math.clamp(rayX, -maxRushX, maxRushX)
+				desiredZ = goalZ + inwardZ * targetDistZ
+				handledSpecial = true
 			end
 		end
 
@@ -712,7 +738,7 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 			if hitPos then
 				local onTargetX = math.abs(hitPos.X) <= (halfGoal + 2.2)
 				local onTargetY = hitPos.Y <= (Config.Goal.Height + 1.5) and hitPos.Y >= 0
-				local offLineDiveClamp = if keeperFromGoalNow > 14.0 then maxRushX else (cfg.MaxDiveX or 11.0)
+				local offLineDiveClamp = if keeperFromGoalNow > 12.0 then maxRushX else (cfg.MaxDiveX or 14.5)
 
 				if onTargetX and onTargetY then
 					desiredX = math.clamp(hitPos.X, -halfGoal, halfGoal)
@@ -768,8 +794,9 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 			movedSpeed = stepDist / math.max(dt, 0.001)
 		end
 
+		-- Always square chest & outstretched gloves directly toward the ball when covering the box
 		local lookTarget: Vector3
-		if isRushing then
+		if isCoveringBox then
 			local toBallFlat = Vector3.new(ballPos.X - nextPos.X, 0, ballPos.Z - nextPos.Z)
 			if toBallFlat.Magnitude > 0.4 then
 				lookTarget = Vector3.new(ballPos.X, nextPos.Y, ballPos.Z)
@@ -782,7 +809,8 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 		end
 		root.CFrame = CFrame.lookAt(nextPos, lookTarget)
 		self.Model:SetAttribute("MoveSpeed", movedSpeed)
-		self.Model:SetAttribute("IsSprinting", isRushing and movedSpeed > 8.0)
+		self.Model:SetAttribute("IsSprinting", isRushing and movedSpeed > 9.0)
+		self.Model:SetAttribute("GKSpread", isCoveringBox)
 	end
 
 	if self.BallController.GKHasBall or (now - self.LastSaveTime) < 0.45 then
@@ -792,6 +820,7 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 
 	local isDiving = (self.State == "DiveLeft" or self.State == "DiveRight" or self.State == "Land")
 	local isJumping = (self.State == "Jump")
+	local isSpreadStance = (self.Model:GetAttribute("GKSpread") == true)
 	local owner = self.BallController.Owner
 	local isPossessedByAttacker = owner ~= nil
 	local catchCap = cfg.CatchMaxSpeed or 46
@@ -853,8 +882,10 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 				hitPoint = jumpPt
 			end
 		else
+			-- Spread stance expands the close-range blocking silhouette across the outstretched arms & legs
 			local bodyRadius = if ballSpeed <= (cfg.SlowGatherMaxSpeed or 42)
 				then (cfg.SlowGatherReachRadius or 4.2)
+				elseif isSpreadStance then (cfg.SpreadBlockRadius or 3.85)
 				else (cfg.BodyBlockRadius or 3.2)
 			local bodyDist, bodyPt = sweptDistToVerticalCapsule(
 				prevBallPos,
