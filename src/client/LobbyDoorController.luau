@@ -1,9 +1,9 @@
 --!strict
--- Task 5 (Client): Walk-On "ENTER" Door Trigger & Red/Blue Side Picker UI.
+-- Walk-On "ENTER" Door Trigger & White-Themed Red/Blue Side Picker UI:
 -- Watches the local player's position relative to LobbyDressingRoom.EnterDoor.EnterDoorTrigger.
--- Stepping onto the pad opens a clean Red / Blue team selection modal showing
--- live squad counts, unlocks the cursor cleanly, and sends SelectTeam to the
--- server to switch your kit and register your side.
+-- Stepping onto the pad opens a clean white & soft Red/Blue team selection modal
+-- showing live squad counts, unlocks the cursor cleanly, and sends SelectTeam to
+-- the server to switch your kit and enter the match.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -75,18 +75,18 @@ function LobbyDoorController:_buildUI()
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "Backdrop"
 	backdrop.Size = UDim2.fromScale(1, 1)
-	backdrop.BackgroundColor3 = Color3.fromRGB(8, 12, 18)
-	backdrop.BackgroundTransparency = 0.42
+	backdrop.BackgroundColor3 = Color3.fromRGB(16, 22, 32)
+	backdrop.BackgroundTransparency = 0.45
 	backdrop.BorderSizePixel = 0
 	backdrop.Visible = false
 	backdrop.Parent = gui
 
-	-- Centered clean modal card
+	-- Clean bright white modal card
 	local card = Instance.new("Frame")
 	card.Name = "SidePickerCard"
 	card.Size = UDim2.new(0, 560, 0, 344)
 	card.Position = UDim2.new(0.5, -280, 0.5, -172)
-	card.BackgroundColor3 = Color3.fromRGB(18, 22, 30)
+	card.BackgroundColor3 = Color3.fromRGB(246, 248, 252)
 	card.BorderSizePixel = 0
 	card.Parent = backdrop
 
@@ -95,18 +95,17 @@ function LobbyDoorController:_buildUI()
 	cardCorner.Parent = card
 
 	local cardStroke = Instance.new("UIStroke")
-	cardStroke.Color = Color3.fromRGB(68, 78, 98)
+	cardStroke.Color = Color3.fromRGB(196, 204, 216)
 	cardStroke.Thickness = 2
 	cardStroke.Parent = card
 
-	-- Header
 	local title = Instance.new("TextLabel")
 	title.Size = UDim2.new(1, -40, 0, 34)
 	title.Position = UDim2.new(0, 20, 0, 18)
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamBlack
 	title.Text = "CHOOSE YOUR SIDE"
-	title.TextColor3 = Color3.fromRGB(246, 248, 252)
+	title.TextColor3 = Color3.fromRGB(34, 40, 52)
 	title.TextSize = 26
 	title.Parent = card
 
@@ -116,16 +115,15 @@ function LobbyDoorController:_buildUI()
 	subtitle.BackgroundTransparency = 1
 	subtitle.Font = Enum.Font.GothamBold
 	subtitle.Text = "PICK RED OR BLUE TO EQUIP YOUR MATCHDAY KIT"
-	subtitle.TextColor3 = Color3.fromRGB(154, 168, 192)
+	subtitle.TextColor3 = Color3.fromRGB(108, 118, 136)
 	subtitle.TextSize = 13
 	subtitle.Parent = card
 
-	-- Side-by-side Red & Blue Team Option Cards
 	local function makeTeamCard(
 		teamSide: string,
 		xPos: number,
 		primaryColor: Color3,
-		accentColor: Color3,
+		subTextColor: Color3,
 		bgTint: Color3,
 		roleText: string
 	): TextLabel
@@ -142,11 +140,10 @@ function LobbyDoorController:_buildUI()
 		pc.Parent = panel
 
 		local ps = Instance.new("UIStroke")
-		ps.Color = accentColor
+		ps.Color = primaryColor
 		ps.Thickness = 2
 		ps.Parent = panel
 
-		-- Top color swatch bar
 		local topBar = Instance.new("Frame")
 		topBar.Size = UDim2.new(1, 0, 0, 8)
 		topBar.BackgroundColor3 = primaryColor
@@ -162,7 +159,7 @@ function LobbyDoorController:_buildUI()
 		teamTitle.BackgroundTransparency = 1
 		teamTitle.Font = Enum.Font.GothamBlack
 		teamTitle.Text = string.upper(teamSide) .. " SQUAD"
-		teamTitle.TextColor3 = Color3.fromRGB(248, 250, 254)
+		teamTitle.TextColor3 = Color3.fromRGB(34, 40, 52)
 		teamTitle.TextSize = 23
 		teamTitle.Parent = panel
 
@@ -172,7 +169,7 @@ function LobbyDoorController:_buildUI()
 		roleLbl.BackgroundTransparency = 1
 		roleLbl.Font = Enum.Font.GothamBold
 		roleLbl.Text = roleText
-		roleLbl.TextColor3 = accentColor
+		roleLbl.TextColor3 = subTextColor
 		roleLbl.TextSize = 13
 		roleLbl.Parent = panel
 
@@ -180,11 +177,11 @@ function LobbyDoorController:_buildUI()
 		countBadge.Name = "CountBadge"
 		countBadge.Size = UDim2.new(0, 148, 0, 30)
 		countBadge.Position = UDim2.new(0.5, -74, 0, 86)
-		countBadge.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+		countBadge.BackgroundColor3 = Color3.fromRGB(252, 253, 255)
 		countBadge.BorderSizePixel = 0
 		countBadge.Font = Enum.Font.GothamBold
 		countBadge.Text = "0 PLAYERS"
-		countBadge.TextColor3 = Color3.fromRGB(224, 234, 248)
+		countBadge.TextColor3 = Color3.fromRGB(56, 64, 78)
 		countBadge.TextSize = 14
 		countBadge.Parent = panel
 		local cc = Instance.new("UICorner")
@@ -215,10 +212,9 @@ function LobbyDoorController:_buildUI()
 		return countBadge
 	end
 
-	local redCountLbl = makeTeamCard("Red", 24, cfg.RedColor, cfg.RedAccent, Color3.fromRGB(44, 20, 26), "HOME KIT  •  CRIMSON")
-	local blueCountLbl = makeTeamCard("Blue", 288, cfg.BlueColor, cfg.BlueAccent, Color3.fromRGB(18, 30, 52), "AWAY KIT  •  ROYAL BLUE")
+	local redCountLbl = makeTeamCard("Red", 24, cfg.RedColor, Color3.fromRGB(178, 62, 68), Color3.fromRGB(250, 234, 236), "HOME KIT  •  SOFT RED")
+	local blueCountLbl = makeTeamCard("Blue", 288, cfg.BlueColor, Color3.fromRGB(52, 114, 184), Color3.fromRGB(230, 240, 250), "AWAY KIT  •  SOFT BLUE")
 
-	-- Bottom footer: current side status + Stay in Lobby cancel button
 	local currentLbl = Instance.new("TextLabel")
 	currentLbl.Size = UDim2.new(0, 270, 0, 34)
 	currentLbl.Position = UDim2.new(0, 24, 1, -48)
@@ -226,7 +222,7 @@ function LobbyDoorController:_buildUI()
 	currentLbl.Font = Enum.Font.GothamBold
 	currentLbl.TextXAlignment = Enum.TextXAlignment.Left
 	currentLbl.Text = "CURRENT: LOBBY"
-	currentLbl.TextColor3 = Color3.fromRGB(168, 180, 202)
+	currentLbl.TextColor3 = Color3.fromRGB(98, 110, 128)
 	currentLbl.TextSize = 13
 	currentLbl.Parent = card
 
@@ -234,11 +230,11 @@ function LobbyDoorController:_buildUI()
 	closeBtn.Name = "ClosePickerButton"
 	closeBtn.Size = UDim2.new(0, 190, 0, 36)
 	closeBtn.Position = UDim2.new(1, -214, 1, -49)
-	closeBtn.BackgroundColor3 = Color3.fromRGB(34, 40, 52)
+	closeBtn.BackgroundColor3 = Color3.fromRGB(224, 230, 240)
 	closeBtn.BorderSizePixel = 0
 	closeBtn.Font = Enum.Font.GothamBold
 	closeBtn.Text = "STAY IN LOBBY (ESC)"
-	closeBtn.TextColor3 = Color3.fromRGB(224, 232, 246)
+	closeBtn.TextColor3 = Color3.fromRGB(48, 56, 70)
 	closeBtn.TextSize = 13
 	closeBtn.Parent = card
 

@@ -1,12 +1,7 @@
 --!strict
 -- Client Halftime (5s) & Fulltime Match Stats / Goals / Player Ratings Screen.
--- Displays:
--- - Halftime (5s): Halftime score, Changing Sides notice, countdown to 2nd half,
---   team stats comparison, goal scorers log (with shot distance in yds), and
---   live 1.0–10.0 player ratings
--- - Fulltime (after 5:00): Winner banner, MVP highlight card, full goal scorers
---   log, team stats, player ratings table, cursor unlock, and prominent
---   "GO TO LOBBY" button (plus countdown to next match for players staying)
+-- Uses the shared soft light Red & Blue team palette across scoreboard pills,
+-- stats, goal scorers log, and player ratings table.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -33,11 +28,11 @@ type RatingRowUI = {
 
 local function ratingColor(rating: number): Color3
 	if rating >= 8.5 then
-		return Color3.fromRGB(246, 198, 48)
+		return Color3.fromRGB(238, 194, 62)
 	elseif rating >= 7.2 then
-		return Color3.fromRGB(66, 206, 134)
+		return Color3.fromRGB(76, 198, 134)
 	elseif rating >= 6.0 then
-		return Color3.fromRGB(78, 152, 246)
+		return Config.Lobby.BlueColor
 	end
 	return Color3.fromRGB(142, 154, 176)
 end
@@ -114,7 +109,6 @@ function MatchSummaryController:_buildUI()
 	cardStroke.Thickness = 2
 	cardStroke.Parent = card
 
-	-- Top Header Band
 	local header = Instance.new("Frame")
 	header.Size = UDim2.new(1, 0, 0, 96)
 	header.BackgroundColor3 = Color3.fromRGB(22, 27, 38)
@@ -147,7 +141,6 @@ function MatchSummaryController:_buildUI()
 	countdownPill.Parent = header
 	Instance.new("UICorner", countdownPill).CornerRadius = UDim.new(0, 8)
 
-	-- Big Centered Score Row inside Header
 	local scoreRow = Instance.new("Frame")
 	scoreRow.Size = UDim2.new(1, -48, 0, 44)
 	scoreRow.Position = UDim2.new(0, 24, 0, 44)
@@ -189,7 +182,6 @@ function MatchSummaryController:_buildUI()
 	bluePill.Parent = scoreRow
 	Instance.new("UICorner", bluePill).CornerRadius = UDim.new(0, 8)
 
-	-- Middle Split: Left = Goals & Team Stats | Right = Player Ratings
 	local leftCol = Instance.new("Frame")
 	leftCol.Size = UDim2.new(0, 260, 0, 382)
 	leftCol.Position = UDim2.new(0, 20, 0, 108)
@@ -198,7 +190,6 @@ function MatchSummaryController:_buildUI()
 	leftCol.Parent = card
 	Instance.new("UICorner", leftCol).CornerRadius = UDim.new(0, 12)
 
-	-- MVP Card (visible on Fulltime, or top performer at Halftime)
 	local mvpBox = Instance.new("Frame")
 	mvpBox.Name = "MVPBox"
 	mvpBox.Size = UDim2.new(1, -20, 0, 62)
@@ -247,7 +238,6 @@ function MatchSummaryController:_buildUI()
 	mvpRating.Parent = mvpBox
 	Instance.new("UICorner", mvpRating).CornerRadius = UDim.new(0, 7)
 
-	-- Team Stats Strip
 	local statsHeader = Instance.new("TextLabel")
 	statsHeader.Size = UDim2.new(1, -20, 0, 20)
 	statsHeader.Position = UDim2.new(0, 10, 0, 82)
@@ -304,7 +294,6 @@ function MatchSummaryController:_buildUI()
 	local redTacklesLbl, blueTacklesLbl = makeStatRow(134, "TACKLES")
 	local redTouchesLbl, blueTouchesLbl = makeStatRow(162, "TOUCHES")
 
-	-- Goals Log
 	local goalsHeader = Instance.new("TextLabel")
 	goalsHeader.Size = UDim2.new(1, -20, 0, 20)
 	goalsHeader.Position = UDim2.new(0, 10, 0, 198)
@@ -349,7 +338,6 @@ function MatchSummaryController:_buildUI()
 		goalRows[i] = gl
 	end
 
-	-- Right Column: Player Ratings Table
 	local rightCol = Instance.new("Frame")
 	rightCol.Size = UDim2.new(0, 466, 0, 382)
 	rightCol.Position = UDim2.new(0, 294, 0, 108)
@@ -465,7 +453,7 @@ function MatchSummaryController:_buildUI()
 		local rtgBadge = Instance.new("TextLabel")
 		rtgBadge.Size = UDim2.new(0, 48, 0, 24)
 		rtgBadge.Position = UDim2.new(0, 389, 0.5, -12)
-		rtgBadge.BackgroundColor3 = Color3.fromRGB(78, 152, 246)
+		rtgBadge.BackgroundColor3 = cfg.BlueColor
 		rtgBadge.BorderSizePixel = 0
 		rtgBadge.Font = Enum.Font.GothamBlack
 		rtgBadge.Text = "6.0"
@@ -487,7 +475,6 @@ function MatchSummaryController:_buildUI()
 		}
 	end
 
-	-- Footer Bar: Status hint + prominent "GO TO LOBBY" button on Fulltime
 	local footer = Instance.new("Frame")
 	footer.Size = UDim2.new(1, -40, 0, 48)
 	footer.Position = UDim2.new(0, 20, 1, -60)
@@ -509,7 +496,7 @@ function MatchSummaryController:_buildUI()
 	goToLobbyBtn.Name = "GoToLobbyButton"
 	goToLobbyBtn.Size = UDim2.new(0, 210, 0, 42)
 	goToLobbyBtn.Position = UDim2.new(1, -210, 0.5, -21)
-	goToLobbyBtn.BackgroundColor3 = Color3.fromRGB(52, 168, 102)
+	goToLobbyBtn.BackgroundColor3 = Color3.fromRGB(58, 168, 108)
 	goToLobbyBtn.BorderSizePixel = 0
 	goToLobbyBtn.AutoButtonColor = true
 	goToLobbyBtn.Font = Enum.Font.GothamBlack
@@ -631,8 +618,8 @@ function MatchSummaryController:showOverlay(payload: { [string]: any })
 				astTag
 			)
 			gRow.TextColor3 = if gData.ScoringTeam == "Red"
-				then Color3.fromRGB(255, 194, 198)
-				else Color3.fromRGB(190, 220, 255)
+				then cfg.RedAccent
+				else cfg.BlueAccent
 			gRow.Visible = true
 		else
 			gRow.Visible = false

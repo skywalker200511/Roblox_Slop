@@ -5,8 +5,8 @@
 --   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
 --   ReplayController (cinematic 3D goal replays + 75% skip voting),
 --   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
--- - Switches Lighting cleanly between matte indoor dressing room lighting (zero
---   specular/outdoor sky glow on the player) and daylight stadium lighting on pitch
+-- - Switches Lighting cleanly between bright matte white dressing room lighting
+--   (zero specular/outdoor sky glow on the player) and daylight stadium lighting
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
 --   and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
 
@@ -80,8 +80,8 @@ local playerController = PlayerController.new({
 
 local _ = matchSummaryController
 
--- Keep character & surfaces completely matte inside the enclosed dressing room,
--- and restore full daylight stadium lighting when out on the pitch.
+-- Bright, airy matte indoor lighting inside the white dressing room (zero specular glow on player),
+-- switching back to full stadium daylight when stepping onto the pitch.
 local lastLightingLobbyMode: boolean? = nil
 local function syncEnvironmentLighting()
 	local char = localPlayer.Character
@@ -95,12 +95,12 @@ local function syncEnvironmentLighting()
 	lastLightingLobbyMode = inLobby
 
 	if inLobby then
-		Lighting.Brightness = 0.85
-		Lighting.Ambient = Color3.fromRGB(78, 82, 90)
-		Lighting.OutdoorAmbient = Color3.fromRGB(64, 68, 76)
-		Lighting.EnvironmentDiffuseScale = 0.15
+		Lighting.Brightness = 1.35
+		Lighting.Ambient = Color3.fromRGB(148, 152, 160)
+		Lighting.OutdoorAmbient = Color3.fromRGB(128, 132, 140)
+		Lighting.EnvironmentDiffuseScale = 0.25
 		Lighting.EnvironmentSpecularScale = 0
-		Lighting.ExposureCompensation = -0.10
+		Lighting.ExposureCompensation = 0.0
 	else
 		Lighting.Brightness = 2.4
 		Lighting.Ambient = Color3.fromRGB(118, 134, 152)
@@ -111,7 +111,6 @@ local function syncEnvironmentLighting()
 	end
 end
 
--- Unified rig animator map covering LocalPlayer, all remote Players, and both Goalkeepers
 local rigAnimators: { [Model]: any } = {}
 
 local function ensureAnimator(model: Model?): any

@@ -1,9 +1,10 @@
 --!strict
--- Live 3D Ongoing Match Broadcast Feed for the Lobby TV (Matte Display Finish):
+-- Live 3D Ongoing Match Broadcast Feed for the Lobby TV:
 -- Attaches a PlayerGui SurfaceGui (Adornee = LobbyDressingRoom.MatchTV.TVScreen)
 -- with a live 3D ViewportFrame rendering the stadium pitch, both goals, the real
 -- Football, BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth with team-synced
--- kits), and all on-pitch Red/Blue players synced in real time.
+-- kits), and all on-pitch Red/Blue players synced in real time using the soft
+-- light Red & Blue palette.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -255,9 +256,9 @@ local function getTeamColors(sourceModel: Model, ownerPlayer: Player?): (Color3,
 	if sourceModel:GetAttribute("IsGoalkeeper") == true then
 		local gkTeam = (sourceModel:GetAttribute("TeamSide") :: string?) or "Blue"
 		if gkTeam == "Red" then
-			return Color3.fromRGB(238, 168, 38), cfg.RedAccent
+			return Color3.fromRGB(228, 178, 68), cfg.RedAccent
 		end
-		return Color3.fromRGB(196, 224, 42), cfg.BlueAccent
+		return Color3.fromRGB(192, 214, 72), cfg.BlueAccent
 	end
 	if ownerPlayer then
 		local side = (ownerPlayer:GetAttribute("TeamSide") :: string?) or "Blue"
@@ -340,8 +341,8 @@ function LobbyTVController:_initialize()
 	surfaceGui.Face = Enum.NormalId.Front
 	surfaceGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 	surfaceGui.CanvasSize = Vector2.new(1280, 520)
-	surfaceGui.LightInfluence = 0.58
-	surfaceGui.Brightness = 0.88
+	surfaceGui.LightInfluence = 0.52
+	surfaceGui.Brightness = 0.92
 	surfaceGui.AlwaysOnTop = false
 	surfaceGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	surfaceGui.ResetOnSpawn = false
@@ -414,7 +415,7 @@ function LobbyTVController:_initialize()
 	local liveBadge = Instance.new("Frame")
 	liveBadge.Size = UDim2.new(0, 86, 0, 34)
 	liveBadge.Position = UDim2.new(0, 12, 0.5, -17)
-	liveBadge.BackgroundColor3 = Color3.fromRGB(186, 32, 42)
+	liveBadge.BackgroundColor3 = cfg.RedColor
 	liveBadge.BorderSizePixel = 0
 	liveBadge.Parent = scorebug
 	local lbCorner = Instance.new("UICorner")

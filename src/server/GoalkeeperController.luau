@@ -6,7 +6,7 @@
 --   Power Shots from phasing through while keeping well-placed corners scoreable
 -- - On catch/steal, launches the ball ballistically to the farthest teammate on
 --   its defending team, strictly capped at the halfway line (Z = 0)
--- - Updates defending team & team-colored accents seamlessly at halftime swap.
+-- - Updates defending team & soft Red/Blue team accents seamlessly at halftime swap.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -27,46 +27,29 @@ local function sweptDistToVerticalCapsule(
 	yMin: number,
 	yMax: number
 ): (number, Vector3)
-	local seg = p1 - p0
 	local bestDist = math.huge
-	local bestPoint = p1
-
-	local function evalAt(t: number)
-		local pt = p0 + seg * t
+	local bestPoint = p0
+	local steps = 6
+	for s = 0, steps do
+		local t = s / steps
+		local pt = p0:Lerp(p1, t)
 		local clampedY = math.clamp(pt.Y, yMin, yMax)
 		local dx = pt.X - cx
 		local dy = pt.Y - clampedY
 		local dz = pt.Z - cz
-		local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-		if d < bestDist then
-			bestDist = d
+		local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+		if dist < bestDist then
+			bestDist = dist
 			bestPoint = pt
 		end
 	end
-
-	evalAt(0)
-	evalAt(1)
-
-	local flatLenSq = seg.X * seg.X + seg.Z * seg.Z
-	if flatLenSq > 0.0001 then
-		local tXZ = math.clamp(((cx - p0.X) * seg.X + (cz - p0.Z) * seg.Z) / flatLenSq, 0, 1)
-		evalAt(tXZ)
-	end
-
-	if math.abs(seg.Z) > 0.0001 then
-		local tZ = (cz - p0.Z) / seg.Z
-		if tZ > 0 and tZ < 1 then
-			evalAt(tZ)
-		end
-	end
-
 	return bestDist, bestPoint
 end
 
 local function sweptDistToPoint(p0: Vector3, p1: Vector3, target: Vector3): (number, Vector3)
 	local seg = p1 - p0
 	local lenSq = seg:Dot(seg)
-	local t = if lenSq > 0.0001 then math.clamp((target - p0):Dot(seg) / lenSq, 0, 1) else 1
+	local t = if lenSq > 1e-6 then math.clamp((target - p0):Dot(seg) / lenSq, 0, 1) else 0
 	local pt = p0 + seg * t
 	return (pt - target).Magnitude, pt
 end
@@ -118,11 +101,11 @@ function GoalkeeperController.new(
 	self.BallController = ballController
 	self.OnSaveEvent = onSaveEvent
 
-	self.State = "Idle" -- Idle | DiveLeft | DiveRight | Jump | Land | StandUp | HoldBall | Clear | Return
+	self.State = "Idle"
 	self.StateStart = os.clock()
 	self.DiveStartPos = homePos
 	self.DiveTargetPos = homePos
-	self.DiveHopHeight = 1.4
+	self.DiveHopHeight = 1.5
 	self.DiveWorldSign = 0
 	self.LastSaveTime = 0
 	self.ShotDetectedAt = 0
@@ -139,12 +122,11 @@ function GoalkeeperController:setDefendingTeam(teamSide: string)
 	self.DefendingTeam = teamSide
 	self.Model:SetAttribute("TeamSide", teamSide)
 
-	local accentCol = if teamSide == "Red"
-		then Color3.fromRGB(208, 44, 52)
-		else Color3.fromRGB(30, 96, 214)
+	local lCfg = Config.Lobby
+	local accentCol = if teamSide == "Red" then lCfg.RedColor else lCfg.BlueColor
 	local jerseyCol = if teamSide == "Red"
-		then Color3.fromRGB(238, 168, 38) -- Amber-gold GK kit for Red side
-		else Color3.fromRGB(196, 224, 42) -- Volt-lime GK kit for Blue side
+		then Color3.fromRGB(228, 178, 68)
+		else Color3.fromRGB(192, 214, 72)
 
 	for _, desc in self.Model:GetDescendants() do
 		if desc:IsA("BasePart") then
@@ -170,9 +152,9 @@ end
 function GoalkeeperController:_emitDust(count: number)
 	local att = self.Root:FindFirstChild("FootVFXAttachment")
 	if att then
-		local dust = att:FindFirstChild("DustPuff") :: ParticleEmitter?
-		if dust then
-			dust:Emit(count)
+		local emitter = att:FindFirstChild("DustPuff") :: ParticleEmitter?
+		if emitter then
+			emitter:Emit(count)
 		end
 	end
 end
@@ -282,8 +264,6 @@ function GoalkeeperController:triggerDive(direction: string)
 	self:_startDive(curPos.X + worldSign * Config.Goalkeeper.DiveDistance, self.HomePos.Z, 1.5, worldSign)
 end
 
--- Finds the farthest active teammate on this GK's defending team, strictly capped
--- at the halfway line (Z = 0) so the keeper never boots it past midfield.
 function GoalkeeperController:_computeTeammateLaunch(launchOrigin: Vector3): Vector3
 	local cfg = Config.Goalkeeper
 	local halfwayZ = cfg.HalfwayLineZ or 0
@@ -320,14 +300,11 @@ function GoalkeeperController:_computeTeammateLaunch(launchOrigin: Vector3): Vec
 	if bestTarget then
 		targetX = math.clamp(bestTarget.X, -halfW, halfW)
 		if self.InwardZ > 0 then
-			-- North GK (-183) defending own half [-190, 0] -> cap strictly at halfway line (0)
 			targetZ = math.clamp(bestTarget.Z, self.GoalZ + minDist, halfwayZ)
 		else
-			-- South GK (+183) defending own half [0, +190] -> cap strictly at halfway line (0)
 			targetZ = math.clamp(bestTarget.Z, halfwayZ, self.GoalZ - minDist)
 		end
 	else
-		-- No teammate on pitch: clear smoothly up toward midfield inside own half
 		targetX = (math.random() - 0.5) * 34
 		targetZ = halfwayZ - self.InwardZ * 26
 	end
@@ -337,7 +314,6 @@ function GoalkeeperController:_computeTeammateLaunch(launchOrigin: Vector3): Vec
 	local flatDist = math.max(deltaXZ.Magnitude, 12)
 	local flatDir = if deltaXZ.Magnitude > 0.01 then deltaXZ.Unit else Vector3.new(0, 0, self.InwardZ)
 
-	-- Exact ballistic solve matching Config.Ball.GravityScale & Config.Ball.AirDrag
 	local flightTime = math.clamp(flatDist / 64, 1.05, 2.55)
 	local airDrag = Config.Ball.AirDrag or 0.044
 	local effG = Workspace.Gravity * Config.Ball.GravityScale
@@ -392,8 +368,8 @@ function GoalkeeperController:_predictShotIntercept(ballPos: Vector3, ballVel: V
 		return nil, 999
 	end
 
-	local horizon = horizonOverride or 1.25
-	local segs = 14
+	local horizon = horizonOverride or 1.20
+	local segs = 12
 	local points = ShotPhysics.sampleTrajectory(ballPos, ballVel, Vector3.zero, horizon, segs)
 	local dtSeg = horizon / segs
 
@@ -561,7 +537,6 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 
 		local velTowardGoal = -(ballVel.Z * inwardZ)
 
-		-- 1. Slow rollers / weak shots near this goal
 		if isSlowBall then
 			local slowRollingTowardGoal = (velTowardGoal > 1.2) and (distBallToGoalZ < 140)
 			local slowLooseInBox = (distBallToGoalZ < 28) and (math.abs(ballPos.X) <= (halfGoal + 5.0)) and (ballSpeed <= 22)
@@ -595,7 +570,6 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 			end
 		end
 
-		-- 2. Medium / Fast incoming shots toward this goal
 		local ballDistFromKeeperZ = (ballPos.Z - curPos.Z) * inwardZ
 		local isFastShotIncoming = (not handledSlowGather)
 			and isLooseBall
@@ -613,46 +587,47 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 				local onTargetY = hitPos.Y <= (Config.Goal.Height + 1.5) and hitPos.Y >= 0
 
 				if onTargetX and onTargetY then
-					desiredX = math.clamp(hitPos.X, -maxPatrolX, maxPatrolX)
+					desiredX = math.clamp(hitPos.X, -halfGoal, halfGoal)
 
 					local lateralGap = hitPos.X - curPos.X
 					local absGap = math.abs(lateralGap)
-					local timeSinceDetect = now - self.ShotDetectedAt
-
-					local jumpDistZ = cfg.JumpTriggerDistZ or 38
-					local diveDistZ = cfg.DiveTriggerDistZ or 42
-					local jumpWindow = cfg.AutoJumpWindow or 0.48
-					local diveWindow = cfg.AutoDiveWindow or 0.48
-
-					local centerJumpReady = timeSinceDetect >= (cfg.CenterJumpReactionDelay or 0.18)
-					local diveBaseDelay = cfg.ReactionDelay or 0.36
-					local diveExtraDelay = if ballSpeed >= (cfg.PowerShotSpeedThreshold or 82)
+					local isHighCentralShot = (absGap <= 3.0) and (hitPos.Y >= 5.2)
+					local baseDelay = if isHighCentralShot
+						then (cfg.CenterJumpReactionDelay or 0.18)
+						else (cfg.ReactionDelay or 0.36)
+					local extraDelay = if (not isHighCentralShot and ballSpeed >= (cfg.PowerShotSpeedThreshold or 82))
 						then (cfg.FastShotExtraDelay or 0.08)
 						else 0
-					local diveReactionReady = timeSinceDetect >= (diveBaseDelay + diveExtraDelay)
+					local reactionReady = (now - self.ShotDetectedAt) >= (baseDelay + extraDelay)
 
-					if centerJumpReady and ballDistFromKeeperZ <= jumpDistZ and hitTime <= jumpWindow and absGap <= 3.0 and hitPos.Y >= 6.2 then
-						local jumpH = math.clamp((hitPos.Y - 5.0) * 0.78, 1.4, 4.0)
-						self:_startJump(curPos.X + lateralGap * 0.60, curPos.Z, jumpH)
-						self.ShotDetectedAt = 0
-						self.LastBallPos = ballPos
-						return
-					elseif diveReactionReady and ballDistFromKeeperZ <= diveDistZ and hitTime <= diveWindow and absGap > 2.8 then
-						local diveSign = if lateralGap < 0 then -1 else 1
-						local maxAutoDive = cfg.MaxAutoDiveDistance or 5.5
-						local diveX = curPos.X + diveSign * math.min(absGap * 0.80, maxAutoDive)
-						local hopH = math.clamp((hitPos.Y - 4.4) * 0.42, 0.8, 2.8)
-						self:_startDive(diveX, curPos.Z, hopH, diveSign)
-						self.ShotDetectedAt = 0
-						self.LastBallPos = ballPos
-						return
+					if reactionReady then
+						local jumpDistZ = cfg.JumpTriggerDistZ or 38
+						local diveDistZ = cfg.DiveTriggerDistZ or 42
+						local jumpWindow = cfg.AutoJumpWindow or 0.48
+						local diveWindow = cfg.AutoDiveWindow or 0.48
+
+						if ballDistFromKeeperZ <= jumpDistZ and hitTime <= jumpWindow and isHighCentralShot then
+							local jumpH = math.clamp((hitPos.Y - 4.4) * 0.85, 1.4, 4.0)
+							self:_startJump(curPos.X + lateralGap * 0.75, curPos.Z, jumpH)
+							self.ShotDetectedAt = 0
+							self.LastBallPos = ballPos
+							return
+						elseif ballDistFromKeeperZ <= diveDistZ and hitTime <= diveWindow and absGap > 2.2 then
+							local diveSign = if lateralGap < 0 then -1 else 1
+							local maxAutoDive = cfg.MaxAutoDiveDistance or 5.5
+							local diveX = curPos.X + diveSign * math.min(absGap * 0.82, maxAutoDive)
+							local hopH = math.clamp((hitPos.Y - 4.6) * 0.42, 0.8, 2.8)
+							self:_startDive(diveX, curPos.Z, hopH, diveSign)
+							self.ShotDetectedAt = 0
+							self.LastBallPos = ballPos
+							return
+						end
 					end
 				end
 			end
 		elseif not handledSlowGather then
 			self.ShotDetectedAt = 0
 
-			-- Only rush/dive at opposing attackers dribbling inside the 6-yard box
 			local owner = self.BallController.Owner
 			local isOpposingAttacker = owner ~= nil and ((owner:GetAttribute("TeamSide") :: string?) ~= self.DefendingTeam)
 			if isOpposingAttacker and ballInFrontOfGoal and distBallToGoalZ < 14 then
@@ -688,7 +663,6 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 		self.Model:SetAttribute("MoveSpeed", movedSpeed)
 	end
 
-	-- Skip save checks if another GK already holds the ball or save cooldown is active
 	if self.BallController.GKHasBall or (now - self.LastSaveTime) < 0.45 then
 		self.LastBallPos = ballPos
 		return
@@ -711,7 +685,6 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 	end
 
 	if isPossessedByAttacker then
-		-- Don't steal the ball off your own defending teammate dribbling out of the box
 		if (owner:GetAttribute("TeamSide") :: string?) ~= self.DefendingTeam then
 			local stealReach = if isDiving then (cfg.DiveStealRadius or 4.5) else (cfg.StealRadius or 3.6)
 			local keeperCenter = rootPos + Vector3.new(if isDiving then self.DiveWorldSign * 1.4 else 0, 0.3, 0)
@@ -746,8 +719,8 @@ function GoalkeeperController:step(dt: number, activePitchPlayers: { Player }?)
 				ballPos,
 				rootPos.X,
 				rootPos.Z,
-				math.max(0.5, rootPos.Y - 2.6),
-				rootPos.Y + 4.3
+				rootPos.Y - 1.2,
+				rootPos.Y + 4.35
 			)
 			local jumpReach = cfg.JumpSaveReachRadius or 3.9
 			if isPowerSpeed and math.abs(jumpPt.X - rootPos.X) > 2.8 then

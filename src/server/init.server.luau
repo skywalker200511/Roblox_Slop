@@ -1,6 +1,6 @@
 --!strict
 -- Server entry point:
--- 1. Builds the football stadium + circular domed dressing room lobby
+-- 1. Builds the football stadium + white-themed circular domed dressing room lobby
 -- 2. Spawns TWO Goalkeepers (GoalkeeperNorth at -Z, GoalkeeperSouth at +Z),
 --    each synced to its defending team and launching catches to the farthest
 --    teammate strictly capped at the halfway line (Z = 0)
@@ -110,10 +110,11 @@ local function applyTeamKitToRig(rig: Model?, teamSide: string)
 	if not rig or not rig.Parent then
 		return
 	end
+	local lCfg = Config.Lobby
 	local jerseyColor = if teamSide == "Red"
-		then Color3.fromRGB(208, 44, 52)
-		elseif teamSide == "Blue" then Color3.fromRGB(30, 96, 214)
-		else Color3.fromRGB(68, 76, 92)
+		then lCfg.RedColor
+		elseif teamSide == "Blue" then lCfg.BlueColor
+		else Color3.fromRGB(132, 142, 158)
 
 	for _, desc in rig:GetDescendants() do
 		if desc:IsA("BasePart") and JERSEY_PART_NAMES[desc.Name] then
@@ -151,7 +152,7 @@ local function getLobbySpawnCF(playerIndex: number): CFrame
 end
 
 local function getPitchSpawnCF(player: Player, teamSide: string): CFrame
-	local defendSign = matchManager:getTeamDefendEndSign(teamSide) -- +1 spawns at +Z facing -Z; -1 spawns at -Z facing +Z
+	local defendSign = matchManager:getTeamDefendEndSign(teamSide)
 	local sideCount = 0
 	for _, p in Players:GetPlayers() do
 		local st = matchManager.PlayerStats[p]
@@ -187,7 +188,6 @@ local ballController = BallController.new(noOpFeedback, triggerPlayerLaunch, fun
 	matchManager:recordTouch(player)
 end)
 
--- Dual Goalkeepers: North guards AwayGoal (-190), South guards HomeGoal (+190)
 local gkNorth = GoalkeeperController.new(ballController, noOpFeedback, -1, "GoalkeeperNorth", matchManager:getDefendingTeamForGoal(-1))
 local gkSouth = GoalkeeperController.new(ballController, noOpFeedback, 1, "GoalkeeperSouth", matchManager:getDefendingTeamForGoal(1))
 local goalkeepers = { gkNorth, gkSouth }
@@ -336,7 +336,6 @@ goalManager = GoalManager.new(
 			end
 		end
 
-		-- Record 1.1s post-goal net impact, then launch skippable cinematic replay with yards & 3-phase speed
 		replayManager:beginGoalCapture({
 			scoringTeam = goalEntry.ScoringTeam,
 			scorerName = goalEntry.ScorerName,
@@ -350,7 +349,6 @@ goalManager = GoalManager.new(
 			halfLabel = goalEntry.HalfLabel,
 			shotYards = shotYards,
 		}, goalBallPos, function()
-			-- After replay finishes (or 75% skip), reset for kickoff unless half/match ended
 			if matchManager:isPlaying() then
 				resetPitchForKickoff(false)
 			end
@@ -408,7 +406,6 @@ local function enterMatchOnTeam(player: Player, teamSide: string)
 	pivotRigTo(char, spawnCF, teamSide)
 	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(spawnCF))
 
-	-- If entering while a break screen (Halftime/Fulltime) is active, send current overlay state
 	if matchManager:isFrozenPhase() then
 		MatchStateRemote:FireClient(player, "Overlay", matchManager:buildSummaryPayload())
 	end
@@ -568,7 +565,6 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		local curveSign = if typeof(data.curveSign) == "number" then math.clamp(math.round(data.curveSign), -1, 1) else 0
 		local isPowerShot = data.isPowerShot == true
 		if isPowerShot and now < (cd.powerShotReadyAt - 0.12) then
-			-- Authoritative 20s Power Shot limit: downgrade to normal/curve shot if still cooling down
 			isPowerShot = false
 		end
 
@@ -630,7 +626,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local now = os.clock()
 	local activePitchPlayers = getActivePitchPlayers()
 
-	-- Match state machine (2:30 halves, 5s halftime stats/ratings, side swap, fulltime summary)
 	local isReplayBusy = replayManager.IsPlayingReplay or replayManager.IsCapturingPostGoal
 	matchManager:step(clampedDt, #activePitchPlayers, isReplayBusy, {
 		onFreeze = function()
@@ -652,13 +647,11 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end,
 	})
 
-	-- Keep ball frozen during active replay playback as well
 	local shouldFreezeBall = matchManager:isFrozenPhase() or replayManager.IsPlayingReplay
 	if ballController.Frozen ~= shouldFreezeBall then
 		ballController:setFrozen(shouldFreezeBall)
 	end
 
-	-- Active slide tackles
 	for player, slide in activeSlides do
 		if now >= slide.endTime or not player.Parent or isPlayerInLobby(player) or shouldFreezeBall then
 			activeSlides[player] = nil
