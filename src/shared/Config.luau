@@ -1,11 +1,10 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Includes pitch/stadium geometry, circular domed dressing room lobby geometry,
--- 5-minute 2-half match & skippable goal replay rules (yards + 3-phase slow/0.75x/slow),
--- calmer movement & dribbling, time-scaled ball physics, speed-scaled flick-ups,
--- quick-tap knock-on push touches, loose-ball shot/volley pre-loading with W
--- ball-homing, balanced action cooldowns (20s Power Shot, 3s Slide Tackle, 1.5s Poke),
--- and dual Goalkeeper AI.
+-- Includes pitch/stadium geometry, white-themed circular domed dressing room
+-- lobby with soft light Red & Blue palette, 5-minute 2-half match & skippable
+-- goal replay rules, calmer movement & dribbling, time-scaled ball physics,
+-- speed-scaled flick-ups, quick-tap knock-on push touches, loose-ball shot/volley
+-- pre-loading with W ball-homing, balanced action cooldowns, and dual GK AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -26,7 +25,8 @@ local Config = {
 		CornerArcRadius = 7.0,
 	},
 
-	-- Circular domed dressing room lobby positioned cleanly away from the pitch
+	-- White-themed circular domed dressing room lobby + soft light Red & Blue palette
+	-- (shared across lobby, jerseys, HUD scoreboard, side picker, replays, and summary UI)
 	Lobby = {
 		Center = Vector3.new(0, 120, 700), -- Floor top sits at Y = 120.0
 		Radius = 56, -- 112-stud diameter circular room
@@ -35,12 +35,12 @@ local Config = {
 		Segments = 32,
 		CenterDaisRadius = 11.5,
 		SpawnPos = Vector3.new(0, 123.65, 722),
-		RedColor = Color3.fromRGB(196, 44, 52),
-		RedAccent = Color3.fromRGB(232, 74, 80),
-		RedFloorTint = Color3.fromRGB(58, 30, 34),
-		BlueColor = Color3.fromRGB(34, 96, 204),
-		BlueAccent = Color3.fromRGB(78, 152, 246),
-		BlueFloorTint = Color3.fromRGB(28, 40, 62),
+		RedColor = Color3.fromRGB(224, 96, 102), -- Soft coral-rose red
+		RedAccent = Color3.fromRGB(238, 134, 138), -- Light rose highlight
+		RedFloorTint = Color3.fromRGB(236, 206, 208), -- Soft blush floor track
+		BlueColor = Color3.fromRGB(88, 156, 232), -- Soft sky-cerulean blue
+		BlueAccent = Color3.fromRGB(132, 184, 244), -- Light powder-sky highlight
+		BlueFloorTint = Color3.fromRGB(206, 222, 240), -- Soft ice-blue floor track
 	},
 
 	Goal = {

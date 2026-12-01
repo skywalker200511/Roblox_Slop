@@ -1,9 +1,9 @@
 --!strict
--- Matte "ENTER" Stadium Tunnel Doorway & Walk-On Floor Trigger Pad:
+-- White-Themed "ENTER" Stadium Tunnel Doorway & Walk-On Floor Trigger Pad:
 -- Mounted directly beneath the huge MatchTV on the -Z feature wall:
--- - Matte dark slate tunnel portal with Red (-X) and Blue (+X) painted edge trims
--- - Crisp matte "ENTER" overhead lintel sign ("PITCH TUNNEL • CHOOSE SIDE")
--- - Recessed stadium tunnel interior graphic
+-- - Bright matte white tunnel portal with soft Red (-X) and soft Blue (+X) trims
+-- - Crisp white & soft-emerald "ENTER" overhead lintel sign
+-- - Recessed stadium tunnel perspective graphic
 -- - Walk-on floor trigger pad ("EnterDoorTrigger") that opens the client-side
 --   Red/Blue Side Picker UI when stepped onto
 
@@ -62,10 +62,10 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 	local pillarW = 1.05
 	local pillarD = 1.45
 
-	local matteSlate = Color3.fromRGB(24, 28, 36)
-	local brushedTrim = Color3.fromRGB(68, 76, 88)
-	local tunnelDark = Color3.fromRGB(16, 20, 28)
-	local enterGreen = Color3.fromRGB(72, 186, 122)
+	local whitePortal = Color3.fromRGB(240, 243, 248)
+	local silverTrim = Color3.fromRGB(196, 204, 216)
+	local tunnelRecess = Color3.fromRGB(214, 224, 234)
+	local enterEmerald = Color3.fromRGB(58, 168, 108)
 
 	local redSideSign = 1
 	local blueSideSign = -1
@@ -78,17 +78,16 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 			Name = side.Name,
 			Size = Vector3.new(pillarW, portalH + 1.4, pillarD),
 			CFrame = doorMountCF * CFrame.new(side.Sign * (portalW * 0.5 + pillarW * 0.5), floorY + (portalH + 1.4) * 0.5, -0.25),
-			Color = matteSlate,
+			Color = whitePortal,
 			Material = Enum.Material.SmoothPlastic,
 			CanCollide = true,
 			CanQuery = true,
 			Parent = model,
 		})
 
-		-- Matte team accent strip running up each pillar (zero Neon glow)
 		makePart({
 			Name = side.Name .. "Trim",
-			Size = Vector3.new(0.16, portalH + 0.6, 0.22),
+			Size = Vector3.new(0.18, portalH + 0.6, 0.22),
 			CFrame = doorMountCF * CFrame.new(side.Sign * (portalW * 0.5 + 0.04), floorY + (portalH + 0.6) * 0.5, -0.96),
 			Color = side.TrimCol,
 			Material = Enum.Material.SmoothPlastic,
@@ -101,7 +100,7 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 		Name = "DoorLintel",
 		Size = Vector3.new(portalW + pillarW * 2 + 0.6, 1.75, pillarD + 0.35),
 		CFrame = doorMountCF * CFrame.new(0, lintelY, -0.35),
-		Color = matteSlate,
+		Color = whitePortal,
 		Material = Enum.Material.SmoothPlastic,
 		CanCollide = true,
 		Parent = model,
@@ -111,7 +110,7 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 		Name = "LintelTopTrim",
 		Size = Vector3.new(portalW + pillarW * 2 + 0.7, 0.16, pillarD + 0.42),
 		CFrame = doorMountCF * CFrame.new(0, lintelY + 0.92, -0.35),
-		Color = brushedTrim,
+		Color = silverTrim,
 		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
@@ -119,7 +118,7 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 		Name = "LintelBottomTrim",
 		Size = Vector3.new(portalW - 0.2, 0.14, 0.22),
 		CFrame = doorMountCF * CFrame.new(0, floorY + portalH - 0.04, -0.88),
-		Color = enterGreen,
+		Color = enterEmerald,
 		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
@@ -128,7 +127,7 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 		Name = "EnterSignPlate",
 		Size = Vector3.new(portalW - 0.4, 1.42, 0.16),
 		CFrame = doorMountCF * CFrame.new(0, lintelY, -1.24),
-		Color = Color3.fromRGB(20, 24, 32),
+		Color = Color3.fromRGB(246, 248, 252),
 		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
@@ -137,19 +136,19 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 	signGui.Name = "EnterSignGui"
 	signGui.Face = Enum.NormalId.Front
 	signGui.CanvasSize = Vector2.new(640, 110)
-	signGui.LightInfluence = 0.75
-	signGui.Brightness = 0.85
+	signGui.LightInfluence = 0.65
+	signGui.Brightness = 0.95
 	signGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 	signGui.Parent = signPart
 
 	local signFrame = Instance.new("Frame")
 	signFrame.Size = UDim2.fromScale(1, 1)
-	signFrame.BackgroundColor3 = Color3.fromRGB(18, 24, 32)
+	signFrame.BackgroundColor3 = Color3.fromRGB(246, 249, 252)
 	signFrame.BorderSizePixel = 0
 	signFrame.Parent = signGui
 
 	local signStroke = Instance.new("UIStroke")
-	signStroke.Color = enterGreen
+	signStroke.Color = enterEmerald
 	signStroke.Thickness = 3
 	signStroke.Parent = signFrame
 
@@ -159,7 +158,7 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 	enterTitle.BackgroundTransparency = 1
 	enterTitle.Font = Enum.Font.GothamBlack
 	enterTitle.Text = "ENTER"
-	enterTitle.TextColor3 = enterGreen
+	enterTitle.TextColor3 = enterEmerald
 	enterTitle.TextSize = 58
 	enterTitle.Parent = signFrame
 
@@ -169,7 +168,7 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 	enterSub.BackgroundTransparency = 1
 	enterSub.Font = Enum.Font.GothamBold
 	enterSub.Text = "PITCH TUNNEL  •  CHOOSE RED OR BLUE"
-	enterSub.TextColor3 = Color3.fromRGB(206, 216, 230)
+	enterSub.TextColor3 = Color3.fromRGB(64, 74, 92)
 	enterSub.TextSize = 20
 	enterSub.Parent = signFrame
 
@@ -177,7 +176,7 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 		Name = "TunnelBackdrop",
 		Size = Vector3.new(portalW, portalH, 0.28),
 		CFrame = doorMountCF * CFrame.new(0, floorY + portalH * 0.5, 0.12),
-		Color = tunnelDark,
+		Color = tunnelRecess,
 		Material = Enum.Material.SmoothPlastic,
 		CanCollide = true,
 		CanQuery = true,
@@ -188,23 +187,23 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 	portalGui.Name = "TunnelPortalGui"
 	portalGui.Face = Enum.NormalId.Front
 	portalGui.CanvasSize = Vector2.new(600, 480)
-	portalGui.LightInfluence = 0.78
-	portalGui.Brightness = 0.85
+	portalGui.LightInfluence = 0.65
+	portalGui.Brightness = 0.95
 	portalGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 	portalGui.Parent = tunnelBack
 
 	local pBg = Instance.new("Frame")
 	pBg.Size = UDim2.fromScale(1, 1)
-	pBg.BackgroundColor3 = Color3.fromRGB(16, 22, 30)
+	pBg.BackgroundColor3 = Color3.fromRGB(224, 232, 240)
 	pBg.BorderSizePixel = 0
 	pBg.Parent = portalGui
 
 	local grad = Instance.new("UIGradient")
 	grad.Rotation = 90
 	grad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 24, 34)),
-		ColorSequenceKeypoint.new(0.65, Color3.fromRGB(24, 40, 38)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(38, 86, 54)),
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(232, 238, 246)),
+		ColorSequenceKeypoint.new(0.65, Color3.fromRGB(212, 232, 222)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(168, 214, 182)),
 	})
 	grad.Parent = pBg
 
@@ -217,8 +216,8 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 		arch.BorderSizePixel = 0
 		arch.Parent = pBg
 		local st = Instance.new("UIStroke")
-		st.Color = Color3.fromRGB(112, 176, 146)
-		st.Transparency = 0.35 + ring * 0.16
+		st.Color = Color3.fromRGB(118, 174, 144)
+		st.Transparency = 0.25 + ring * 0.16
 		st.Thickness = 3
 		st.Parent = arch
 	end
@@ -229,7 +228,7 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 	portalPrompt.BackgroundTransparency = 1
 	portalPrompt.Font = Enum.Font.GothamBlack
 	portalPrompt.Text = "STEP ON PAD TO ENTER"
-	portalPrompt.TextColor3 = Color3.fromRGB(224, 232, 242)
+	portalPrompt.TextColor3 = Color3.fromRGB(36, 46, 58)
 	portalPrompt.TextSize = 30
 	portalPrompt.Parent = pBg
 
@@ -241,7 +240,7 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 		Name = "EnterDoorTrigger",
 		Size = Vector3.new(padW, 0.14, padD),
 		CFrame = padCF,
-		Color = Color3.fromRGB(28, 34, 44),
+		Color = Color3.fromRGB(238, 242, 248),
 		Material = Enum.Material.SmoothPlastic,
 		CanCollide = false,
 		CanQuery = true,
@@ -269,7 +268,7 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 		Name = "PadTrimFront",
 		Size = Vector3.new(padW - 0.48, 0.16, 0.22),
 		CFrame = padCF * CFrame.new(0, 0.02, -(padD * 0.5 - 0.11)),
-		Color = enterGreen,
+		Color = enterEmerald,
 		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
@@ -278,8 +277,8 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 	padGui.Name = "PadLabelGui"
 	padGui.Face = Enum.NormalId.Top
 	padGui.CanvasSize = Vector2.new(520, 220)
-	padGui.LightInfluence = 0.78
-	padGui.Brightness = 0.85
+	padGui.LightInfluence = 0.65
+	padGui.Brightness = 0.95
 	padGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 	padGui.Parent = triggerPad
 
@@ -288,7 +287,7 @@ function LobbyEnterDoor.build(lobbyRoot: Folder, doorMountCF: CFrame): EnterDoor
 	padLbl.BackgroundTransparency = 1
 	padLbl.Font = Enum.Font.GothamBlack
 	padLbl.Text = "▲  ENTER MATCH  ▲"
-	padLbl.TextColor3 = enterGreen
+	padLbl.TextColor3 = enterEmerald
 	padLbl.TextSize = 36
 	padLbl.Parent = padGui
 

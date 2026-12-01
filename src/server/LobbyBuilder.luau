@@ -1,12 +1,12 @@
 --!strict
--- Circular Domed Dressing Room Lobby Builder:
--- - Task 1: 112-stud-diameter circular room, split Red (-X) & Blue (+X) floor &
---   walls, 6-tier ribbed dome ceiling with oculus halo, and balanced matte lighting
--- - Task 2: Traditional numbered lockers (1–11 per side), hanging numbered jerseys,
---   sculpted football boots, benches, folded kits/towels, and sideline props
--- - Task 3: Circular center table with 4 angled 360-degree live Player Info consoles
--- - Task 4: Huge match-end broadcast TV screen with live ongoing match feed
--- - Task 5: Illuminated "ENTER" tunnel doorway & walk-on trigger pad
+-- White-Themed Circular Domed Dressing Room Lobby Builder:
+-- - Bright matte alabaster-white circular room, split soft-Red (-X) & soft-Blue (+X)
+--   floor tracks & wall headers, 6-tier white ribbed dome ceiling with frosted
+--   oculus skylight, and balanced bright indoor lighting (zero Neon glare)
+-- - Traditional white & light-oak numbered lockers (1–11 per side), hanging
+--   numbered jerseys, boots, benches, and sideline props via LobbyPropsBuilder
+-- - White-themed circular center table with 4 angled 360-degree Player Info consoles
+-- - White/silver framed match-end broadcast TV screen + "ENTER" tunnel doorway
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -90,7 +90,7 @@ local function addWallSign(
 		Name = name,
 		Size = size,
 		CFrame = cf,
-		Color = Color3.fromRGB(24, 28, 36),
+		Color = Color3.fromRGB(204, 210, 220),
 		Material = Enum.Material.SmoothPlastic,
 		Parent = parent,
 	})
@@ -99,8 +99,8 @@ local function addWallSign(
 	gui.Name = name .. "Gui"
 	gui.Face = Enum.NormalId.Front
 	gui.CanvasSize = Vector2.new(640, 180)
-	gui.LightInfluence = 0.78
-	gui.Brightness = 0.85
+	gui.LightInfluence = 0.65
+	gui.Brightness = 0.95
 	gui.Parent = backing
 
 	local frame = Instance.new("Frame")
@@ -110,8 +110,8 @@ local function addWallSign(
 	frame.Parent = gui
 
 	local bar = Instance.new("Frame")
-	bar.Size = UDim2.new(1, 0, 0, 12)
-	bar.Position = UDim2.new(0, 0, 1, -12)
+	bar.Size = UDim2.new(1, 0, 0, 14)
+	bar.Position = UDim2.new(0, 0, 1, -14)
 	bar.BackgroundColor3 = accentColor
 	bar.BorderSizePixel = 0
 	bar.Parent = frame
@@ -122,7 +122,7 @@ local function addWallSign(
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamBlack
 	title.Text = titleText
-	title.TextColor3 = Color3.fromRGB(234, 238, 244)
+	title.TextColor3 = Color3.fromRGB(34, 40, 52)
 	title.TextScaled = true
 	title.Parent = frame
 
@@ -143,12 +143,13 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 	floorFolder.Name = "Floor"
 	floorFolder.Parent = parent
 
+	-- Clean bright off-white concrete slab
 	local baseFloor = makePart({
 		Name = "MainFloorSlab",
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(2.0, radius * 2 + 4, radius * 2 + 4),
 		CFrame = CFrame.new(center.X, center.Y - 1.0, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(32, 36, 44),
+		Color = Color3.fromRGB(232, 235, 240),
 		Material = Enum.Material.Concrete,
 		CanCollide = true,
 		CanQuery = true,
@@ -200,7 +201,7 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 			Name = "InnerWalkway_" .. tostring(i + 1),
 			Size = Vector3.new(inWidth, 0.03, inDepth),
 			CFrame = CFrame.fromMatrix(inPos, right, Vector3.yAxis, -radial),
-			Color = if i % 2 == 0 then Color3.fromRGB(38, 42, 52) else Color3.fromRGB(34, 38, 46),
+			Color = if i % 2 == 0 then Color3.fromRGB(238, 240, 245) else Color3.fromRGB(226, 230, 238),
 			Material = Enum.Material.SmoothPlastic,
 			Parent = floorFolder,
 		})
@@ -214,7 +215,7 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 			Name = if zSign < 0 then "CenterDividerNorth" else "CenterDividerSouth",
 			Size = Vector3.new(0.70, 0.08, halfSpan),
 			Position = center + Vector3.new(0, 0.045, zSign * divCenterOffset),
-			Color = Color3.fromRGB(198, 206, 218),
+			Color = Color3.fromRGB(178, 186, 198),
 			Material = Enum.Material.SmoothPlastic,
 			Parent = floorFolder,
 		})
@@ -225,7 +226,7 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(0.14, (daisR + 0.8) * 2, (daisR + 0.8) * 2),
 		CFrame = CFrame.new(center.X, center.Y + 0.07, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(168, 176, 188),
+		Color = Color3.fromRGB(196, 204, 214),
 		Material = Enum.Material.SmoothPlastic,
 		Parent = floorFolder,
 	})
@@ -234,7 +235,7 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(0.18, daisR * 2, daisR * 2),
 		CFrame = CFrame.new(center.X, center.Y + 0.09, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(28, 32, 40),
+		Color = Color3.fromRGB(242, 244, 248),
 		Material = Enum.Material.SmoothPlastic,
 		Parent = floorFolder,
 	})
@@ -267,10 +268,10 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 	local panelW = 2 * radius * math.tan(dTheta * 0.5) + 0.55
 	local wallThick = 2.4
 
-	local darkSlate = Color3.fromRGB(36, 40, 48)
-	local featureSlate = Color3.fromRGB(26, 30, 38)
-	local flutedWood = Color3.fromRGB(116, 86, 62)
-	local matteBlack = Color3.fromRGB(24, 28, 34)
+	local alabasterWhite = Color3.fromRGB(238, 240, 245)
+	local featurePearl = Color3.fromRGB(224, 228, 236)
+	local warmOak = Color3.fromRGB(194, 162, 128)
+	local coolTrim = Color3.fromRGB(198, 204, 214)
 
 	for i = 0, segments - 1 do
 		local theta = (i + 0.5) * dTheta
@@ -286,7 +287,7 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 			Name = "WallPanel_" .. tostring(i + 1),
 			Size = Vector3.new(panelW, wallH + 0.5, wallThick),
 			CFrame = CFrame.fromMatrix(wallPos, right, Vector3.yAxis, radial),
-			Color = if isTVDoorBay then featureSlate else darkSlate,
+			Color = if isTVDoorBay then featurePearl else alabasterWhite,
 			Material = Enum.Material.Concrete,
 			CanCollide = true,
 			CanQuery = true,
@@ -298,31 +299,31 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 			Name = "WallBaseboard_" .. tostring(i + 1),
 			Size = Vector3.new(panelW - 0.2, 1.1, 0.35),
 			CFrame = CFrame.fromMatrix(basePos, right, Vector3.yAxis, radial),
-			Color = matteBlack,
+			Color = coolTrim,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = wallFolder,
 		})
 
 		local teamCol = if isBlue then cfg.BlueColor else cfg.RedColor
-		local teamMuted = if isBlue then Color3.fromRGB(58, 108, 178) else Color3.fromRGB(168, 56, 62)
+		local teamAccent = if isBlue then cfg.BlueAccent else cfg.RedAccent
 
 		local cornicePos = center + radial * (radius - 0.35) + Vector3.new(0, wallH - 1.3, 0)
 		makePart({
 			Name = "WallCornice_" .. tostring(i + 1),
 			Size = Vector3.new(panelW + 0.1, 1.8, 0.85),
 			CFrame = CFrame.fromMatrix(cornicePos, right, Vector3.yAxis, radial),
-			Color = if isTVDoorBay then matteBlack else teamCol,
+			Color = if isTVDoorBay then Color3.fromRGB(208, 214, 224) else teamCol,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = wallFolder,
 		})
 
-		-- Matte painted cove trim strip (zero Neon glow)
+		-- Soft pastel matte cove trim strip
 		local covePos = center + radial * (radius - 0.65) + Vector3.new(0, wallH - 2.35, 0)
 		makePart({
 			Name = "WallCoveTrim_" .. tostring(i + 1),
 			Size = Vector3.new(panelW - 0.4, 0.24, 0.22),
 			CFrame = CFrame.fromMatrix(covePos, right, Vector3.yAxis, radial),
-			Color = if isTVDoorBay then Color3.fromRGB(148, 156, 168) else teamMuted,
+			Color = if isTVDoorBay then Color3.fromRGB(224, 228, 236) else teamAccent,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = wallFolder,
 		})
@@ -333,7 +334,7 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 				Name = "LockerZoneUpperPanel_" .. tostring(i + 1),
 				Size = Vector3.new(panelW - 1.4, 8.2, 0.24),
 				CFrame = CFrame.fromMatrix(upperPos, right, Vector3.yAxis, radial),
-				Color = if isBlue then Color3.fromRGB(30, 44, 70) else Color3.fromRGB(64, 32, 38),
+				Color = if isBlue then Color3.fromRGB(222, 234, 246) else Color3.fromRGB(246, 222, 224),
 				Material = Enum.Material.SmoothPlastic,
 				Parent = wallFolder,
 			})
@@ -347,7 +348,7 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 					Name = "RearWoodSlat",
 					Size = Vector3.new(0.65, wallH - 4.4, 0.36),
 					CFrame = CFrame.fromMatrix(slatPos, right, Vector3.yAxis, radial),
-					Color = flutedWood,
+					Color = warmOak,
 					Material = Enum.Material.Wood,
 					Parent = wallFolder,
 				})
@@ -365,9 +366,9 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 			local pilW = if isTVFramePillar or isCenterRearPillar then 1.9 else 0.95
 			local pilD = if isTVFramePillar or isCenterRearPillar then 1.6 else 0.95
 			local pilCol = if isTVFramePillar
-				then matteBlack
+				then Color3.fromRGB(204, 210, 220)
 				elseif isCenterRearPillar then Color3.fromRGB(186, 194, 206)
-				else flutedWood
+				else warmOak
 			local pilMat = if isTVFramePillar or isCenterRearPillar then Enum.Material.SmoothPlastic else Enum.Material.Wood
 
 			local pilPos = center + sRadial * (radius - pilD * 0.42) + Vector3.new(0, wallH * 0.5, 0)
@@ -387,7 +388,7 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		Name = "TVDoorFeatureWall",
 		Size = Vector3.new(41.5, wallH - 2.4, 1.4),
 		Position = Vector3.new(center.X, center.Y + (wallH - 2.4) * 0.5, featureZ),
-		Color = Color3.fromRGB(22, 26, 34),
+		Color = Color3.fromRGB(228, 232, 240),
 		Material = Enum.Material.SmoothPlastic,
 		CanCollide = true,
 		CanQuery = true,
@@ -400,8 +401,8 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		"RedSideHeader",
 		CFrame.lookAt(redSignPos, Vector3.new(center.X, redSignPos.Y, center.Z)),
 		Vector3.new(18, 4.4, 0.4),
-		Color3.fromRGB(48, 22, 26),
-		Color3.fromRGB(204, 68, 74),
+		Color3.fromRGB(246, 232, 234),
+		cfg.RedColor,
 		"RED DRESSING ROOM",
 		"HOME SQUAD  •  1 – 11"
 	)
@@ -412,8 +413,8 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		"BlueSideHeader",
 		CFrame.lookAt(blueSignPos, Vector3.new(center.X, blueSignPos.Y, center.Z)),
 		Vector3.new(18, 4.4, 0.4),
-		Color3.fromRGB(22, 36, 58),
-		Color3.fromRGB(72, 134, 214),
+		Color3.fromRGB(230, 238, 248),
+		cfg.BlueColor,
 		"BLUE DRESSING ROOM",
 		"AWAY SQUAD  •  1 – 11"
 	)
@@ -424,14 +425,15 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		"LockerRoomCrestSign",
 		CFrame.lookAt(rearSignPos, Vector3.new(center.X, rearSignPos.Y, center.Z)),
 		Vector3.new(20, 5.2, 0.45),
-		Color3.fromRGB(26, 30, 38),
-		Color3.fromRGB(206, 172, 68),
+		Color3.fromRGB(240, 242, 246),
+		Color3.fromRGB(186, 148, 52),
 		"MATCHDAY LOCKER ROOM",
 		"PICK YOUR SIDE AT THE TUNNEL"
 	)
 end
 
 local function buildDomeCeiling(parent: Instance, center: Vector3, radius: number, wallH: number, domeH: number, segments: number)
+	local cfg = Config.Lobby
 	local domeFolder = Instance.new("Folder")
 	domeFolder.Name = "DomeCeiling"
 	domeFolder.Parent = parent
@@ -440,9 +442,9 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 	local bands = 6
 	local phiMax = math.rad(78)
 
-	local shellDark = Color3.fromRGB(30, 34, 42)
-	local shellMid = Color3.fromRGB(36, 40, 50)
-	local ribColor = Color3.fromRGB(22, 26, 32)
+	local shellBright = Color3.fromRGB(242, 244, 248)
+	local shellPearl = Color3.fromRGB(230, 234, 242)
+	local ribColor = Color3.fromRGB(198, 205, 216)
 
 	for band = 1, bands do
 		local phi0 = ((band - 1) / bands) * phiMax
@@ -454,7 +456,7 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 		local y1 = wallH + domeH * math.sin(phi1)
 
 		local panelW = 2 * r0 * math.tan(dTheta * 0.5) + 0.70
-		local bandColor = if band % 2 == 0 then shellMid else shellDark
+		local bandColor = if band % 2 == 0 then shellPearl else shellBright
 
 		for i = 0, segments - 1 do
 			local theta = (i + 0.5) * dTheta
@@ -514,7 +516,7 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 					Name = "DomeRibTrim",
 					Size = Vector3.new(0.16, segLen - 0.25, 0.14),
 					CFrame = CFrame.fromMatrix(midPos + inwardNormal * 0.94, rightVec, upVec, inwardNormal),
-					Color = if isBlueHalf then Color3.fromRGB(52, 92, 148) elseif isRedHalf then Color3.fromRGB(142, 52, 58) else Color3.fromRGB(150, 158, 170),
+					Color = if isBlueHalf then cfg.BlueAccent elseif isRedHalf then cfg.RedAccent else Color3.fromRGB(220, 226, 236),
 					Material = Enum.Material.SmoothPlastic,
 					Parent = domeFolder,
 				})
@@ -530,18 +532,17 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(1.2, (oculusR + 1.4) * 2, (oculusR + 1.4) * 2),
 		CFrame = CFrame.new(center.X, oculusY + 0.9, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(24, 28, 36),
+		Color = Color3.fromRGB(204, 210, 220),
 		Material = Enum.Material.SmoothPlastic,
 		Parent = domeFolder,
 	})
 
-	-- Matte frosted skylight panel (no Neon)
 	makePart({
 		Name = "DomeOculusPanel",
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(0.4, (oculusR - 0.5) * 2, (oculusR - 0.5) * 2),
 		CFrame = CFrame.new(center.X, oculusY + 0.25, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(186, 194, 206),
+		Color = Color3.fromRGB(246, 248, 252),
 		Material = Enum.Material.SmoothPlastic,
 		Parent = domeFolder,
 	})
@@ -560,7 +561,7 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 			Name = "HaloFrame_" .. tostring(i + 1),
 			Size = Vector3.new(hSegW, 0.85, 1.15),
 			CFrame = CFrame.fromMatrix(pos, right, Vector3.yAxis, radial),
-			Color = Color3.fromRGB(26, 30, 38),
+			Color = Color3.fromRGB(206, 212, 222),
 			Material = Enum.Material.SmoothPlastic,
 			Parent = domeFolder,
 		})
@@ -568,7 +569,7 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 			Name = "HaloDiffuser_" .. tostring(i + 1),
 			Size = Vector3.new(hSegW - 0.1, 0.22, 0.72),
 			CFrame = CFrame.fromMatrix(pos + Vector3.new(0, -0.45, 0), right, Vector3.yAxis, radial),
-			Color = Color3.fromRGB(196, 192, 182),
+			Color = Color3.fromRGB(244, 246, 250),
 			Material = Enum.Material.SmoothPlastic,
 			Parent = domeFolder,
 		})
@@ -582,7 +583,7 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 			Shape = Enum.PartType.Cylinder,
 			Size = Vector3.new(5.4, 0.22, 0.22),
 			CFrame = CFrame.new(rx, haloY + 2.7, rz) * CFrame.Angles(0, 0, math.rad(90)),
-			Color = Color3.fromRGB(64, 72, 84),
+			Color = Color3.fromRGB(178, 186, 198),
 			Material = Enum.Material.SmoothPlastic,
 			Parent = domeFolder,
 		})
@@ -594,7 +595,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 	lightFolder.Name = "Lighting"
 	lightFolder.Parent = parent
 
-	-- Gentle, balanced indoor stadium lighting so neither the room nor the player glows
+	-- Clean, bright matte indoor lighting so the white room feels open without glowing
 	local apexAnchor = makePart({
 		Name = "ApexLightAnchor",
 		Size = Vector3.new(1, 1, 1),
@@ -604,16 +605,16 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 		Parent = lightFolder,
 	})
 	local apexLight = Instance.new("PointLight")
-	apexLight.Color = Color3.fromRGB(246, 242, 234)
-	apexLight.Brightness = 0.65
-	apexLight.Range = 58
+	apexLight.Color = Color3.fromRGB(252, 250, 246)
+	apexLight.Brightness = 0.85
+	apexLight.Range = 64
 	apexLight.Shadows = false
 	apexLight.Parent = apexAnchor
 
 	local ringR = radius * 0.56
 	local ringY = center.Y + wallH + domeH * 0.42
-	for i = 0, 3 do
-		local angle = (i + 0.5) * (math.pi * 2 / 4)
+	for i = 0, 5 do
+		local angle = (i + 0.5) * (math.pi * 2 / 6)
 		local px = center.X + math.sin(angle) * ringR
 		local pz = center.Z - math.cos(angle) * ringR
 
@@ -622,7 +623,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 			Shape = Enum.PartType.Cylinder,
 			Size = Vector3.new(1.2, 2.2, 2.2),
 			CFrame = CFrame.new(px, ringY, pz) * CFrame.Angles(0, 0, math.rad(90)),
-			Color = Color3.fromRGB(24, 28, 36),
+			Color = Color3.fromRGB(198, 204, 214),
 			Material = Enum.Material.SmoothPlastic,
 			Parent = lightFolder,
 		})
@@ -631,17 +632,17 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 			Shape = Enum.PartType.Cylinder,
 			Size = Vector3.new(0.24, 1.7, 1.7),
 			CFrame = CFrame.new(px, ringY - 0.58, pz) * CFrame.Angles(0, 0, math.rad(90)),
-			Color = Color3.fromRGB(198, 194, 184),
+			Color = Color3.fromRGB(246, 248, 252),
 			Material = Enum.Material.SmoothPlastic,
 			Parent = lightFolder,
 		})
 
 		local spot = Instance.new("SpotLight")
 		spot.Face = Enum.NormalId.Left
-		spot.Color = Color3.fromRGB(244, 240, 232)
-		spot.Brightness = 0.72
-		spot.Range = 48
-		spot.Angle = 105
+		spot.Color = Color3.fromRGB(252, 250, 246)
+		spot.Brightness = 0.85
+		spot.Range = 54
+		spot.Angle = 115
 		spot.Shadows = false
 		spot.Parent = can
 	end

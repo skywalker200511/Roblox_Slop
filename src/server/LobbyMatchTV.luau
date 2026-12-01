@@ -1,9 +1,8 @@
 --!strict
--- Huge Match-End Broadcast TV Assembly & Live State Sync (100% Matte Housing):
+-- White & Brushed-Silver Match-End Broadcast TV Assembly & Live State Sync:
 -- Mounts a 28x11.8-stud widescreen jumbotron TV on the -Z feature wall directly
--- above the ENTER doorway, with matte steel wall mounts, top broadcast header,
--- speaker soundbar, replicated match state attributes for the client 3D
--- ViewportFrame live feed, and a matte server-side fallback SurfaceGui.
+-- above the ENTER doorway, with white/silver matte bezel, soft Red/Blue edge
+-- trims, top broadcast header, speaker soundbar, and live match attributes.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -60,16 +59,16 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 	model:SetAttribute("GoalFlashText", "")
 	model:SetAttribute("GoalFlashTime", 0)
 
-	local matteBlack = Color3.fromRGB(22, 26, 32)
-	local bezelGrey = Color3.fromRGB(58, 66, 78)
-	local screenDark = Color3.fromRGB(16, 20, 28)
+	local whiteFrame = Color3.fromRGB(240, 243, 248)
+	local silverBezel = Color3.fromRGB(196, 204, 216)
+	local screenDark = Color3.fromRGB(24, 30, 40)
 
 	for _, xOff in { -9.5, 0, 9.5 } do
 		makePart({
 			Name = "MountBracket",
 			Size = Vector3.new(1.1, 8.8, 0.85),
 			CFrame = tvMountCF * CFrame.new(xOff, 0, 0.45),
-			Color = matteBlack,
+			Color = silverBezel,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = model,
 		})
@@ -79,7 +78,7 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 		Name = "TVChassis",
 		Size = Vector3.new(28.0, 11.8, 0.72),
 		CFrame = tvMountCF * CFrame.new(0, 0, 0.05),
-		Color = matteBlack,
+		Color = whiteFrame,
 		Material = Enum.Material.SmoothPlastic,
 		CanCollide = true,
 		CanQuery = true,
@@ -90,7 +89,7 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 		Name = "BezelTop",
 		Size = Vector3.new(28.2, 0.42, 0.90),
 		CFrame = tvMountCF * CFrame.new(0, 5.90, -0.05),
-		Color = bezelGrey,
+		Color = silverBezel,
 		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
@@ -98,7 +97,7 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 		Name = "BezelBottom",
 		Size = Vector3.new(28.2, 0.56, 0.96),
 		CFrame = tvMountCF * CFrame.new(0, -5.92, -0.08),
-		Color = bezelGrey,
+		Color = silverBezel,
 		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
@@ -107,13 +106,13 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 			Name = if xSide < 0 then "BezelLeft" else "BezelRight",
 			Size = Vector3.new(0.45, 11.9, 0.90),
 			CFrame = tvMountCF * CFrame.new(xSide * 14.0, 0, -0.05),
-			Color = bezelGrey,
+			Color = silverBezel,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = model,
 		})
 	end
 
-	-- Matte side accent trims (zero Neon glow)
+	-- Soft Red & Soft Blue matte side trims
 	makePart({
 		Name = "TVAccentRed",
 		Size = Vector3.new(0.14, 10.6, 0.16),
@@ -135,7 +134,7 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 		Name = "BroadcastHeaderBar",
 		Size = Vector3.new(11.6, 0.96, 0.42),
 		CFrame = tvMountCF * CFrame.new(0, 6.55, -0.10),
-		Color = matteBlack,
+		Color = whiteFrame,
 		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
@@ -143,17 +142,17 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 	headerGui.Name = "BroadcastHeaderGui"
 	headerGui.Face = Enum.NormalId.Front
 	headerGui.CanvasSize = Vector2.new(580, 56)
-	headerGui.LightInfluence = 0.75
-	headerGui.Brightness = 0.85
+	headerGui.LightInfluence = 0.65
+	headerGui.Brightness = 0.95
 	headerGui.Parent = topHeader
 
 	local headerLbl = Instance.new("TextLabel")
 	headerLbl.Size = UDim2.fromScale(1, 1)
-	headerLbl.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
+	headerLbl.BackgroundColor3 = Color3.fromRGB(242, 245, 250)
 	headerLbl.BorderSizePixel = 0
 	headerLbl.Font = Enum.Font.GothamBlack
 	headerLbl.Text = "●  LIVE STADIUM BROADCAST  •  PITCH CAM 1"
-	headerLbl.TextColor3 = Color3.fromRGB(228, 232, 238)
+	headerLbl.TextColor3 = Color3.fromRGB(36, 42, 54)
 	headerLbl.TextSize = 24
 	headerLbl.Parent = headerGui
 
@@ -161,7 +160,7 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 		Name = "TVSoundbar",
 		Size = Vector3.new(18.0, 0.62, 0.72),
 		CFrame = tvMountCF * CFrame.new(0, -6.50, -0.18),
-		Color = Color3.fromRGB(28, 32, 40),
+		Color = Color3.fromRGB(214, 220, 230),
 		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
 	})
@@ -181,13 +180,13 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 	fallbackGui.Face = Enum.NormalId.Front
 	fallbackGui.CanvasSize = Vector2.new(1280, 520)
 	fallbackGui.LightInfluence = 0.65
-	fallbackGui.Brightness = 0.85
+	fallbackGui.Brightness = 0.92
 	fallbackGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 	fallbackGui.Parent = screenPart
 
 	local bg = Instance.new("Frame")
 	bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = Color3.fromRGB(20, 30, 26)
+	bg.BackgroundColor3 = Color3.fromRGB(26, 36, 32)
 	bg.BorderSizePixel = 0
 	bg.Parent = fallbackGui
 
@@ -197,7 +196,7 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 	scoreLbl.BackgroundTransparency = 1
 	scoreLbl.Font = Enum.Font.GothamBlack
 	scoreLbl.Text = "RED  0  -  0  BLUE"
-	scoreLbl.TextColor3 = Color3.fromRGB(234, 238, 244)
+	scoreLbl.TextColor3 = Color3.fromRGB(242, 245, 250)
 	scoreLbl.TextSize = 72
 	scoreLbl.Parent = bg
 
@@ -207,7 +206,7 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 	timerLbl.BackgroundTransparency = 1
 	timerLbl.Font = Enum.Font.GothamBold
 	timerLbl.Text = "LIVE MATCH  •  00:00"
-	timerLbl.TextColor3 = Color3.fromRGB(214, 180, 72)
+	timerLbl.TextColor3 = Color3.fromRGB(234, 198, 78)
 	timerLbl.TextSize = 34
 	timerLbl.Parent = bg
 
@@ -217,7 +216,7 @@ function LobbyMatchTV.build(lobbyRoot: Folder, tvMountCF: CFrame)
 	rosterLbl.BackgroundTransparency = 1
 	rosterLbl.Font = Enum.Font.GothamBold
 	rosterLbl.Text = "STEP THROUGH THE TUNNEL BELOW TO JOIN THE MATCH"
-	rosterLbl.TextColor3 = Color3.fromRGB(178, 190, 208)
+	rosterLbl.TextColor3 = Color3.fromRGB(204, 214, 228)
 	rosterLbl.TextSize = 24
 	rosterLbl.Parent = bg
 
