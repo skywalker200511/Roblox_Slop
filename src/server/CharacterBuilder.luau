@@ -1,7 +1,9 @@
 --!strict
 -- Builds a coherent, lean ~6.8-stud athletic footballer rig with securely
--- seated shoulder, hip, elbow, knee, and neck joints plus PBR Fabric jerseys,
--- Leather boots/gloves, and high-res 512x512 jersey numbers.
+-- seated shoulder, hip, elbow, knee, and neck joints, PBR Fabric jerseys,
+-- Leather boots/gloves, high-res 512x512 jersey numbers, and sculpted
+-- per-player procedural hairstyles (Mohawk, Fade, Braids, Bald, CurlyTop,
+-- BuzzCut, Spiky, Afro) with randomized natural/footballer hair colors.
 
 local PhysicsService = game:GetService("PhysicsService")
 
@@ -19,8 +21,45 @@ export type KitColors = {
 	NumberText: string,
 }
 
+export type Appearance = {
+	HairStyle: string,
+	HairColor: Color3,
+}
+
+CharacterBuilder.HAIR_STYLES = {
+	"Mohawk",
+	"Fade",
+	"Braids",
+	"Bald",
+	"CurlyTop",
+	"BuzzCut",
+	"Spiky",
+	"Afro",
+}
+
+CharacterBuilder.HAIR_COLORS = {
+	Color3.fromRGB(24, 22, 22), -- Jet black
+	Color3.fromRGB(46, 34, 26), -- Dark espresso
+	Color3.fromRGB(78, 52, 34), -- Chestnut brown
+	Color3.fromRGB(112, 78, 48), -- Warm medium brown
+	Color3.fromRGB(172, 136, 78), -- Dirty blonde
+	Color3.fromRGB(218, 194, 128), -- Bleached footballer blonde
+	Color3.fromRGB(122, 54, 34), -- Auburn
+}
+
+local hairRng = Random.new()
+
+function CharacterBuilder.pickRandomAppearance(): Appearance
+	local styles = CharacterBuilder.HAIR_STYLES
+	local colors = CharacterBuilder.HAIR_COLORS
+	return {
+		HairStyle = styles[hairRng:NextInteger(1, #styles)],
+		HairColor = colors[hairRng:NextInteger(1, #colors)],
+	}
+end
+
 local PLAYER_KIT: KitColors = {
-	Jersey = Color3.fromRGB(88, 156, 232), -- Soft sky-cerulean blue matching Config.Lobby.BlueColor
+	Jersey = Color3.fromRGB(98, 158, 224), -- Soft light sky-blue matching Config.Lobby.BlueColor
 	JerseyAccent = Color3.fromRGB(246, 248, 255),
 	Shorts = Color3.fromRGB(24, 34, 54),
 	Socks = Color3.fromRGB(246, 248, 255),
@@ -38,7 +77,7 @@ local GK_KIT: KitColors = {
 	Socks = Color3.fromRGB(192, 214, 72),
 	Skin = Color3.fromRGB(194, 148, 112),
 	Hair = Color3.fromRGB(26, 22, 20),
-	Boots = Color3.fromRGB(88, 156, 232),
+	Boots = Color3.fromRGB(98, 158, 224),
 	Gloves = Color3.fromRGB(248, 250, 252),
 	NumberText = "1",
 }
@@ -70,6 +109,7 @@ local function makeBodyPart(
 	p.Size = size
 	p.Color = color
 	p.Material = material or Enum.Material.SmoothPlastic
+	p.Reflectance = 0
 	p.TopSurface = Enum.SurfaceType.Smooth
 	p.BottomSurface = Enum.SurfaceType.Smooth
 	p.CanCollide = if canCollide ~= nil then canCollide else false
@@ -102,6 +142,7 @@ local function weldVisual(
 	p.Size = size
 	p.Color = color
 	p.Material = material or Enum.Material.SmoothPlastic
+	p.Reflectance = 0
 	p.CanCollide = false
 	p.CanQuery = false
 	p.CanTouch = false
@@ -133,6 +174,173 @@ local function createMotor(name: string, part0: BasePart, part1: BasePart, c0: C
 	m.C1 = c1
 	m.Parent = part0
 	return m
+end
+
+-- Sculpted procedural hairstyles anchored cleanly to the (1.10 x 1.20 x 1.12)
+-- ellipsoid head, keeping the face & eyes (-Z, Y=0.06) completely unobstructed.
+local function buildHairStyle(head: BasePart, style: string, hairColor: Color3, skinColor: Color3)
+	-- Subtle eyebrows matched to hair color so every style (including Bald) reads expressively
+	local browColor = hairColor:Lerp(Color3.fromRGB(28, 24, 22), 0.35)
+	weldVisual(head, "LeftBrow", Vector3.new(0.20, 0.055, 0.08), CFrame.new(-0.23, 0.205, -0.495) * CFrame.Angles(0, math.rad(14), math.rad(-5)), browColor)
+	weldVisual(head, "RightBrow", Vector3.new(0.20, 0.055, 0.08), CFrame.new(0.23, 0.205, -0.495) * CFrame.Angles(0, math.rad(-14), math.rad(5)), browColor)
+
+	if style == "Bald" then
+		return
+	end
+
+	local fadeColor = hairColor:Lerp(skinColor, 0.42)
+	local bandColor = Color3.fromRGB(214, 178, 68)
+
+	if style == "BuzzCut" then
+		weldVisual(head, "HairBuzzCrown", Vector3.new(1.12, 0.80, 1.06), CFrame.new(0, 0.23, 0.07), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		weldVisual(head, "HairBuzzBack", Vector3.new(0.98, 0.72, 0.70), CFrame.new(0, -0.02, 0.25), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+	elseif style == "Fade" then
+		-- Skin-blended tapered lower crown + crisp fuller top crop
+		weldVisual(head, "HairFadeLower", Vector3.new(1.10, 0.66, 1.04), CFrame.new(0, 0.27, 0.08), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		weldVisual(head, "HairFadeTop", Vector3.new(0.92, 0.42, 0.96), CFrame.new(0, 0.50, -0.02) * CFrame.Angles(math.rad(6), 0, 0), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		weldVisual(head, "HairFadeFront", Vector3.new(0.76, 0.24, 0.42), CFrame.new(0, 0.56, -0.33) * CFrame.Angles(math.rad(16), 0, 0), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		weldVisual(head, "HairFadeBack", Vector3.new(0.86, 0.44, 0.54), CFrame.new(0, 0.34, 0.30), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+	elseif style == "Mohawk" then
+		-- Tapered central crest running cleanly from forehead over the crown down to the nape
+		weldVisual(head, "HairMohawkBase", Vector3.new(0.32, 0.72, 1.08), CFrame.new(0, 0.28, 0.06), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		local segments = {
+			{ Size = Vector3.new(0.24, 0.44, 0.32), Pos = Vector3.new(0, 0.64, -0.30), Pitch = -22 },
+			{ Size = Vector3.new(0.26, 0.52, 0.34), Pos = Vector3.new(0, 0.72, -0.08), Pitch = -8 },
+			{ Size = Vector3.new(0.26, 0.50, 0.34), Pos = Vector3.new(0, 0.69, 0.14), Pitch = 14 },
+			{ Size = Vector3.new(0.24, 0.42, 0.30), Pos = Vector3.new(0, 0.54, 0.36), Pitch = 38 },
+			{ Size = Vector3.new(0.21, 0.36, 0.26), Pos = Vector3.new(0, 0.30, 0.50), Pitch = 64 },
+			{ Size = Vector3.new(0.18, 0.28, 0.22), Pos = Vector3.new(0, 0.04, 0.54), Pitch = 82 },
+		}
+		for idx, seg in segments do
+			weldVisual(
+				head,
+				"HairMohawkFin_" .. tostring(idx),
+				seg.Size,
+				CFrame.new(seg.Pos) * CFrame.Angles(math.rad(seg.Pitch), 0, 0),
+				hairColor,
+				nil,
+				Enum.MeshType.Head,
+				Enum.Material.Fabric
+			)
+		end
+	elseif style == "Braids" then
+		-- Snug scalp base + 5 top-to-back cornrow braids + 2 side braids with end bands
+		weldVisual(head, "HairBraidBase", Vector3.new(1.12, 0.74, 1.06), CFrame.new(0, 0.24, 0.06), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+
+		local topLanes = { -0.34, -0.17, 0.0, 0.17, 0.34 }
+		for idx, xOff in topLanes do
+			local dropY = 0.06 * (1 - math.abs(xOff) / 0.42)
+			-- Top cornrow ridge sweeping back over the crown
+			weldVisual(
+				head,
+				"HairCornrow_" .. tostring(idx),
+				Vector3.new(0.15, 0.92, 0.15),
+				CFrame.new(xOff, 0.53 + dropY, 0.04) * CFrame.Angles(math.rad(86), 0, math.rad(-xOff * 28)),
+				hairColor,
+				nil,
+				Enum.MeshType.Head,
+				Enum.Material.Fabric
+			)
+			-- Hanging braid tail down the back of the head (clears collar cleanly)
+			local tailZ = 0.56 - math.abs(xOff) * 0.24
+			local tailY = -0.02 - (idx % 2) * 0.05
+			weldVisual(
+				head,
+				"HairBraidTail_" .. tostring(idx),
+				Vector3.new(0.14, 0.78, 0.14),
+				CFrame.new(xOff * 1.08, tailY, tailZ) * CFrame.Angles(math.rad(14), 0, math.rad(xOff * 24)),
+				hairColor,
+				nil,
+				Enum.MeshType.Head,
+				Enum.Material.Fabric
+			)
+			-- Subtle gold tie band near the tip of each braid
+			weldVisual(
+				head,
+				"HairBraidBand_" .. tostring(idx),
+				Vector3.new(0.16, 0.06, 0.16),
+				CFrame.new(xOff * 1.16, tailY - 0.30, tailZ + 0.08) * CFrame.Angles(math.rad(14), 0, math.rad(xOff * 24)),
+				bandColor,
+				nil,
+				Enum.MeshType.Head,
+				Enum.Material.SmoothPlastic
+			)
+		end
+
+		for _, side in { -1, 1 } do
+			weldVisual(
+				head,
+				if side < 0 then "HairSideBraidL" else "HairSideBraidR",
+				Vector3.new(0.14, 0.64, 0.14),
+				CFrame.new(side * 0.50, 0.04, 0.28) * CFrame.Angles(math.rad(16), 0, math.rad(side * 12)),
+				hairColor,
+				nil,
+				Enum.MeshType.Head,
+				Enum.Material.Fabric
+			)
+		end
+	elseif style == "CurlyTop" then
+		-- Tapered fade sides + fluffy sculpted cluster of curls on top & browline
+		weldVisual(head, "HairCurlyFade", Vector3.new(1.09, 0.64, 1.04), CFrame.new(0, 0.26, 0.08), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		local curls = {
+			{ Size = Vector3.new(0.46, 0.40, 0.44), Pos = Vector3.new(0.00, 0.66, -0.04) },
+			{ Size = Vector3.new(0.42, 0.36, 0.42), Pos = Vector3.new(-0.26, 0.60, -0.18) },
+			{ Size = Vector3.new(0.42, 0.36, 0.42), Pos = Vector3.new(0.26, 0.60, -0.18) },
+			{ Size = Vector3.new(0.40, 0.34, 0.38), Pos = Vector3.new(0.00, 0.60, -0.34) },
+			{ Size = Vector3.new(0.38, 0.34, 0.38), Pos = Vector3.new(-0.34, 0.50, 0.08) },
+			{ Size = Vector3.new(0.38, 0.34, 0.38), Pos = Vector3.new(0.34, 0.50, 0.08) },
+			{ Size = Vector3.new(0.44, 0.38, 0.42), Pos = Vector3.new(0.00, 0.58, 0.24) },
+			{ Size = Vector3.new(0.36, 0.34, 0.36), Pos = Vector3.new(-0.24, 0.46, 0.32) },
+			{ Size = Vector3.new(0.36, 0.34, 0.36), Pos = Vector3.new(0.24, 0.46, 0.32) },
+			{ Size = Vector3.new(0.32, 0.28, 0.32), Pos = Vector3.new(-0.18, 0.50, -0.38) },
+			{ Size = Vector3.new(0.32, 0.28, 0.32), Pos = Vector3.new(0.18, 0.50, -0.38) },
+		}
+		for idx, c in curls do
+			weldVisual(head, "HairCurl_" .. tostring(idx), c.Size, CFrame.new(c.Pos), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		end
+	elseif style == "Spiky" then
+		-- Snug base cap + dynamic swept-up arcade footballer spikes
+		weldVisual(head, "HairSpikyBase", Vector3.new(1.12, 0.74, 1.06), CFrame.new(0, 0.24, 0.07), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		weldVisual(head, "HairSpikyBack", Vector3.new(0.98, 0.66, 0.68), CFrame.new(0, 0.02, 0.26), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		local spikes = {
+			{ Size = Vector3.new(0.24, 0.46, 0.24), Pos = Vector3.new(0.00, 0.68, -0.26), Rot = Vector3.new(-28, 0, 0) },
+			{ Size = Vector3.new(0.22, 0.42, 0.22), Pos = Vector3.new(-0.26, 0.62, -0.20), Rot = Vector3.new(-24, 0, 22) },
+			{ Size = Vector3.new(0.22, 0.42, 0.22), Pos = Vector3.new(0.26, 0.62, -0.20), Rot = Vector3.new(-24, 0, -22) },
+			{ Size = Vector3.new(0.26, 0.48, 0.26), Pos = Vector3.new(0.00, 0.72, 0.02), Rot = Vector3.new(-6, 0, 0) },
+			{ Size = Vector3.new(0.22, 0.40, 0.22), Pos = Vector3.new(-0.30, 0.58, 0.08), Rot = Vector3.new(6, 0, 28) },
+			{ Size = Vector3.new(0.22, 0.40, 0.22), Pos = Vector3.new(0.30, 0.58, 0.08), Rot = Vector3.new(6, 0, -28) },
+			{ Size = Vector3.new(0.24, 0.42, 0.24), Pos = Vector3.new(0.00, 0.62, 0.28), Rot = Vector3.new(26, 0, 0) },
+		}
+		for idx, sp in spikes do
+			weldVisual(
+				head,
+				"HairSpike_" .. tostring(idx),
+				sp.Size,
+				CFrame.new(sp.Pos) * CFrame.Angles(math.rad(sp.Rot.X), math.rad(sp.Rot.Y), math.rad(sp.Rot.Z)),
+				hairColor,
+				nil,
+				Enum.MeshType.Head,
+				Enum.Material.Fabric
+			)
+		end
+	elseif style == "Afro" then
+		-- Textured compact athletic afro framing the crown, sides, and back (face clear)
+		weldVisual(head, "HairAfroMain", Vector3.new(1.42, 1.04, 1.34), CFrame.new(0, 0.40, 0.12), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		local puffs = {
+			{ Size = Vector3.new(0.66, 0.58, 0.64), Pos = Vector3.new(-0.46, 0.46, 0.06) },
+			{ Size = Vector3.new(0.66, 0.58, 0.64), Pos = Vector3.new(0.46, 0.46, 0.06) },
+			{ Size = Vector3.new(0.72, 0.54, 0.66), Pos = Vector3.new(0.00, 0.72, 0.06) },
+			{ Size = Vector3.new(0.68, 0.62, 0.62), Pos = Vector3.new(0.00, 0.24, 0.44) },
+			{ Size = Vector3.new(0.58, 0.52, 0.54), Pos = Vector3.new(-0.34, 0.28, 0.36) },
+			{ Size = Vector3.new(0.58, 0.52, 0.54), Pos = Vector3.new(0.34, 0.28, 0.36) },
+		}
+		for idx, pf in puffs do
+			weldVisual(head, "HairAfroPuff_" .. tostring(idx), pf.Size, CFrame.new(pf.Pos), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		end
+	else
+		-- Clean default fallback crop
+		weldVisual(head, "HairDefaultCrop", Vector3.new(1.12, 0.78, 1.06), CFrame.new(0, 0.25, 0.07), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+	end
 end
 
 local function attachMovementVFX(root: BasePart)
@@ -179,9 +387,16 @@ local function attachMovementVFX(root: BasePart)
 	dustPuff.Parent = footAttachment
 end
 
-function CharacterBuilder.createRig(name: string, isGoalkeeper: boolean, spawnCF: CFrame, displayName: string?): Model
+function CharacterBuilder.createRig(
+	name: string,
+	isGoalkeeper: boolean,
+	spawnCF: CFrame,
+	displayName: string?,
+	appearance: Appearance?
+): Model
 	ensureCollisionGroups()
 	local kit = if isGoalkeeper then GK_KIT else PLAYER_KIT
+	local chosenAppearance = appearance or CharacterBuilder.pickRandomAppearance()
 
 	local model = Instance.new("Model")
 	model.Name = name
@@ -266,10 +481,10 @@ function CharacterBuilder.createRig(name: string, isGoalkeeper: boolean, spawnCF
 	weldVisual(leftLowerLeg, "LeftBoot", Vector3.new(0.48, 0.36, 0.92), CFrame.new(0, -0.68, -0.18), kit.Boots, nil, Enum.MeshType.Sphere, Enum.Material.Leather)
 	weldVisual(rightLowerLeg, "RightBoot", Vector3.new(0.48, 0.36, 0.92), CFrame.new(0, -0.68, -0.18), kit.Boots, nil, Enum.MeshType.Sphere, Enum.Material.Leather)
 
-	weldVisual(head, "HairCap", Vector3.new(1.18, 0.70, 1.20), CFrame.new(0, 0.34, 0.07), kit.Hair, nil, Enum.MeshType.Sphere)
-	weldVisual(head, "HairTuft", Vector3.new(0.64, 0.34, 0.70), CFrame.new(0, 0.58, -0.24), kit.Hair, nil, Enum.MeshType.Sphere)
+	-- Eyes + sculpted per-player hairstyle
 	weldVisual(head, "LeftEye", Vector3.new(0.15, 0.19, 0.11), CFrame.new(-0.23, 0.06, -0.52), Color3.fromRGB(22, 26, 34), Enum.PartType.Ball)
 	weldVisual(head, "RightEye", Vector3.new(0.15, 0.19, 0.11), CFrame.new(0.23, 0.06, -0.52), Color3.fromRGB(22, 26, 34), Enum.PartType.Ball)
+	buildHairStyle(head, chosenAppearance.HairStyle, chosenAppearance.HairColor, kit.Skin)
 
 	createMotor("RootJoint", root, lowerTorso, CFrame.new(0, -0.22, 0), CFrame.new(0, 0, 0))
 	createMotor("Waist", lowerTorso, upperTorso, CFrame.new(0, 0.34, 0), CFrame.new(0, -0.70, 0))
@@ -309,6 +524,7 @@ function CharacterBuilder.createRig(name: string, isGoalkeeper: boolean, spawnCF
 	model:SetAttribute("ChargeAlpha", 0)
 	model:SetAttribute("CurveBias", 0)
 	model:SetAttribute("MoveSpeed", 0)
+	model:SetAttribute("HairStyle", chosenAppearance.HairStyle)
 
 	return model
 end

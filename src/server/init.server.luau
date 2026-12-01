@@ -1,14 +1,16 @@
 --!strict
 -- Server entry point:
--- 1. Builds the football stadium + white-themed circular domed dressing room lobby
+-- 1. Builds the football stadium + grey-textured circular domed dressing room lobby
 -- 2. Spawns TWO Goalkeepers (GoalkeeperNorth at -Z, GoalkeeperSouth at +Z),
 --    each synced to its defending team and launching catches to the farthest
 --    teammate strictly capped at the halfway line (Z = 0)
--- 3. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
+-- 3. Assigns each joining player a randomized hairstyle & hair color persisted
+--    across their session (Mohawk, Fade, Braids, Bald, CurlyTop, BuzzCut, Spiky, Afro)
+-- 4. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
 --    5s halftime stats/ratings screen, fulltime stats/ratings + Exit to Lobby)
--- 4. Runs the 20Hz Goal Replay recorder + strike yardage + 3-phase speed curve
+-- 5. Runs the 20Hz Goal Replay recorder + strike yardage + 3-phase speed curve
 --    + 75% player skip voting system
--- 5. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
+-- 6. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
 --    1.5s Standing Tackle / Poke)
 
 local Players = game:GetService("Players")
@@ -67,6 +69,17 @@ type PlayerCooldowns = {
 }
 
 local playerCooldowns: { [Player]: PlayerCooldowns } = {}
+local playerAppearances: { [Player]: CharacterBuilder.Appearance } = {}
+
+local function getOrRollAppearance(player: Player): CharacterBuilder.Appearance
+	local appearance = playerAppearances[player]
+	if not appearance then
+		appearance = CharacterBuilder.pickRandomAppearance()
+		playerAppearances[player] = appearance
+		player:SetAttribute("HairStyle", appearance.HairStyle)
+	end
+	return appearance
+end
 
 local function getCooldowns(player: Player): PlayerCooldowns
 	local cd = playerCooldowns[player]
@@ -363,12 +376,13 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 
 	local st = matchManager:ensurePlayer(player)
 	resetPlayerCooldowns(player)
+	local appearance = getOrRollAppearance(player)
 	local idx = slotIndex or #Players:GetPlayers()
 	local spawnCF = if st.Team == "Red" or st.Team == "Blue"
 		then getPitchSpawnCF(player, st.Team)
 		else getLobbySpawnCF(idx)
 
-	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player")
+	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player", appearance)
 	applyTeamKitToRig(rig, st.Team)
 	rig.Parent = workspace
 	player.Character = rig
@@ -474,6 +488,7 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	end
 	activeSlides[player] = nil
 	playerCooldowns[player] = nil
+	playerAppearances[player] = nil
 	matchManager:removePlayer(player)
 	task.defer(function()
 		replayManager:handleVoterPoolChange(getActivePitchPlayers())
