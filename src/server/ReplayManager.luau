@@ -1,13 +1,15 @@
 --!strict
 -- Server-side Goal Replay recorder, clip broadcaster, and 75% player skip voting.
 -- Continuously captures a lightweight 20Hz rolling buffer of the ball, all
--- on-pitch players, and both Goalkeepers (~4.2s pre-goal + ~1.1s post-goal),
--- broadcasts the clip for cinematic client playback, sets workspace ReplayPlaying
--- state cleanly, and skips immediately when >= 75% of active pitch players vote.
+-- on-pitch players, and both Goalkeepers, tracks the exact shot strike point/time
+-- and net impact frame to calculate football yardage (yds) and exact 3-phase
+-- slow/0.75x/slow playback duration, and skips immediately when >= 75% of active
+-- pitch players vote to skip.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local ReplayTiming = require(ReplicatedStorage.Shared.ReplayTiming)
 
 local ReplayManager = {}
 ReplayManager.__index = ReplayManager
@@ -40,6 +42,7 @@ export type GoalReplayMeta = {
 	blueScore: number,
 	clockText: string,
 	halfLabel: string,
+	shotYards: number?,
 }
 
 local function extractFlatYaw(cf: CFrame): number
@@ -54,6 +57,11 @@ function ReplayManager.new(replayRemote: RemoteEvent)
 	self.Buffer = {} :: { FrameSnapshot }
 	self.SampleAccum = 0
 	self.RecordClock = 0
+
+	self.LastStrikeRecordTime = -1
+	self.LastStrikePos = nil :: Vector3?
+	self.GoalLineRecordTime = -1
+	self.GoalLinePos = nil :: Vector3?
 
 	self.IsCapturingPostGoal = false
 	self.PostGoalRemaining = 0
@@ -74,6 +82,81 @@ function ReplayManager:clearBuffer()
 	table.clear(self.Buffer)
 	self.SampleAccum = 0
 	self.RecordClock = 0
+	self.LastStrikeRecordTime = -1
+	self.LastStrikePos = nil
+	self.GoalLineRecordTime = -1
+	self.GoalLinePos = nil
+end
+
+function ReplayManager:markStrike(strikePos: Vector3)
+	if self.IsPlayingReplay or self.IsCapturingPostGoal then
+		return
+	end
+	self.LastStrikeRecordTime = self.RecordClock
+	self.LastStrikePos = strikePos
+end
+
+-- Computes the current shot's horizontal distance in yards from the most recent
+-- strike point (or velocity-impulse fallback) to the goal line entry point.
+function ReplayManager:_resolveStrikePoint(goalLineT: number): (number, Vector3?)
+	local buf = self.Buffer
+	local count = #buf
+	if count == 0 then
+		return math.max(0, goalLineT - 0.5), self.LastStrikePos
+	end
+
+	local earliestT = buf[1].t
+	if
+		self.LastStrikePos ~= nil
+		and self.LastStrikeRecordTime >= (earliestT - 0.1)
+		and self.LastStrikeRecordTime <= (goalLineT - 0.02)
+	then
+		return math.max(earliestT, self.LastStrikeRecordTime), self.LastStrikePos
+	end
+
+	-- Fallback: locate the largest sudden ball velocity impulse before goal crossing
+	local bestDelta = 0
+	local bestT = math.max(earliestT, goalLineT - 0.6)
+	local bestPos: Vector3 = buf[math.max(1, count - 1)].ballPos
+
+	for i = 2, count do
+		local fPrev = buf[i - 1]
+		local fCur = buf[i]
+		if fCur.t > goalLineT then
+			break
+		end
+		local dv = (fCur.ballVel - fPrev.ballVel).Magnitude
+		if dv > bestDelta then
+			bestDelta = dv
+			bestT = fCur.t
+			bestPos = fCur.ballPos
+		end
+	end
+
+	if bestDelta >= 12 then
+		return bestT, bestPos
+	end
+
+	-- Final fallback for walk-ins / slow dribbles across the line
+	local fallbackT = math.max(earliestT, goalLineT - 0.55)
+	local fallbackPos = buf[1].ballPos
+	for _, f in buf do
+		if f.t >= fallbackT then
+			fallbackPos = f.ballPos
+			break
+		end
+	end
+	return fallbackT, fallbackPos
+end
+
+function ReplayManager:computeCurrentShotYards(goalEndSign: number, goalEntryPos: Vector3): number
+	local goalZ = if goalEndSign < 0 then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
+	local halfW = Config.Goal.Width * 0.5
+	local _, strikePos = self:_resolveStrikePoint(self.RecordClock)
+	local origin = strikePos or goalEntryPos
+	local clampedEntryX = math.clamp(goalEntryPos.X, -halfW, halfW)
+	local flatDistStuds = Vector3.new(origin.X - clampedEntryX, 0, origin.Z - goalZ).Magnitude
+	return ReplayTiming.studsToYards(flatDistStuds)
 end
 
 function ReplayManager:_captureFrame(ball: BasePart?, activePitchPlayers: { Player }, goalkeepers: { any })
@@ -129,13 +212,15 @@ function ReplayManager:_captureFrame(ball: BasePart?, activePitchPlayers: { Play
 	end
 end
 
-function ReplayManager:beginGoalCapture(meta: GoalReplayMeta, onComplete: () -> ())
+function ReplayManager:beginGoalCapture(meta: GoalReplayMeta, goalBallPos: Vector3, onComplete: () -> ())
 	if self.IsPlayingReplay or self.IsCapturingPostGoal then
 		onComplete()
 		return
 	end
 	self.IsCapturingPostGoal = true
 	self.PostGoalRemaining = Config.Match.ReplayPostGoalSeconds or 1.1
+	self.GoalLineRecordTime = self.RecordClock
+	self.GoalLinePos = goalBallPos
 	self.PendingMeta = meta
 	self.PendingOnComplete = onComplete
 end
@@ -166,9 +251,44 @@ function ReplayManager:_broadcastSkipProgress(activePitchPlayers: { Player })
 	})
 end
 
+function ReplayManager:_detectNetImpactTime(
+	clipFrames: { FrameSnapshot },
+	goalLineT: number,
+	goalZ: number
+): number
+	local rawDuration = clipFrames[#clipFrames].t
+	local goalDepth = Config.Goal.Depth
+	local halfW = Config.Goal.Width * 0.5
+
+	local entrySpeed = 0
+	for _, f in clipFrames do
+		if f.t >= goalLineT then
+			entrySpeed = f.ballVel.Magnitude
+			break
+		end
+	end
+
+	for _, f in clipFrames do
+		if f.t >= goalLineT then
+			local pastLine = math.abs(f.ballPos.Z - goalZ)
+			local nearBackNet = pastLine >= (goalDepth * 0.62)
+			local nearSideNet = math.abs(f.ballPos.X) >= (halfW - 1.8) and pastLine >= 2.0
+			local slowedByNet = entrySpeed > 18 and f.ballVel.Magnitude <= (entrySpeed * 0.62) and (f.t - goalLineT) >= 0.08
+			if nearBackNet or nearSideNet or slowedByNet then
+				return math.clamp(f.t, goalLineT + 0.05, math.max(goalLineT + 0.05, rawDuration - 0.15))
+			end
+		end
+	end
+
+	return math.clamp(goalLineT + 0.18, goalLineT, math.max(goalLineT, rawDuration - 0.15))
+end
+
 function ReplayManager:_startPlayback(activePitchPlayers: { Player })
 	local meta = self.PendingMeta
 	local onComplete = self.PendingOnComplete
+	local goalLineRecordT = self.GoalLineRecordTime
+	local goalLinePos = self.GoalLinePos
+
 	self.IsCapturingPostGoal = false
 	self.PendingMeta = nil
 	self.PendingOnComplete = nil
@@ -181,19 +301,49 @@ function ReplayManager:_startPlayback(activePitchPlayers: { Player })
 		return
 	end
 
-	local firstT = self.Buffer[1].t
-	local clipFrames: { FrameSnapshot } = table.create(#self.Buffer)
-	for i, frame in self.Buffer do
+	local effectiveGoalLineT = if goalLineRecordT > 0
+		then goalLineRecordT
+		else (self.Buffer[#self.Buffer].t - (Config.Match.ReplayPostGoalSeconds or 1.1))
+
+	local strikeRecordT, strikePos = self:_resolveStrikePoint(effectiveGoalLineT)
+
+	-- Trim excess dead buildup so the clip starts cleanly ~1.05s before the strike
+	local preLead = Config.Match.ReplayPreStrikeLead or 1.05
+	local trimStartT = strikeRecordT - preLead
+	local startIdx = 1
+	while startIdx < (#self.Buffer - 6) and self.Buffer[startIdx + 1].t <= trimStartT do
+		startIdx += 1
+	end
+
+	local firstT = self.Buffer[startIdx].t
+	local clipCount = #self.Buffer - startIdx + 1
+	local clipFrames: { FrameSnapshot } = table.create(clipCount)
+	for i = 1, clipCount do
+		local src = self.Buffer[startIdx + i - 1]
 		clipFrames[i] = {
-			t = frame.t - firstT,
-			ballPos = frame.ballPos,
-			ballVel = frame.ballVel,
-			actors = frame.actors,
+			t = src.t - firstT,
+			ballPos = src.ballPos,
+			ballVel = src.ballVel,
+			actors = src.actors,
 		}
 	end
 
-	local rawDuration = clipFrames[#clipFrames].t
-	local playbackDuration = math.clamp(rawDuration + 1.9, 3.8, 7.6)
+	local rawDuration = clipFrames[clipCount].t
+	local strikeT = math.clamp(strikeRecordT - firstT, 0.25, math.max(0.25, rawDuration - 0.5))
+	local goalLineT = math.clamp(effectiveGoalLineT - firstT, strikeT + 0.10, math.max(strikeT + 0.10, rawDuration - 0.15))
+	local netT = self:_detectNetImpactTime(clipFrames, goalLineT, meta.goalZ)
+
+	-- Compute exact football yardage from strike point to goal-line entry
+	local entryPos = goalLinePos or clipFrames[clipCount].ballPos
+	local originPos = strikePos or clipFrames[1].ballPos
+	local halfW = Config.Goal.Width * 0.5
+	local clampedEntryX = math.clamp(entryPos.X, -halfW, halfW)
+	local flatDistStuds = Vector3.new(originPos.X - clampedEntryX, 0, originPos.Z - meta.goalZ).Magnitude
+	local shotYards = meta.shotYards or ReplayTiming.studsToYards(flatDistStuds)
+	meta.shotYards = shotYards
+
+	-- Integrate exact real-world playback duration matching the client's 3-phase speed curve
+	local playbackDuration = ReplayTiming.computePlaybackDuration(rawDuration, strikeT, netT)
 
 	self.IsPlayingReplay = true
 	self.ReplayEndTime = os.clock() + playbackDuration
@@ -209,6 +359,10 @@ function ReplayManager:_startPlayback(activePitchPlayers: { Player })
 		frames = clipFrames,
 		rawDuration = rawDuration,
 		playbackDuration = playbackDuration,
+		strikeTime = strikeT,
+		goalLineTime = goalLineT,
+		netTime = netT,
+		shotYards = shotYards,
 		meta = meta,
 		votes = 0,
 		total = #activePitchPlayers,

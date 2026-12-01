@@ -2,7 +2,8 @@
 -- Client Halftime (5s) & Fulltime Match Stats / Goals / Player Ratings Screen.
 -- Displays:
 -- - Halftime (5s): Halftime score, Changing Sides notice, countdown to 2nd half,
---   team stats comparison, goal scorers log, and live 1.0–10.0 player ratings
+--   team stats comparison, goal scorers log (with shot distance in yds), and
+--   live 1.0–10.0 player ratings
 -- - Fulltime (after 5:00): Winner banner, MVP highlight card, full goal scorers
 --   log, team stats, player ratings table, cursor unlock, and prominent
 --   "GO TO LOBBY" button (plus countdown to next match for players staying)
@@ -337,7 +338,7 @@ function MatchSummaryController:_buildUI()
 		gl.TextTruncate = Enum.TextTruncate.AtEnd
 		gl.Text = ""
 		gl.TextColor3 = Color3.fromRGB(238, 244, 252)
-		gl.TextSize = 12
+		gl.TextSize = 11
 		gl.Visible = false
 		gl.Parent = leftCol
 		Instance.new("UICorner", gl).CornerRadius = UDim.new(0, 5)
@@ -615,14 +616,18 @@ function MatchSummaryController:showOverlay(payload: { [string]: any })
 		if gData then
 			local teamTag = if gData.ScoringTeam == "Red" then "[RED]" else "[BLUE]"
 			local ogTag = if gData.IsOwnGoal then " (OG)" else ""
+			local ydsTag = if typeof(gData.ShotYards) == "number"
+				then string.format(" • %.1f yds", gData.ShotYards)
+				else ""
 			local astTag = if gData.AssistName then (" • A: " .. tostring(gData.AssistName)) else ""
 			gRow.Text = string.format(
-				"%s %s%s  (%s %s)%s",
+				"%s %s%s (%s %s%s)%s",
 				teamTag,
 				tostring(gData.ScorerName or ""),
 				ogTag,
 				tostring(gData.HalfLabel or ""),
 				tostring(gData.ClockText or ""),
+				ydsTag,
 				astTag
 			)
 			gRow.TextColor3 = if gData.ScoringTeam == "Red"

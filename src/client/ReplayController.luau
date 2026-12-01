@@ -2,11 +2,13 @@
 -- Client Cinematic Goal Replay Controller:
 -- - Plays back server-captured 20Hz goal clips in full 3D on the live stadium
 --   pitch using smooth interpolated replay actors (ProceduralAnimator-driven)
---   and a trailing slow-motion replay football that ripples the goal nets
--- - Dramatic multi-phase camera: tight low-angle hero tracking crane into a
---   sweeping slow-motion behind-the-post / corner broadcast view + letterbox bars
--- - Skippable with Space or clicking the Skip button; displays live 75% player
---   vote-to-skip progress bar synced from the server.
+--   and a trailing replay football that ripples the goal nets
+-- - 3-phase dynamic speed curve (via shared ReplayTiming):
+--     1) Slows to 0.28x when the player is about to strike the shot
+--     2) Speeds up to cinematic 0.75x (never normal 1.0x) during ball flight
+--     3) Slows back down to 0.28x right as the ball is about to hit & ripple the net
+-- - Displays a broadcast Shot Distance badge in YARDS (e.g. "24.6 YDS")
+-- - Dramatic multi-phase camera tied directly to strikeTime & netTime + 75% skip voting.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -15,6 +17,7 @@ local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local ProceduralAnimator = require(ReplicatedStorage.Shared.ProceduralAnimator)
+local ReplayTiming = require(ReplicatedStorage.Shared.ReplayTiming)
 
 local ReplayController = {}
 ReplayController.__index = ReplayController
@@ -242,6 +245,10 @@ function ReplayController.new(replayRemote: RemoteEvent, cameraController: any)
 	self.HasVotedSkip = false
 	self.Frames = {} :: { any }
 	self.RawDuration = 0
+	self.StrikeTime = 0.8
+	self.GoalLineTime = 2.0
+	self.NetTime = 2.2
+	self.ShotYards = 0
 	self.ClipTime = 0
 	self.RealElapsed = 0
 	self.Meta = nil :: any
@@ -318,9 +325,9 @@ function ReplayController:_buildUI()
 	bottomBar.BorderSizePixel = 0
 	bottomBar.Parent = root
 
-	-- Top-left ● REPLAY + SLOW-MO pill
+	-- Top-left ● GOAL REPLAY + live speed readout pill
 	local replayPill = Instance.new("Frame")
-	replayPill.Size = UDim2.new(0, 210, 0, 34)
+	replayPill.Size = UDim2.new(0, 236, 0, 34)
 	replayPill.Position = UDim2.new(0, 20, 0, 54)
 	replayPill.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
 	replayPill.BackgroundTransparency = 0.14
@@ -346,9 +353,9 @@ function ReplayController:_buildUI()
 	replayTitle.BackgroundTransparency = 1
 	replayTitle.Font = Enum.Font.GothamBlack
 	replayTitle.TextXAlignment = Enum.TextXAlignment.Left
-	replayTitle.Text = "GOAL REPLAY"
+	replayTitle.Text = "GOAL REPLAY  •  0.75x"
 	replayTitle.TextColor3 = Color3.fromRGB(248, 250, 254)
-	replayTitle.TextSize = 15
+	replayTitle.TextSize = 14
 	replayTitle.Parent = replayPill
 
 	-- Bottom-left Broadcast Goal Scorer Lower-Third
@@ -391,6 +398,42 @@ function ReplayController:_buildUI()
 	goalSub.TextColor3 = Color3.fromRGB(214, 224, 240)
 	goalSub.TextSize = 13
 	goalSub.Parent = lowerThird
+
+	-- Broadcast Shot Distance Card in YARDS sitting cleanly beside the Lower-Third
+	local yardsCard = Instance.new("Frame")
+	yardsCard.Name = "ShotYardsCard"
+	yardsCard.Size = UDim2.new(0, 134, 0, 68)
+	yardsCard.Position = UDim2.new(0, 420, 1, -132)
+	yardsCard.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+	yardsCard.BackgroundTransparency = 0.10
+	yardsCard.BorderSizePixel = 0
+	yardsCard.Parent = root
+	Instance.new("UICorner", yardsCard).CornerRadius = UDim.new(0, 10)
+	local yardsStroke = Instance.new("UIStroke")
+	yardsStroke.Color = Color3.fromRGB(92, 106, 132)
+	yardsStroke.Thickness = 1.5
+	yardsStroke.Parent = yardsCard
+
+	local yardsHeader = Instance.new("TextLabel")
+	yardsHeader.Size = UDim2.new(1, -12, 0, 18)
+	yardsHeader.Position = UDim2.new(0, 6, 0, 8)
+	yardsHeader.BackgroundTransparency = 1
+	yardsHeader.Font = Enum.Font.GothamBold
+	yardsHeader.Text = "SHOT DISTANCE"
+	yardsHeader.TextColor3 = Color3.fromRGB(154, 168, 194)
+	yardsHeader.TextSize = 10
+	yardsHeader.Parent = yardsCard
+
+	local yardsValue = Instance.new("TextLabel")
+	yardsValue.Name = "YardsValue"
+	yardsValue.Size = UDim2.new(1, -12, 0, 36)
+	yardsValue.Position = UDim2.new(0, 6, 0, 26)
+	yardsValue.BackgroundTransparency = 1
+	yardsValue.Font = Enum.Font.GothamBlack
+	yardsValue.Text = "18.0 YDS"
+	yardsValue.TextColor3 = Color3.fromRGB(246, 206, 74)
+	yardsValue.TextSize = 23
+	yardsValue.Parent = yardsCard
 
 	-- Bottom-right 75% Vote-to-Skip Button + Progress Bar
 	local skipCard = Instance.new("Frame")
@@ -453,9 +496,12 @@ function ReplayController:_buildUI()
 	self.Root = root
 	self.RecDot = recDot
 	self.ReplayTitle = replayTitle
+	self.ReplayPillStroke = rpStroke
 	self.TeamStrip = teamStrip
 	self.GoalHeadline = goalHeadline
 	self.GoalSub = goalSub
+	self.YardsValue = yardsValue
+	self.YardsStroke = yardsStroke
 	self.SkipButton = skipBtn
 	self.VoteFill = voteFill
 	self.VoteLabel = voteLabel
@@ -542,8 +588,13 @@ function ReplayController:startReplay(payload: { [string]: any })
 	end
 
 	local meta = payload.meta or {}
+	local rawDuration = (payload.rawDuration :: number?) or frames[#frames].t
 	self.Frames = frames
-	self.RawDuration = (payload.rawDuration :: number?) or frames[#frames].t
+	self.RawDuration = rawDuration
+	self.StrikeTime = (payload.strikeTime :: number?) or math.max(0.3, rawDuration * 0.32)
+	self.GoalLineTime = (payload.goalLineTime :: number?) or math.max(self.StrikeTime + 0.2, rawDuration - 1.1)
+	self.NetTime = (payload.netTime :: number?) or math.min(rawDuration - 0.15, self.GoalLineTime + 0.18)
+	self.ShotYards = (payload.shotYards :: number?) or (meta.shotYards :: number?) or 12.0
 	self.ClipTime = 0
 	self.RealElapsed = 0
 	self.Meta = meta
@@ -551,11 +602,9 @@ function ReplayController:startReplay(payload: { [string]: any })
 	self.HasVotedSkip = false
 	self.CamInitialized = false
 
-	-- Pick the best broadcast side based on where the ball started relative to X = 0
 	local firstBallX = frames[1].ballPos.X
 	self.CameraSideSign = if firstBallX >= 0 then 1 else -1
 
-	-- Build local 3D replay container & actors
 	local existing = Workspace:FindFirstChild("ClientGoalReplay")
 	if existing then
 		existing:Destroy()
@@ -574,7 +623,6 @@ function ReplayController:startReplay(payload: { [string]: any })
 	self.ReplayBall = createReplayBall(folder, trailCol)
 	table.clear(self.Actors)
 
-	-- Pre-create replay actors for every actor seen across the clip
 	for _, frame in frames do
 		for _, actorSnap in frame.actors do
 			if not self.Actors[actorSnap.id] then
@@ -583,7 +631,7 @@ function ReplayController:startReplay(payload: { [string]: any })
 		end
 	end
 
-	-- Configure Broadcast UI
+	-- Configure Broadcast UI + Yards Distance Badge
 	self.TeamStrip.BackgroundColor3 = teamCol
 	local ogText = if meta.isOwnGoal then " (OWN GOAL)" else ""
 	self.GoalHeadline.Text = string.format(
@@ -601,6 +649,8 @@ function ReplayController:startReplay(payload: { [string]: any })
 		(meta.redScore :: number?) or 0,
 		(meta.blueScore :: number?) or 0
 	)
+	self.YardsValue.Text = string.format("%.1f YDS", self.ShotYards)
+	self.YardsStroke.Color = Color3.fromRGB(92, 106, 132)
 
 	self.SkipButton.Text = "SKIP REPLAY  [SPACE]"
 	self.SkipButton.BackgroundColor3 = Color3.fromRGB(36, 44, 60)
@@ -671,19 +721,31 @@ function ReplayController:update(dt: number, timeNow: number)
 
 	self.RealElapsed += dt
 
-	-- Dramatic slow-motion ramp during the final ~1.8s (strike, curve & net ripple)
-	local slowMoStart = math.max(0.4, self.RawDuration - 1.85)
-	local timeScale = 1.0
-	if self.ClipTime >= slowMoStart then
-		local slowT = math.clamp((self.ClipTime - slowMoStart) / 0.35, 0, 1)
-		timeScale = 1.0 - 0.58 * slowT -- Smooth drop from 1.0x to 0.42x slow-mo
-	end
-
+	-- Shared 3-phase speed curve:
+	-- Slow (0.28x) about to strike -> Speed up (0.75x) in flight -> Slow (0.28x) about to hit the net
+	local timeScale, phaseTag = ReplayTiming.evaluateTimeScale(
+		self.ClipTime,
+		self.StrikeTime,
+		self.NetTime,
+		self.RawDuration
+	)
 	self.ClipTime = math.min(self.ClipTime + dt * timeScale, self.RawDuration)
 
-	-- Blink ● REPLAY indicator + show SLOW-MO label during dramatic finish
+	-- Live replay pill & Yards highlight on strike/net impact
 	self.RecDot.BackgroundTransparency = if math.sin(self.RealElapsed * 6.0) > -0.2 then 0 else 0.7
-	self.ReplayTitle.Text = if timeScale < 0.75 then "GOAL REPLAY  •  SLOW-MO" else "GOAL REPLAY"
+	if phaseTag == "STRIKE" or phaseTag == "NET" then
+		self.ReplayTitle.Text = string.format("GOAL REPLAY  •  %.2fx SLOW", timeScale)
+		self.ReplayPillStroke.Color = Color3.fromRGB(246, 206, 74)
+	else
+		self.ReplayTitle.Text = string.format("GOAL REPLAY  •  %.2fx", timeScale)
+		self.ReplayPillStroke.Color = Color3.fromRGB(224, 58, 66)
+	end
+
+	if self.ClipTime >= (self.StrikeTime - 0.12) then
+		self.YardsStroke.Color = Color3.fromRGB(246, 206, 74)
+	else
+		self.YardsStroke.Color = Color3.fromRGB(92, 106, 132)
+	end
 
 	-- Find bounding frames [idx, idx + 1]
 	local idx = 1
@@ -739,9 +801,10 @@ function ReplayController:update(dt: number, timeNow: number)
 		end
 	end
 
-	-- 3. Cool Multi-Phase Cinematic Broadcast Camera:
-	--    Phase A (build-up): Low sweeping hero crane framing the ball & attacking goal
-	--    Phase B (slow-mo finish): Smooth orbit into dramatic low behind-the-post goal angle
+	-- 3. Multi-Phase Cinematic Broadcast Camera synced to Strike & Net Impact:
+	--    - Holds a tight low Hero Strike Crane through the slow-mo wind-up & boot contact
+	--    - Sweeps across the 0.75x flight into a dramatic low behind-the-post angle right
+	--      as the ball slows down to slam & ripple the net
 	local cam = Workspace.CurrentCamera
 	if cam then
 		cam.CameraType = Enum.CameraType.Scriptable
@@ -757,25 +820,26 @@ function ReplayController:update(dt: number, timeNow: number)
 		local attackDir = if toGoal.Magnitude > 1 then toGoal.Unit else Vector3.new(0, 0, goalEndSign)
 		local attackRight = Vector3.new(-attackDir.Z, 0, attackDir.X)
 
-		local progress = math.clamp(self.ClipTime / math.max(self.RawDuration, 0.1), 0, 1)
-
-		-- Hero crane position (slightly behind & low-side of the ball looking through toward goal)
+		-- Tight low hero crane right behind/beside the shooter during strike slow-mo
 		local heroPos = ballPos
-			- attackDir * 20
-			+ attackRight * (sideSign * 14)
-			+ Vector3.new(0, 7.2, 0)
-		local heroLook = ballPos:Lerp(goalCenter, 0.34) + Vector3.new(0, 1.0, 0)
+			- attackDir * 17.5
+			+ attackRight * (sideSign * 12.0)
+			+ Vector3.new(0, 6.2, 0)
+		local heroLook = ballPos:Lerp(goalCenter, 0.30) + Vector3.new(0, 1.0, 0)
 
-		-- Dramatic low goal-post / corner broadcast angle watching the ball curl past the GK into the net
+		-- Dramatic low post-corner angle watching the ball curl past the keeper into the net
+		local netProgress = math.clamp((self.ClipTime - self.StrikeTime) / math.max(self.RawDuration - self.StrikeTime, 0.2), 0, 1)
 		local postPos = Vector3.new(
-			sideSign * (Config.Goal.Width * 0.5 + 11.5),
-			5.4 + progress * 2.2,
+			sideSign * (Config.Goal.Width * 0.5 + 11.0),
+			5.2 + netProgress * 2.0,
 			goalZ + inwardZ * 10.5
 		)
-		local postLook = ballPos:Lerp(Vector3.new(0, 4.4, goalZ), 0.25)
+		local postLook = ballPos:Lerp(Vector3.new(0, 4.4, goalZ), 0.24)
 
-		-- Smoothly sweep from Hero Crane -> Dramatic Post Corner as the shot enters slow-motion
-		local blend = math.clamp((progress - 0.52) / 0.32, 0, 1)
+		-- Sweep from Hero Strike Crane -> Low Post Corner during the 0.75x flight window
+		local sweepStart = self.StrikeTime + 0.14
+		local sweepEnd = math.max(sweepStart + 0.22, self.NetTime - 0.16)
+		local blend = math.clamp((self.ClipTime - sweepStart) / math.max(sweepEnd - sweepStart, 0.05), 0, 1)
 		blend = blend * blend * (3 - 2 * blend)
 
 		local desiredCamPos = heroPos:Lerp(postPos, blend)
@@ -794,7 +858,12 @@ function ReplayController:update(dt: number, timeNow: number)
 			self.CamLook = self.CamLook:Lerp(desiredCamLook, camAlpha)
 		end
 
-		cam.FieldOfView = 54 - 6 * blend -- Telephoto broadcast zoom during net impact
+		-- Subtle telephoto tighten on both slow-mo beats (strike & net impact)
+		local targetFov = if phaseTag == "STRIKE"
+			then 48
+			elseif phaseTag == "NET" then 45
+			else (54 - 4 * blend)
+		cam.FieldOfView += (targetFov - cam.FieldOfView) * (1 - math.exp(-6.5 * dt))
 		cam.CFrame = CFrame.lookAt(self.CamPos, self.CamLook)
 	end
 end

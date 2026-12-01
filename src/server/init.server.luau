@@ -6,7 +6,8 @@
 --    teammate strictly capped at the halfway line (Z = 0)
 -- 3. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
 --    5s halftime stats/ratings screen, fulltime stats/ratings + Exit to Lobby)
--- 4. Runs the 20Hz Goal Replay recorder + 75% player skip voting system
+-- 4. Runs the 20Hz Goal Replay recorder + strike yardage + 3-phase speed curve
+--    + 75% player skip voting system
 -- 5. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
 --    1.5s Standing Tackle / Poke)
 
@@ -304,12 +305,16 @@ goalManager = GoalManager.new(
 	pitchRefs,
 	ballController,
 	function(goalEndSign: number)
+		local goalBallPos = if ballController.Ball then ballController.Ball.Position else Vector3.zero
+		local shotYards = replayManager:computeCurrentShotYards(goalEndSign, goalBallPos)
+
 		local prevAge = os.clock() - (ballController.PrevTouchTime or 0)
 		local goalEntry = matchManager:recordGoal(
 			goalEndSign,
 			ballController.LastTouchPlayer,
 			ballController.PrevTouchPlayer,
-			prevAge
+			prevAge,
+			shotYards
 		)
 
 		local bannerText = if goalEntry.IsOwnGoal
@@ -331,7 +336,7 @@ goalManager = GoalManager.new(
 			end
 		end
 
-		-- Record 1.1s post-goal net impact, then launch skippable cinematic replay
+		-- Record 1.1s post-goal net impact, then launch skippable cinematic replay with yards & 3-phase speed
 		replayManager:beginGoalCapture({
 			scoringTeam = goalEntry.ScoringTeam,
 			scorerName = goalEntry.ScorerName,
@@ -343,7 +348,8 @@ goalManager = GoalManager.new(
 			blueScore = matchManager.BlueScore,
 			clockText = goalEntry.ClockText,
 			halfLabel = goalEntry.HalfLabel,
-		}, function()
+			shotYards = shotYards,
+		}, goalBallPos, function()
 			-- After replay finishes (or 75% skip), reset for kickoff unless half/match ended
 			if matchManager:isPlaying() then
 				resetPitchForKickoff(false)
@@ -554,6 +560,7 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		if aerialKind then
 			if ballController:performAerialKick(root, aimDir, charge, aerialKind, player) then
 				matchManager:recordShot(player)
+				replayManager:markStrike(ballController.Ball.Position)
 			end
 			return
 		end
@@ -570,6 +577,7 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		local pressTime = if typeof(data.pressTime) == "number" then data.pressTime else nil
 		local ok, kickType = ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin, carryVel, pressTime)
 		if ok then
+			replayManager:markStrike(ballController.Ball.Position)
 			if kickType == "PowerShot" then
 				cd.powerShotReadyAt = now + (Config.Actions.PowerShot.ReuseCooldown or 20.0)
 			end
@@ -581,7 +589,9 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
 		local pressTime = if typeof(data.pressTime) == "number" then data.pressTime else nil
-		ballController:performFlickUp(player, root, aimDir, carryVel, launchOrigin, pressTime)
+		if ballController:performFlickUp(player, root, aimDir, carryVel, launchOrigin, pressTime) then
+			replayManager:markStrike(ballController.Ball.Position)
+		end
 	elseif actionName == "DribbleMove" then
 		if ballController.Owner == player then
 			local sideSign = if typeof(data.sideSign) == "number" then math.clamp(data.sideSign, -1, 1) else 1
@@ -594,6 +604,7 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		cd.standingTackleReadyAt = now + (Config.Actions.StandingTackle.Cooldown or 1.5)
 		if ballController:performStandingTackle(player, root, aimDir) then
 			matchManager:recordTackle(player)
+			replayManager:markStrike(ballController.Ball.Position)
 		end
 	elseif actionName == "SlideTackle" then
 		if ballController.Owner == player or now < (cd.slideTackleReadyAt - 0.08) then
@@ -658,6 +669,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 				if ballController:performSlideTackleTouch(player, root, slide.dir) then
 					slide.hitBall = true
 					matchManager:recordTackle(player)
+					replayManager:markStrike(ballController.Ball.Position)
 				end
 			end
 		end

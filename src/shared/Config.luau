@@ -1,17 +1,18 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Includes pitch/stadium geometry, circular domed dressing room lobby geometry,
--- 5-minute 2-half match & skippable goal replay rules, calmer movement &
--- dribbling, time-scaled ball physics, speed-scaled flick-ups, quick-tap
--- knock-on push touches, loose-ball shot/volley pre-loading with W ball-homing,
--- balanced action cooldowns (20s Power Shot, 3s Slide Tackle, 1.5s Poke), and
--- dual Goalkeeper AI.
+-- 5-minute 2-half match & skippable goal replay rules (yards + 3-phase slow/0.75x/slow),
+-- calmer movement & dribbling, time-scaled ball physics, speed-scaled flick-ups,
+-- quick-tap knock-on push touches, loose-ball shot/volley pre-loading with W
+-- ball-homing, balanced action cooldowns (20s Power Shot, 3s Slide Tackle, 1.5s Poke),
+-- and dual Goalkeeper AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
 
 	Pitch = {
 		Length = 380, -- Z runs from -190 (North/Away Goal) to +190 (South/Home Goal)
+		LengthYards = 120, -- Standard 120-yard pitch (380/120 ≈ 3.167 studs/yd: Pen spot = 12 yds, Box = 18 yds, Halfway = 60 yds)
 		Width = 248, -- X runs from -124 to +124
 		ApronPadding = 42,
 		LineWidth = 1.1,
@@ -334,8 +335,11 @@ local Config = {
 		GoalResetDelay = 3.0,
 		ReplayBufferSeconds = 4.2,
 		ReplayPostGoalSeconds = 1.1,
+		ReplayPreStrikeLead = 1.05, -- Trim clip start to ~1.05s before the strike for tight pacing
 		ReplaySampleInterval = 0.05, -- 20 Hz server capture
 		ReplaySkipThreshold = 0.75, -- 75% of active pitch players skip -> skip replay
+		ReplayFlightSpeed = 0.75, -- Mid-flight speed-up (0.75x, never normal 1.0x)
+		ReplaySlowSpeed = 0.28, -- Dramatic slow-mo on strike wind-up/contact and net impact
 	},
 
 	Tracer = {

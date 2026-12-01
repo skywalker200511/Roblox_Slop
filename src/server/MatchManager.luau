@@ -3,8 +3,8 @@
 -- - States: Waiting -> FirstHalf (2:30) -> Halftime (5s stats/ratings screen) ->
 --   SecondHalf (2:30, swapped sides & GK teams) -> Fulltime (final stats/ratings
 --   + MVP + Go to Lobby option -> auto-reset for next match)
--- - Tracks per-player Goals, Assists, Shots, Tackles, Touches, Goal Events log,
---   and computes 1.0–10.0 Player Ratings + MVP.
+-- - Tracks per-player Goals, Assists, Shots, Tackles, Touches, Goal Events log
+--   (including shot distance in yards), and computes 1.0–10.0 Player Ratings + MVP.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -31,6 +31,7 @@ export type GoalLogEntry = {
 	IsOwnGoal: boolean,
 	ClockText: string,
 	HalfLabel: string,
+	ShotYards: number?,
 }
 
 export type RatingRow = {
@@ -185,7 +186,8 @@ function MatchManager:recordGoal(
 	goalEndSign: number,
 	lastTouchPlayer: Player?,
 	prevTouchPlayer: Player?,
-	prevTouchAge: number
+	prevTouchAge: number,
+	shotYards: number?
 ): GoalLogEntry
 	local scoringTeam = self:getAttackingTeamForGoal(goalEndSign)
 	if scoringTeam == "Red" then
@@ -227,6 +229,7 @@ function MatchManager:recordGoal(
 		IsOwnGoal = isOwnGoal,
 		ClockText = self:formatClock(),
 		HalfLabel = self:getHalfLabel(),
+		ShotYards = shotYards,
 	}
 	table.insert(self.GoalLog, entry)
 	return entry
