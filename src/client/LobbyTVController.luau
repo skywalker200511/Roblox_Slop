@@ -2,9 +2,9 @@
 -- Task 4 (Client): Live 3D Ongoing Match Broadcast Feed for the Lobby TV.
 -- Attaches a PlayerGui SurfaceGui (Adornee = LobbyDressingRoom.MatchTV.TVScreen)
 -- with a live 3D ViewportFrame rendering the stadium pitch, both goals, the real
--- Football, Goalkeeper, OpponentDummy, and all on-pitch Red/Blue players synced
--- in real time, framed by a smooth Premier-League-style broadcast camera and
--- live scorebug / lineup ticker / GOAL! flash overlay.
+-- Football, BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth with team-synced
+-- kits), and all on-pitch Red/Blue players synced in real time, framed by a
+-- smooth broadcast camera and live scorebug (with 1ST/2ND/HT/FT timer) + lineup ticker.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -68,7 +68,6 @@ local function buildMiniaturePitch(worldModel: WorldModel)
 	local halfL = pCfg.Length * 0.5
 	local pad = pCfg.ApronPadding
 
-	-- Surrounding apron turf
 	makeVPPart({
 		Name = "Apron",
 		Size = Vector3.new(pCfg.Width + pad * 2, 1.0, pCfg.Length + pad * 2),
@@ -78,7 +77,6 @@ local function buildMiniaturePitch(worldModel: WorldModel)
 		Parent = pitchFolder,
 	})
 
-	-- Alternating mowed pitch stripes across Z
 	local stripeCount = 16
 	local stripeLen = pCfg.Length / stripeCount
 	for i = 1, stripeCount do
@@ -93,19 +91,16 @@ local function buildMiniaturePitch(worldModel: WorldModel)
 		})
 	end
 
-	-- Crisp white pitch markings
 	local lineCol = Color3.fromRGB(246, 248, 252)
 	local lw = 1.6
 	local ly = 0.08
 
-	-- Touchlines & goal lines
 	makeVPPart({ Name = "TouchL", Size = Vector3.new(lw, 0.08, pCfg.Length + lw), CFrame = CFrame.new(-halfW, ly, 0), Color = lineCol, Parent = pitchFolder })
 	makeVPPart({ Name = "TouchR", Size = Vector3.new(lw, 0.08, pCfg.Length + lw), CFrame = CFrame.new(halfW, ly, 0), Color = lineCol, Parent = pitchFolder })
 	makeVPPart({ Name = "GoalLineAway", Size = Vector3.new(pCfg.Width + lw, 0.08, lw), CFrame = CFrame.new(0, ly, -halfL), Color = lineCol, Parent = pitchFolder })
 	makeVPPart({ Name = "GoalLineHome", Size = Vector3.new(pCfg.Width + lw, 0.08, lw), CFrame = CFrame.new(0, ly, halfL), Color = lineCol, Parent = pitchFolder })
 	makeVPPart({ Name = "HalfwayLine", Size = Vector3.new(pCfg.Width, 0.08, lw), CFrame = CFrame.new(0, ly, 0), Color = lineCol, Parent = pitchFolder })
 
-	-- Center circle ring (16 clean segments)
 	local ccSegs = 20
 	local ccR = pCfg.CenterCircleRadius
 	local dA = (2 * math.pi) / ccSegs
@@ -122,7 +117,6 @@ local function buildMiniaturePitch(worldModel: WorldModel)
 		})
 	end
 
-	-- Penalty boxes & 6-yard boxes at both ends
 	for _, zSign in { -1, 1 } do
 		local gZ = zSign * halfL
 		local penFrontZ = gZ - zSign * pCfg.PenaltyBoxDepth
@@ -137,7 +131,6 @@ local function buildMiniaturePitch(worldModel: WorldModel)
 		makeVPPart({ Name = "GBSideL", Size = Vector3.new(lw, 0.08, pCfg.GoalBoxDepth), CFrame = CFrame.new(-gbHalfW, ly, (gZ + gbFrontZ) * 0.5), Color = lineCol, Parent = pitchFolder })
 		makeVPPart({ Name = "GBSideR", Size = Vector3.new(lw, 0.08, pCfg.GoalBoxDepth), CFrame = CFrame.new(gbHalfW, ly, (gZ + gbFrontZ) * 0.5), Color = lineCol, Parent = pitchFolder })
 
-		-- 3D Goal frames + translucent net panels
 		local gHalfW = gCfg.Width * 0.5
 		local gH = gCfg.Height
 		local gD = gCfg.Depth
@@ -153,7 +146,6 @@ local function buildMiniaturePitch(worldModel: WorldModel)
 		makeVPPart({ Name = "SideNetR", Size = Vector3.new(0.35, gH, gD), CFrame = CFrame.new(gHalfW, gH * 0.5, (gZ + backZ) * 0.5), Color = Color3.fromRGB(228, 236, 246), Transparency = 0.68, Parent = pitchFolder })
 	end
 
-	-- Far sideline stadium stand backdrop (on -X side facing the +X broadcast camera)
 	local standX = -(halfW + 30)
 	for tier = 1, 4 do
 		makeVPPart({
@@ -164,7 +156,6 @@ local function buildMiniaturePitch(worldModel: WorldModel)
 			Parent = pitchFolder,
 		})
 	end
-	-- Advertising perimeter boards along the far touchline
 	makeVPPart({
 		Name = "FarAdBoards",
 		Size = Vector3.new(1.2, 3.6, pCfg.Length),
@@ -179,7 +170,6 @@ local function createProxyRig(parent: Instance, name: string, jerseyColor: Color
 	model.Name = "TVProxy_" .. name
 	model.Parent = parent
 
-	-- Slightly bold athletic scale so players read crisply on the wide stadium broadcast camera
 	local torso = makeVPPart({
 		Name = "Torso",
 		Size = Vector3.new(2.2, 2.7, 1.3),
@@ -263,7 +253,11 @@ end
 local function getTeamColors(sourceModel: Model, ownerPlayer: Player?): (Color3, Color3)
 	local cfg = Config.Lobby
 	if sourceModel:GetAttribute("IsGoalkeeper") == true then
-		return Color3.fromRGB(210, 228, 42), Color3.fromRGB(210, 228, 42)
+		local gkTeam = (sourceModel:GetAttribute("TeamSide") :: string?) or "Blue"
+		if gkTeam == "Red" then
+			return Color3.fromRGB(238, 168, 38), cfg.RedAccent
+		end
+		return Color3.fromRGB(196, 224, 42), cfg.BlueAccent
 	end
 	if ownerPlayer then
 		local side = (ownerPlayer:GetAttribute("TeamSide") :: string?) or "Blue"
@@ -272,7 +266,6 @@ local function getTeamColors(sourceModel: Model, ownerPlayer: Player?): (Color3,
 		end
 		return cfg.BlueColor, cfg.BlueAccent
 	end
-	-- Practice OpponentDummy uses Red kit
 	return cfg.RedColor, cfg.RedAccent
 end
 
@@ -326,7 +319,6 @@ function LobbyTVController:_initialize()
 		return
 	end
 
-	-- Hide the static server fallback locally so our live 3D PlayerGui feed takes over cleanly
 	local fallback = screenPart:FindFirstChild("ServerFallbackGui")
 	if fallback and fallback:IsA("SurfaceGui") then
 		fallback.Enabled = false
@@ -354,7 +346,6 @@ function LobbyTVController:_initialize()
 	surfaceGui.ResetOnSpawn = false
 	surfaceGui.Parent = playerGui
 
-	-- 1. Live 3D Broadcast ViewportFrame
 	local viewport = Instance.new("ViewportFrame")
 	viewport.Name = "LivePitchFeed"
 	viewport.Size = UDim2.fromScale(1, 1)
@@ -378,7 +369,6 @@ function LobbyTVController:_initialize()
 
 	buildMiniaturePitch(worldModel)
 
-	-- Live ball & high-visibility broadcast tracking halo
 	local ballProxy = makeVPPart({
 		Name = "LiveBall",
 		Shape = Enum.PartType.Ball,
@@ -398,17 +388,15 @@ function LobbyTVController:_initialize()
 		Parent = worldModel,
 	})
 
-	-- 2. Broadcast TV HUD Overlay
 	local overlay = Instance.new("Frame")
 	overlay.Name = "BroadcastOverlay"
 	overlay.Size = UDim2.fromScale(1, 1)
 	overlay.BackgroundTransparency = 1
 	overlay.Parent = surfaceGui
 
-	-- Top-left Scorebug (LIVE dot | RED score - BLUE score | Clock)
 	local scorebug = Instance.new("Frame")
 	scorebug.Name = "Scorebug"
-	scorebug.Size = UDim2.new(0, 440, 0, 56)
+	scorebug.Size = UDim2.new(0, 480, 0, 56)
 	scorebug.Position = UDim2.new(0, 24, 0, 20)
 	scorebug.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
 	scorebug.BackgroundTransparency = 0.12
@@ -511,16 +499,15 @@ function LobbyTVController:_initialize()
 	btC.Parent = blueTag
 
 	local timerLbl = Instance.new("TextLabel")
-	timerLbl.Size = UDim2.new(0, 82, 1, 0)
-	timerLbl.Position = UDim2.new(0, 350, 0, 0)
+	timerLbl.Size = UDim2.new(0, 118, 1, 0)
+	timerLbl.Position = UDim2.new(0, 352, 0, 0)
 	timerLbl.BackgroundTransparency = 1
 	timerLbl.Font = Enum.Font.GothamBlack
-	timerLbl.Text = "00:00"
+	timerLbl.Text = "WAIT 2:30"
 	timerLbl.TextColor3 = Color3.fromRGB(246, 206, 74)
-	timerLbl.TextSize = 22
+	timerLbl.TextSize = 20
 	timerLbl.Parent = scorebug
 
-	-- Top-right active players pill
 	local pitchPill = Instance.new("TextLabel")
 	pitchPill.Size = UDim2.new(0, 290, 0, 44)
 	pitchPill.Position = UDim2.new(1, -314, 0, 24)
@@ -536,7 +523,6 @@ function LobbyTVController:_initialize()
 	ppCorner.CornerRadius = UDim.new(0, 10)
 	ppCorner.Parent = pitchPill
 
-	-- Bottom broadcast ticker bar showing live Red & Blue pitch players
 	local tickerBar = Instance.new("Frame")
 	tickerBar.Size = UDim2.new(1, -48, 0, 46)
 	tickerBar.Position = UDim2.new(0, 24, 1, -64)
@@ -559,11 +545,10 @@ function LobbyTVController:_initialize()
 	tickerLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	tickerLbl.Parent = tickerBar
 
-	-- Center GOAL! broadcast flash banner (auto-hides after 3s)
 	local goalBanner = Instance.new("Frame")
 	goalBanner.Name = "GoalFlashBanner"
-	goalBanner.Size = UDim2.new(0, 460, 0, 104)
-	goalBanner.Position = UDim2.new(0.5, -230, 0.5, -52)
+	goalBanner.Size = UDim2.new(0, 480, 0, 104)
+	goalBanner.Position = UDim2.new(0.5, -240, 0.5, -52)
 	goalBanner.BackgroundColor3 = Color3.fromRGB(18, 22, 32)
 	goalBanner.BackgroundTransparency = 0.08
 	goalBanner.BorderSizePixel = 0
@@ -583,7 +568,7 @@ function LobbyTVController:_initialize()
 	goalBannerTxt.Font = Enum.Font.GothamBlack
 	goalBannerTxt.Text = "GOAL!"
 	goalBannerTxt.TextColor3 = Color3.fromRGB(246, 206, 74)
-	goalBannerTxt.TextSize = 60
+	goalBannerTxt.TextSize = 54
 	goalBannerTxt.Parent = goalBanner
 
 	self.TVModel = tvModel
@@ -610,7 +595,6 @@ function LobbyTVController:update(dt: number)
 		return
 	end
 
-	-- Run at smooth 30Hz when camera/player is near the lobby, and throttle down to 5Hz on the pitch
 	local cam = Workspace.CurrentCamera
 	local nearLobby = false
 	if cam then
@@ -626,7 +610,6 @@ function LobbyTVController:update(dt: number)
 	self.AccumDt = 0
 	self.PulseTime += stepDt
 
-	-- 1. Sync broadcast HUD text from server MatchTV attributes
 	local tvModel = self.TVModel
 	if self.RedScoreLabel then
 		self.RedScoreLabel.Text = tostring((tvModel:GetAttribute("RedScore") :: number?) or 0)
@@ -635,7 +618,7 @@ function LobbyTVController:update(dt: number)
 		self.BlueScoreLabel.Text = tostring((tvModel:GetAttribute("BlueScore") :: number?) or 0)
 	end
 	if self.TimerLabel then
-		self.TimerLabel.Text = (tvModel:GetAttribute("TimerText") :: string?) or "00:00"
+		self.TimerLabel.Text = (tvModel:GetAttribute("TimerText") :: string?) or "WAIT 2:30"
 	end
 	if self.PitchCountLabel then
 		local onPitch = (tvModel:GetAttribute("OnPitchCount") :: number?) or 0
@@ -669,7 +652,6 @@ function LobbyTVController:update(dt: number)
 		end
 	end
 
-	-- 2. Sync live Football & smooth broadcast TV camera
 	local ball = Workspace:FindFirstChild("Football") :: BasePart?
 	local focusPos = Vector3.new(0, 1.5, 0)
 	if ball and self.BallProxy and self.BallHalo then
@@ -679,7 +661,6 @@ function LobbyTVController:update(dt: number)
 		self.BallHalo.CFrame = CFrame.new(bp.X, 0.22, bp.Z) * CFrame.Angles(0, 0, math.rad(90))
 	end
 
-	-- Elevated broadcast gantry camera on +X sideline (Away goal on right, Home goal on left)
 	local boxZoom = math.clamp(math.abs(focusPos.Z) / 170, 0, 1)
 	local targetCamPos = Vector3.new(
 		146 - boxZoom * 20 + focusPos.X * 0.22,
@@ -696,7 +677,6 @@ function LobbyTVController:update(dt: number)
 	self.CamLook = self.CamLook:Lerp(targetCamLook, camAlpha)
 	self.TVCamera.CFrame = CFrame.lookAt(self.CamPos, self.CamLook)
 
-	-- 3. Sync active on-pitch players, Goalkeeper, and OpponentDummy into ViewportFrame
 	local seenModels: { [Model]: boolean } = {}
 
 	local function syncRig(sourceModel: Model?, ownerPlayer: Player?)
@@ -707,7 +687,6 @@ function LobbyTVController:update(dt: number)
 		if not root then
 			return
 		end
-		-- Only render characters currently down on the stadium pitch (lobby sits at Y = 120)
 		if root.Position.Y >= 60 then
 			return
 		end
@@ -727,17 +706,13 @@ function LobbyTVController:update(dt: number)
 		syncRig(player.Character, player)
 	end
 
-	local gk = Workspace:FindFirstChild("Goalkeeper")
-	if gk and gk:IsA("Model") then
-		syncRig(gk, nil)
+	for _, npcName in { "GoalkeeperNorth", "GoalkeeperSouth", "Goalkeeper", "OpponentDummy" } do
+		local npc = Workspace:FindFirstChild(npcName)
+		if npc and npc:IsA("Model") then
+			syncRig(npc, nil)
+		end
 	end
 
-	local opp = Workspace:FindFirstChild("OpponentDummy")
-	if opp and opp:IsA("Model") then
-		syncRig(opp, nil)
-	end
-
-	-- Remove proxies for players who left the pitch or disconnected
 	for srcModel, proxy in self.Proxies do
 		if not seenModels[srcModel] then
 			proxy.Model:Destroy()

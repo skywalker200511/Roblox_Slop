@@ -2,15 +2,12 @@
 -- Weighty arcade football player movement with calmer walk/sprint pace,
 -- deliberate turning & acceleration, subtle clumsiness on sharp direction cuts,
 -- stamina/sprint, zero-lag leading-foot ball possession with smooth Chest & Knee
--- cushion drops (clamped cleanly inside pitch lines while in match play), quick
--- LMB tap in-stride knock-on push touches, Q/E curve toggles, LMB+RMB Power
--- Shot with heavy follow-through & camera shake, loose-ball shot/volley
--- pre-loading when looking at a nearby loose ball (with distance-fading
--- trajectory line, W ball-homing while loading a shot, and first-time
--- strike/volley on release), off-ball LMB Standing Tackle / Poke when not
--- looking at a nearby loose ball, Space = instant-predicted speed-scaled
--- Flick-Up when in possession (no jumping while holding the ball) and natural
--- vertical Jump when off the ball, and clean isolation when inside the Lobby.
+-- cushion drops, quick LMB tap in-stride knock-on push touches, Q/E curve
+-- toggles, LMB+RMB Power Shot with heavy follow-through & camera shake,
+-- loose-ball shot/volley pre-loading with W ball-homing, off-ball tackles,
+-- speed-scaled Flick-Up (Space on-ball) / vertical Jump (Space off-ball),
+-- directional kickoff facing for both halves, and clean freeze during Halftime,
+-- Fulltime, and Goal Replays while keeping Lobby movement unrestricted.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -207,6 +204,13 @@ function PlayerController:_isInLobby(): boolean
 	return false
 end
 
+function PlayerController:_isPitchFrozen(): boolean
+	if self:_isInLobby() then
+		return false
+	end
+	return workspace:GetAttribute("MatchFrozen") == true or workspace:GetAttribute("ReplayPlaying") == true
+end
+
 function PlayerController:setCharacter(character: Model?)
 	self.Character = character
 	if not character then
@@ -220,7 +224,7 @@ function PlayerController:setCharacter(character: Model?)
 	self:resetLocalState()
 end
 
-function PlayerController:resetLocalState()
+function PlayerController:resetLocalState(targetYaw: number?)
 	if self.Character then
 		RagdollUtil.setRagdoll(self.Character, false)
 	end
@@ -241,7 +245,13 @@ function PlayerController:resetLocalState()
 	self.ActiveJumpAnim = nil
 	self.FreeAnimName = nil
 	self.FreeAnimEndTime = 0
-	self.FacingDir = if self:_isInLobby() then Vector3.new(0, 0, -1) else Vector3.new(0, 0, -1)
+	if typeof(targetYaw) == "number" then
+		self.FacingDir = ShotPhysics.flatUnit(Vector3.new(-math.sin(targetYaw), 0, -math.cos(targetYaw)))
+	elseif self.Root then
+		self.FacingDir = ShotPhysics.flatUnit(self.Root.CFrame.LookVector)
+	else
+		self.FacingDir = Vector3.new(0, 0, -1)
+	end
 	self.State = "Free"
 	self.IsChargingShot = false
 	self.IsPreloadingLoose = false
@@ -410,7 +420,7 @@ function PlayerController:_getMoveInput(): (Vector3, number)
 end
 
 function PlayerController:_hasPossession(ball: BasePart?): boolean
-	if not ball or os.clock() < self.LocalReleaseLockUntil or self:_isInLobby() then
+	if not ball or os.clock() < self.LocalReleaseLockUntil or self:_isInLobby() or self:_isPitchFrozen() then
 		return false
 	end
 	return ball:GetAttribute("OwnerUserId") == Players.LocalPlayer.UserId
@@ -459,7 +469,7 @@ function PlayerController:_canPreloadLooseBall(
 	maxDistOverride: number?,
 	minDotOverride: number?
 ): (boolean, number)
-	if not self.Root or not ball or not self:_isBallLoose(ball) or self:_isInLobby() then
+	if not self.Root or not ball or not self:_isBallLoose(ball) or self:_isInLobby() or self:_isPitchFrozen() then
 		return false, 999
 	end
 	local flatDist = Vector3.new(ball.Position.X - self.Root.Position.X, 0, ball.Position.Z - self.Root.Position.Z).Magnitude
@@ -511,7 +521,7 @@ function PlayerController:_getBallHomingMoveDir(ball: BasePart): Vector3
 end
 
 function PlayerController:_getAerialOption(ball: BasePart?): string?
-	if not self.Root or not ball or self:_hasPossession(ball) or self:_isInLobby() then
+	if not self.Root or not ball or self:_hasPossession(ball) or self:_isInLobby() or self:_isPitchFrozen() then
 		return nil
 	end
 	local ballPos = ball.Position
@@ -527,7 +537,8 @@ function PlayerController:_getAerialOption(ball: BasePart?): string?
 	local forward = ShotPhysics.flatUnit(self.FacingDir)
 	local toBallFlat = Vector3.new(ballPos.X - self.Root.Position.X, 0, ballPos.Z - self.Root.Position.Z)
 	local forwardDot = if toBallFlat.Magnitude > 0.25 then forward:Dot(toBallFlat.Unit) else 0
-	local toGoal = ShotPhysics.flatUnit(Vector3.new(0, 0, Config.Goal.AwayGoalZ) - self.Root.Position)
+	local nearestGoalZ = if self.Root.Position.Z < 0 then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
+	local toGoal = ShotPhysics.flatUnit(Vector3.new(0, 0, nearestGoalZ) - self.Root.Position)
 	local facingGoalDot = forward:Dot(toGoal)
 
 	local inBikeHeight = ballY >= bikeCfg.MinBallY and ballY <= bikeCfg.MaxBallY
@@ -544,7 +555,7 @@ function PlayerController:_getAerialOption(ball: BasePart?): string?
 end
 
 function PlayerController:triggerLaunch(impulseDir: Vector3)
-	if self:_isInLobby() or not self.Character or not self.Root or not self.Humanoid then
+	if self:_isInLobby() or self:_isPitchFrozen() or not self.Character or not self.Root or not self.Humanoid then
 		return
 	end
 	if self.State == "Launched" then
@@ -585,7 +596,7 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 end
 
 function PlayerController:_triggerStandingTackle(now: number)
-	if not self.Root or self:_isInLobby() then
+	if not self.Root or self:_isInLobby() or self:_isPitchFrozen() then
 		return
 	end
 	local cfg = Config.Actions.StandingTackle
@@ -610,7 +621,7 @@ function PlayerController:_triggerStandingTackle(now: number)
 end
 
 function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, curveSign: number, isPower: boolean, now: number): boolean
-	if not self.Root or self:_isInLobby() then
+	if not self.Root or self:_isInLobby() or self:_isPitchFrozen() then
 		return false
 	end
 
@@ -789,7 +800,7 @@ function PlayerController:_releaseShot()
 	self.IsPreloadingLoose = false
 	self.IsPowerShot = false
 
-	if not self.Root or self.State ~= "Free" or self:_isInLobby() then
+	if not self.Root or self.State ~= "Free" or self:_isInLobby() or self:_isPitchFrozen() then
 		return
 	end
 	local now = os.clock()
@@ -824,7 +835,7 @@ function PlayerController:_releaseShot()
 end
 
 function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
-	if not self.Root or now < self.ActionCooldownUntil or self:_isInLobby() then
+	if not self.Root or now < self.ActionCooldownUntil or self:_isInLobby() or self:_isPitchFrozen() then
 		return
 	end
 	local onGround = (self.JumpHeightOffset <= 0.05) and (math.abs(self.VerticalVel) < 0.5)
@@ -884,7 +895,7 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 end
 
 function PlayerController:_tryJump(now: number)
-	if not self.Root then
+	if not self.Root or self:_isPitchFrozen() then
 		return
 	end
 	local onGround = (self.JumpHeightOffset <= 0.05) and (math.abs(self.VerticalVel) < 0.5)
@@ -934,14 +945,16 @@ function PlayerController:_bindInputs()
 			self.HUD:toggleHelp()
 			return
 		elseif InputConfig.matchesInput("ToggleCamera", input) then
-			self.CameraController:toggleViewMode()
+			if not self:_isPitchFrozen() then
+				self.CameraController:toggleViewMode()
+			end
 			return
 		elseif InputConfig.matchesInput("ToggleMouseLock", input) then
 			self.CameraController:toggleMouseLock()
 			return
 		end
 
-		if self:_isInLobby() then
+		if self:_isInLobby() or self:_isPitchFrozen() then
 			return
 		end
 
@@ -1235,14 +1248,28 @@ function PlayerController:update(dt: number)
 	end
 
 	local inLobby = self:_isInLobby()
+	local pitchFrozen = self:_isPitchFrozen()
 	local baseGroundY = if inLobby then ((Config.Lobby.Center.Y or 120) + STANDING_GROUND_Y) else STANDING_GROUND_Y
 
-	if inLobby then
+	if inLobby or pitchFrozen then
 		self.IsChargingShot = false
 		self.IsPreloadingLoose = false
 		self.PendingFirstTimeShot = nil
 		self.IsPowerShot = false
 		self:_hideBallIndicators()
+	end
+
+	if pitchFrozen then
+		self.CurrentVel = Vector3.zero
+		self.VerticalVel = 0
+		self.JumpHeightOffset = 0
+		root.AssemblyLinearVelocity = Vector3.zero
+		char:SetAttribute("MoveSpeed", 0)
+		char:SetAttribute("IsSprinting", false)
+		char:SetAttribute("ChargeAlpha", 0)
+		self.CameraController:setShotPresentation(false, 0, false)
+		self:_updateShootingModelTransparency(dt, false)
+		return
 	end
 
 	if self.State ~= "Launched" then

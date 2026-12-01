@@ -2,8 +2,8 @@
 -- Server-side Goal Replay recorder, clip broadcaster, and 75% player skip voting.
 -- Continuously captures a lightweight 20Hz rolling buffer of the ball, all
 -- on-pitch players, and both Goalkeepers (~4.2s pre-goal + ~1.1s post-goal),
--- plays the cinematic replay for on-pitch players, and immediately skips when
--- >= 75% of active pitch players vote to skip.
+-- broadcasts the clip for cinematic client playback, sets workspace ReplayPlaying
+-- state cleanly, and skips immediately when >= 75% of active pitch players vote.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -66,6 +66,7 @@ function ReplayManager.new(replayRemote: RemoteEvent)
 	self.SkipVotes = {} :: { [Player]: boolean }
 	self.EligibleVoters = {} :: { Player }
 
+	workspace:SetAttribute("ReplayPlaying", false)
 	return self
 end
 
@@ -180,7 +181,6 @@ function ReplayManager:_startPlayback(activePitchPlayers: { Player })
 		return
 	end
 
-	-- Normalize frame timestamps so frame[1].t == 0
 	local firstT = self.Buffer[1].t
 	local clipFrames: { FrameSnapshot } = table.create(#self.Buffer)
 	for i, frame in self.Buffer do
@@ -193,7 +193,6 @@ function ReplayManager:_startPlayback(activePitchPlayers: { Player })
 	end
 
 	local rawDuration = clipFrames[#clipFrames].t
-	-- Slow-motion stretches the final ~1.8s of the clip by ~2.1x, so add ~1.9s playback headroom
 	local playbackDuration = math.clamp(rawDuration + 1.9, 3.8, 7.6)
 
 	self.IsPlayingReplay = true
@@ -201,6 +200,7 @@ function ReplayManager:_startPlayback(activePitchPlayers: { Player })
 	self.OnReplayComplete = onComplete
 	table.clear(self.SkipVotes)
 	self.EligibleVoters = activePitchPlayers
+	workspace:SetAttribute("ReplayPlaying", true)
 
 	local threshold = Config.Match.ReplaySkipThreshold or 0.75
 	local needed = math.max(1, math.ceil(#activePitchPlayers * threshold))
@@ -229,6 +229,7 @@ function ReplayManager:stopReplay()
 	self.PendingMeta = nil
 	table.clear(self.SkipVotes)
 	self:clearBuffer()
+	workspace:SetAttribute("ReplayPlaying", false)
 	self.ReplayRemote:FireAllClients("Stop", {})
 	if cb then
 		cb()
@@ -239,7 +240,6 @@ function ReplayManager:registerSkipVote(player: Player, activePitchPlayers: { Pl
 	if not self.IsPlayingReplay then
 		return
 	end
-	-- Only on-pitch players can vote to skip
 	local isActive = false
 	for _, p in activePitchPlayers do
 		if p == player then
