@@ -1,11 +1,12 @@
 --!strict
 -- Client bootstrap:
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
--- - Initializes centered mouse-look CameraController, HUDController (wired to
---   ExitToLobby), PlayerController, NetSimulator, live LobbyTVController, and
---   LobbyDoorController
--- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote
---   friends), Goalkeeper, and OpponentDummy, plus dynamic goal-net cloth physics
+-- - Initializes CameraController, HUDController (wired to ExitToLobby),
+--   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
+--   ReplayController (cinematic 3D goal replays + 75% skip voting),
+--   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
+-- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
+--   and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,9 +18,11 @@ local CameraController = require(script.CameraController)
 local HUDController = require(script.HUDController)
 local LobbyDoorController = require(script.LobbyDoorController)
 local LobbyTVController = require(script.LobbyTVController)
+local MatchSummaryController = require(script.MatchSummaryController)
 local NetSimulator = require(script.NetSimulator)
 local PlayerController = require(script.PlayerController)
 local ProceduralAnimator = require(ReplicatedStorage.Shared.ProceduralAnimator)
+local ReplayController = require(script.ReplayController)
 
 local localPlayer = Players.LocalPlayer
 
@@ -54,6 +57,8 @@ local remotes = {
 	LaunchPlayer = remotesFolder:WaitForChild("LaunchPlayer") :: RemoteEvent,
 	ResetCamera = remotesFolder:WaitForChild("ResetCamera") :: RemoteEvent,
 	LobbyAction = remotesFolder:WaitForChild("LobbyAction") :: RemoteEvent,
+	MatchState = remotesFolder:WaitForChild("MatchState") :: RemoteEvent,
+	ReplayEvent = remotesFolder:WaitForChild("ReplayEvent") :: RemoteEvent,
 }
 
 local cameraController = CameraController.new()
@@ -63,12 +68,16 @@ end)
 local netSimulator = NetSimulator.new()
 local lobbyTVController = LobbyTVController.new()
 local lobbyDoorController = LobbyDoorController.new(remotes.LobbyAction, cameraController)
+local matchSummaryController = MatchSummaryController.new(remotes.MatchState, remotes.LobbyAction, cameraController)
+local replayController = ReplayController.new(remotes.ReplayEvent, cameraController)
 local playerController = PlayerController.new({
 	Action = remotes.Action,
 	StateSync = remotes.StateSync,
 }, cameraController, hudController)
 
--- Unified rig animator map covering LocalPlayer, all remote Players, Goalkeeper, and OpponentDummy
+local _ = matchSummaryController
+
+-- Unified rig animator map covering LocalPlayer, all remote Players, and both Goalkeepers
 local rigAnimators: { [Model]: any } = {}
 
 local function ensureAnimator(model: Model?): any
@@ -137,21 +146,25 @@ local function syncTrackedRigs()
 		end
 	end
 
-	local gk = Workspace:FindFirstChild("Goalkeeper")
-	if gk and gk:IsA("Model") then
-		ensureAnimator(gk)
-	end
-	local opp = Workspace:FindFirstChild("OpponentDummy")
-	if opp and opp:IsA("Model") then
-		ensureAnimator(opp)
+	for _, npcName in { "GoalkeeperNorth", "GoalkeeperSouth", "Goalkeeper", "OpponentDummy" } do
+		local npc = Workspace:FindFirstChild(npcName)
+		if npc and npc:IsA("Model") then
+			ensureAnimator(npc)
+		end
 	end
 end
 
 syncTrackedRigs()
 local lastRigScan = os.clock()
 
-remotes.ScoreUpdate.OnClientEvent:Connect(function(homeScore: number, awayScore: number, timerText: string)
-	hudController:updateScore(homeScore, awayScore, timerText)
+remotes.ScoreUpdate.OnClientEvent:Connect(function(
+	redScore: number,
+	blueScore: number,
+	timerStr: string,
+	halfLabel: string?,
+	clockOnly: string?
+)
+	hudController:updateScore(redScore, blueScore, timerStr, halfLabel, clockOnly)
 end)
 
 remotes.Feedback.OnClientEvent:Connect(function(text: string, style: string?)
@@ -179,13 +192,13 @@ remotes.LaunchPlayer.OnClientEvent:Connect(function(impulseDir: Vector3)
 	playerController:triggerLaunch(impulseDir)
 end)
 
-remotes.ResetCamera.OnClientEvent:Connect(function()
-	playerController:resetLocalState()
+remotes.ResetCamera.OnClientEvent:Connect(function(targetYaw: number?)
+	playerController:resetLocalState(targetYaw)
 	local char = localPlayer.Character
 	if char and rigAnimators[char] then
 		rigAnimators[char].FeetNeedReset = true
 	end
-	cameraController:resetView()
+	cameraController:resetView(targetYaw)
 end)
 
 RunService.RenderStepped:Connect(function(dt: number)
@@ -198,12 +211,14 @@ RunService.RenderStepped:Connect(function(dt: number)
 		syncTrackedRigs()
 	end
 
-	local ball = Workspace:FindFirstChild("Football") :: BasePart?
+	local realBall = Workspace:FindFirstChild("Football") :: BasePart?
+	local activeNetBall = replayController:getReplayBall() or realBall
 
 	playerController:update(clampedDt)
+	replayController:update(clampedDt, timeNow)
 	cameraController:update(clampedDt, localPlayer.Character)
-	netSimulator:update(clampedDt, ball)
-	hudController:updateFrame(ball, localPlayer.Character)
+	netSimulator:update(clampedDt, activeNetBall)
+	hudController:updateFrame(realBall, localPlayer.Character)
 	lobbyTVController:update(clampedDt)
 	lobbyDoorController:update(clampedDt)
 
