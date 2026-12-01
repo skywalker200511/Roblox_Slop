@@ -2,8 +2,8 @@
 -- Grey-Textured Circular Domed Dressing Room Lobby Builder:
 -- - Medium-grey architectural dressing room (Concrete walls & dome, Slate floor,
 --   Wood slats & pilasters, Fabric floor tracks) with soft light Red (-X) &
---   Blue (+X) team accents, zero neon glare, and low-overlap ceiling downlights
---   that illuminate the room naturally without blowing out surfaces.
+--   Blue (+X) team accents, zero neon glare, and balanced ceiling downlights
+--   sized to cleanly reach the floor without overexposure.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -537,8 +537,8 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(0.4, (oculusR - 0.5) * 2, (oculusR - 0.5) * 2),
 		CFrame = CFrame.new(center.X, oculusY + 0.25, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(186, 184, 178),
-		Material = Enum.Material.Concrete,
+		Color = Color3.fromRGB(204, 200, 192),
+		Material = Enum.Material.SmoothPlastic,
 		Parent = domeFolder,
 	})
 
@@ -564,7 +564,7 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 			Name = "HaloDiffuser_" .. tostring(i + 1),
 			Size = Vector3.new(hSegW - 0.1, 0.22, 0.72),
 			CFrame = CFrame.fromMatrix(pos + Vector3.new(0, -0.45, 0), right, Vector3.yAxis, radial),
-			Color = Color3.fromRGB(204, 200, 192),
+			Color = Color3.fromRGB(224, 220, 210),
 			Material = Enum.Material.SmoothPlastic,
 			Parent = domeFolder,
 		})
@@ -596,9 +596,9 @@ local function buildCeilingLamp(
 	spotRange: number,
 	spotAngle: number
 )
-	local warmColor = Color3.fromRGB(246, 240, 228)
+	local warmColor = Color3.fromRGB(248, 242, 232)
 	local housingColor = Color3.fromRGB(76, 82, 94)
-	local lensColor = Color3.fromRGB(216, 212, 202)
+	local lensColor = Color3.fromRGB(232, 228, 218)
 
 	local stemLen = math.max(0.6, domeRoofY - (pos.Y + 0.55))
 	makePart({
@@ -670,7 +670,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 	local phiMax = math.rad(78)
 	local oculusY = center.Y + wallH + domeH * math.sin(phiMax)
 	local haloY = oculusY - 5.0
-	local warmColor = Color3.fromRGB(246, 240, 228)
+	local warmColor = Color3.fromRGB(248, 242, 232)
 
 	local function domeRoofYAtRadius(r: number): number
 		local cosPhi = math.clamp(r / radius, 0, 1)
@@ -678,7 +678,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 		return center.Y + wallH + domeH * sinPhi
 	end
 
-	-- 1. Single gentle center downlight directly under the halo (lights center table cleanly)
+	-- 1. Center Halo Downlight + gentle dome fill (long 60-stud range reaches floor cleanly)
 	local centerEmitter = makePart({
 		Name = "CenterHaloMainEmitter",
 		Size = Vector3.new(1, 0.4, 1),
@@ -690,15 +690,22 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 	local centerSpot = Instance.new("SpotLight")
 	centerSpot.Face = Enum.NormalId.Bottom
 	centerSpot.Color = warmColor
-	centerSpot.Brightness = 0.45
-	centerSpot.Range = 46
-	centerSpot.Angle = 95
+	centerSpot.Brightness = 1.15
+	centerSpot.Range = 60
+	centerSpot.Angle = 110
 	centerSpot.Shadows = false
 	centerSpot.Parent = centerEmitter
 
-	-- 2. Inner Ceiling Ring: 8 visual drum fixtures, 4 alternating active downlights (prevents additive overexposure)
+	local centerFill = Instance.new("PointLight")
+	centerFill.Color = warmColor
+	centerFill.Brightness = 0.40
+	centerFill.Range = 54
+	centerFill.Shadows = false
+	centerFill.Parent = centerEmitter
+
+	-- 2. Inner Ceiling Ring: 8 fixtures suspended at +28.5, 4 alternating active downlights (56-stud reach)
 	local innerR = 25.0
-	local innerY = center.Y + 34.0
+	local innerY = center.Y + 28.5
 	local innerRoofY = domeRoofYAtRadius(innerR)
 	for i = 0, 7 do
 		local angle = (i + 0.5) * (math.pi * 2 / 8)
@@ -711,15 +718,15 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 			innerRoofY,
 			2.6,
 			(i % 2 == 0),
-			0.32,
-			42,
-			82
+			0.85,
+			56,
+			100
 		)
 	end
 
-	-- 3. Outer Ceiling Ring: 12 visual drum fixtures, 6 alternating active downlights over the locker bays
+	-- 3. Outer Locker Ring: 12 fixtures suspended at +23.0, 6 alternating active downlights (50-stud reach)
 	local outerR = 44.5
-	local outerY = center.Y + 27.5
+	local outerY = center.Y + 23.0
 	local outerRoofY = domeRoofYAtRadius(outerR)
 	for i = 0, 11 do
 		local angle = (i + 0.5) * (math.pi * 2 / 12)
@@ -732,9 +739,9 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 			outerRoofY,
 			2.2,
 			(i % 2 == 0),
-			0.28,
-			36,
-			85
+			0.80,
+			50,
+			105
 		)
 	end
 end

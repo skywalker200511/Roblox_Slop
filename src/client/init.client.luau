@@ -5,8 +5,8 @@
 --   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
 --   ReplayController (cinematic 3D goal replays + 75% skip voting),
 --   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
--- - Balances indoor lighting in the lobby (lowers sun bleed-through & ambient
---   so ceiling downlights light the grey textures cleanly without overexposure)
+-- - Balances indoor lighting in the lobby so grey Concrete/Slate/Wood textures
+--   read naturally under the ceiling downlights (neither dim nor washed out),
 --   and restores full stadium daylight when on the pitch
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
 --   and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
@@ -81,8 +81,8 @@ local playerController = PlayerController.new({
 
 local _ = matchSummaryController
 
--- Indoor lobby lighting: lowers outdoor sun bleed-through and ambient so the
--- ceiling downlights provide clean, soft illumination without overexposure.
+-- Balanced matte indoor lobby lighting: neutral exposure, mid-tone ambient fill,
+-- and zero specular sheen so the ceiling downlights read cleanly without glare.
 local lastLightingLobbyMode: boolean? = nil
 local function syncEnvironmentLighting()
 	local char = localPlayer.Character
@@ -96,12 +96,12 @@ local function syncEnvironmentLighting()
 	lastLightingLobbyMode = inLobby
 
 	if inLobby then
-		Lighting.Brightness = 0.15
-		Lighting.Ambient = Color3.fromRGB(58, 62, 70)
-		Lighting.OutdoorAmbient = Color3.fromRGB(48, 52, 60)
-		Lighting.EnvironmentDiffuseScale = 0.10
+		Lighting.Brightness = 0.40
+		Lighting.Ambient = Color3.fromRGB(92, 96, 106)
+		Lighting.OutdoorAmbient = Color3.fromRGB(78, 82, 92)
+		Lighting.EnvironmentDiffuseScale = 0.16
 		Lighting.EnvironmentSpecularScale = 0
-		Lighting.ExposureCompensation = -0.15
+		Lighting.ExposureCompensation = 0.0
 	else
 		Lighting.Brightness = 2.4
 		Lighting.Ambient = Color3.fromRGB(118, 134, 152)
