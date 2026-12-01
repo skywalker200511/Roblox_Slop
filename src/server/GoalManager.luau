@@ -1,7 +1,7 @@
 --!strict
--- Authoritative goal detection (with swept goal-line check so fast Power Shots
--- never skip detection), single-score lock, scoreboard updates, stadium light
--- flashes + multi-cannon confetti celebration VFX, and automatic 3-second reset.
+-- Authoritative goal detection (swept goal-line check so fast Power Shots never
+-- tunnel), single-score lock, stadium scoreboard & floodlight/confetti goal VFX,
+-- and clean handoff to MatchManager for side-aware Red/Blue scoring & replays.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -13,52 +13,34 @@ GoalManager.__index = GoalManager
 function GoalManager.new(
 	pitchRefs: any,
 	ballController: any,
-	goalkeeperController: any,
-	onGoalScored: (string, number, number) -> (),
-	onShotResult: (string, string?) -> (),
-	onResetPlay: () -> ()
+	onGoalDetected: (goalEndSign: number) -> ()
 )
 	local self = setmetatable({}, GoalManager)
 	self.PitchRefs = pitchRefs
 	self.BallController = ballController
-	self.GoalkeeperController = goalkeeperController
-	self.OnGoalScored = onGoalScored
-	self.OnShotResult = onShotResult
-	self.OnResetPlay = onResetPlay
+	self.OnGoalDetected = onGoalDetected
 
-	self.HomeScore = 0
-	self.AwayScore = 0
-	self.MatchElapsed = 0
 	self.GoalLock = false
-	self.LastBallPos = Config.Ball.SpawnPos
-
-	self:updateStadiumBoard()
+	self.LastBallPos = if ballController.Ball then ballController.Ball.Position else Config.Ball.SpawnPos
 	return self
 end
 
-function GoalManager:formatTimer(): string
-	local totalSec = math.floor(self.MatchElapsed)
-	local mins = math.floor(totalSec / 60)
-	local secs = totalSec % 60
-	return string.format("%02d:%02d", mins, secs)
-end
-
-function GoalManager:updateStadiumBoard()
+function GoalManager:updateStadiumBoard(redScore: number, blueScore: number, timerText: string)
 	if self.PitchRefs.ScoreTextLabel then
-		self.PitchRefs.ScoreTextLabel.Text = string.format("HOME  %d  -  %d  AWAY", self.HomeScore, self.AwayScore)
+		self.PitchRefs.ScoreTextLabel.Text = string.format("RED %d  -  %d BLUE", redScore, blueScore)
 	end
 	if self.PitchRefs.TimerTextLabel then
-		self.PitchRefs.TimerTextLabel.Text = self:formatTimer()
+		self.PitchRefs.TimerTextLabel.Text = timerText
 	end
 end
 
-function GoalManager:_triggerGoalVFX(isAwayGoal: boolean)
+function GoalManager:triggerGoalVFX(goalEndSign: number, bannerText: string)
+	local isAwayGoal = (goalEndSign < 0)
 	local goalLights = if isAwayGoal then self.PitchRefs.AwayGoalLights else self.PitchRefs.HomeGoalLights
 	local emitters = if isAwayGoal then self.PitchRefs.AwayGoalEmitters else self.PitchRefs.HomeGoalEmitters
 	local floodlightLamps = self.PitchRefs.StadiumFloodlightLamps or {}
 	local floodlightLights = self.PitchRefs.StadiumFloodlightLights or {}
 
-	-- Initial confetti cannon burst across left, center, and right of the goal
 	if emitters then
 		for _, emitter in emitters do
 			emitter:Emit(55)
@@ -66,11 +48,10 @@ function GoalManager:_triggerGoalVFX(isAwayGoal: boolean)
 	end
 
 	if self.PitchRefs.BannerTextLabel then
-		self.PitchRefs.BannerTextLabel.Text = if isAwayGoal then "GOAL!" else "OWN GOAL!"
+		self.PitchRefs.BannerTextLabel.Text = bannerText
 		self.PitchRefs.BannerTextLabel.Visible = true
 	end
 
-	-- Second confetti wave mid-celebration
 	task.delay(0.38, function()
 		if emitters then
 			for _, emitter in emitters do
@@ -79,7 +60,6 @@ function GoalManager:_triggerGoalVFX(isAwayGoal: boolean)
 		end
 	end)
 
-	-- Pulse goal lights + all 4 stadium corner floodlight towers
 	local goldFlash = Color3.fromRGB(255, 224, 86)
 	local whiteFlash = Color3.fromRGB(255, 255, 255)
 	local restLampColor = Color3.fromRGB(252, 250, 240)
@@ -116,10 +96,14 @@ function GoalManager:_triggerGoalVFX(isAwayGoal: boolean)
 	end)
 end
 
-function GoalManager:step(dt: number)
-	self.MatchElapsed += dt
-	self:updateStadiumBoard()
+function GoalManager:resetTracking()
+	self.GoalLock = false
+	if self.BallController.Ball then
+		self.LastBallPos = self.BallController.Ball.Position
+	end
+end
 
+function GoalManager:step(_dt: number, canScore: boolean)
 	local ball = self.BallController.Ball
 	if not ball or not ball.Parent then
 		return
@@ -129,13 +113,13 @@ function GoalManager:step(dt: number)
 	local prevPos = self.LastBallPos
 	self.LastBallPos = pos
 
-	if self.GoalLock then
+	if self.GoalLock or not canScore or self.BallController.Frozen then
 		return
 	end
 
 	local r = Config.Ball.Radius
-	local halfGoalW = (Config.Goal.Width / 2) - 0.35
-	local maxGoalY = Config.Goal.Height - 0.35
+	local halfGoalW = (Config.Goal.Width * 0.5) - (r * 0.35)
+	local maxGoalY = Config.Goal.Height - (r * 0.25)
 	local maxDepth = Config.Goal.Depth + 4.5
 
 	local insideWidth = math.abs(pos.X) <= halfGoalW
@@ -149,37 +133,17 @@ function GoalManager:step(dt: number)
 	local inHomeGoal = pos.Z >= homeLine and pos.Z <= (Config.Goal.HomeGoalZ + maxDepth)
 	local sweptHome = prevPos.Z < homeLine and pos.Z >= homeLine
 
-	if insideWidth and belowBar and (inAwayGoal or sweptAway or inHomeGoal or sweptHome) then
+	if insideWidth and belowBar and ((inAwayGoal or sweptAway) or (inHomeGoal or sweptHome)) then
 		self.GoalLock = true
 		self.BallController.ActiveShot = false
 		self.BallController.ShotReported = true
-
-		local isAwayGoal = inAwayGoal or sweptAway
-		local scoringSide = if isAwayGoal then "Home" else "Away"
-		if scoringSide == "Home" then
-			self.HomeScore += 1
-		else
-			self.AwayScore += 1
+		local goalEndSign = if (inAwayGoal or sweptAway) then -1 else 1
+		if self.OnGoalDetected then
+			self.OnGoalDetected(goalEndSign)
 		end
-
-		self:updateStadiumBoard()
-		self:_triggerGoalVFX(isAwayGoal)
-
-		if self.OnGoalScored then
-			self.OnGoalScored(scoringSide, self.HomeScore, self.AwayScore)
-		end
-
-		task.delay(Config.Match.GoalResetDelay, function()
-			if self.OnResetPlay then
-				self.OnResetPlay()
-			end
-			self.LastBallPos = Config.Ball.SpawnPos
-			self.GoalLock = false
-		end)
 		return
 	end
 
-	-- Silently clear active-shot tracking if shot goes past goal line outside the posts
 	if self.BallController.ActiveShot and not self.BallController.ShotReported then
 		local pastAway = pos.Z < (Config.Goal.AwayGoalZ - r - 1.2)
 		local pastHome = pos.Z > (Config.Goal.HomeGoalZ + r + 1.2)

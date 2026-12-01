@@ -5,7 +5,7 @@
 -- height-aware Foot / Knee / Chest ball trapping, latency-compensated in-stride
 -- knock-on push touches & speed-scaled flick-ups, dribble touches, controlled
 -- tackle knockback with victim reclaim lockout, responsive volley / bicycle
--- detection, last-touch player attribution, and possession handoff.
+-- detection, last/assist touch attribution, dual-GK possession, and freeze support.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -207,8 +207,13 @@ function BallController.new(
 
 	self.Owner = nil :: Player?
 	self.LastTouchPlayer = nil :: Player?
+	self.LastTouchTime = 0
+	self.PrevTouchPlayer = nil :: Player?
+	self.PrevTouchTime = 0
 	self.OpponentHasBall = false
 	self.GKHasBall = false
+	self.GKHolderModel = nil :: Model?
+	self.Frozen = false
 	self.PickupLockUntil = 0
 	self.PlayerPickupLockUntil = {} :: { [Player]: number }
 	self.LastFlicker = nil :: Player?
@@ -241,11 +246,31 @@ function BallController.new(
 	return self
 end
 
+function BallController:setFrozen(frozen: boolean)
+	self.Frozen = frozen
+	if frozen then
+		self:releasePossession(0.25)
+		self.Ball.Anchored = true
+		self.Ball.AssemblyLinearVelocity = Vector3.zero
+		self.Ball.AssemblyAngularVelocity = Vector3.zero
+		self.Trail.Enabled = false
+	else
+		self.Ball.Anchored = false
+		self:_syncGlideForce(self.Owner == nil and not self.OpponentHasBall and not self.GKHasBall)
+	end
+end
+
 function BallController:recordPlayerTouch(player: Player?)
 	if not player then
 		return
 	end
+	local now = os.clock()
+	if self.LastTouchPlayer ~= nil and self.LastTouchPlayer ~= player then
+		self.PrevTouchPlayer = self.LastTouchPlayer
+		self.PrevTouchTime = self.LastTouchTime
+	end
 	self.LastTouchPlayer = player
+	self.LastTouchTime = now
 	if self.OnPlayerTouch then
 		self.OnPlayerTouch(player)
 	end
@@ -267,6 +292,7 @@ function BallController:setOwner(player: Player?, trapKind: string?)
 	if player ~= nil then
 		self.OpponentHasBall = false
 		self.GKHasBall = false
+		self.GKHolderModel = nil
 		self.Ball:SetAttribute("PossessedByOpponent", false)
 		self.Ball:SetAttribute("PossessedByGK", false)
 		self.Ball:SetAttribute("TrapKind", trapKind or "Foot")
@@ -310,6 +336,7 @@ function BallController:setOpponentPossession(active: boolean)
 	if active then
 		self.Owner = nil
 		self.GKHasBall = false
+		self.GKHolderModel = nil
 		self.Ball:SetAttribute("OwnerUserId", 0)
 		self.Ball:SetAttribute("PossessedByGK", false)
 		self.Ball:SetAttribute("TrapKind", "")
@@ -327,8 +354,14 @@ function BallController:setOpponentPossession(active: boolean)
 	end)
 end
 
-function BallController:setGKPossession(active: boolean)
+function BallController:setGKPossession(active: boolean, holderModel: Model?)
+	if not active and holderModel ~= nil and self.GKHolderModel ~= nil and self.GKHolderModel ~= holderModel then
+		return
+	end
+
 	self.GKHasBall = active
+	self.GKHolderModel = if active then holderModel else nil
+
 	if active then
 		self.Owner = nil
 		self.OpponentHasBall = false
@@ -355,6 +388,7 @@ end
 function BallController:releasePossession(pickupLockSec: number?)
 	self.OpponentHasBall = false
 	self.GKHasBall = false
+	self.GKHolderModel = nil
 	self.Ball:SetAttribute("PossessedByOpponent", false)
 	self.Ball:SetAttribute("PossessedByGK", false)
 	self.Ball:SetAttribute("TrapKind", "")
@@ -392,6 +426,9 @@ function BallController:reset(position: Vector3?)
 	self.LastShotType = ""
 	self.LastKickTime = 0
 	self.LastTouchPlayer = nil
+	self.LastTouchTime = 0
+	self.PrevTouchPlayer = nil
+	self.PrevTouchTime = 0
 	self.LastFlicker = nil
 	self.FlickStartedAt = 0
 	self.FlickSelfLockUntil = 0
@@ -490,8 +527,8 @@ function BallController:performShot(
 	carryVel: Vector3?,
 	pressTime: number?
 ): (boolean, string)
-	if self.GKHasBall then
-		return false, "GKHasBall"
+	if self.GKHasBall or self.Frozen then
+		return false, "Locked"
 	end
 
 	local isOwner = (self.Owner == player)
@@ -583,7 +620,7 @@ function BallController:performFlickUp(
 	clientOrigin: Vector3?,
 	pressTime: number?
 ): (boolean, string?)
-	if self.GKHasBall then
+	if self.GKHasBall or self.Frozen then
 		return false, nil
 	end
 
@@ -634,7 +671,7 @@ function BallController:performFlickUp(
 end
 
 function BallController:performDribbleMoveTouch(player: Player, root: BasePart, moveDir: Vector3, sideSign: number)
-	if self.Owner ~= player or self.GKHasBall then
+	if self.Owner ~= player or self.GKHasBall or self.Frozen then
 		return
 	end
 	local cfg = Config.Actions.DribbleMove
@@ -653,7 +690,7 @@ function BallController:performDribbleMoveTouch(player: Player, root: BasePart, 
 end
 
 function BallController:evaluateAerialKick(player: Player, root: BasePart): (string?, boolean)
-	if self.Owner == player or self.GKHasBall then
+	if self.Owner == player or self.GKHasBall or self.Frozen then
 		return nil, false
 	end
 
@@ -670,7 +707,8 @@ function BallController:evaluateAerialKick(player: Player, root: BasePart): (str
 	local forward = ShotPhysics.flatUnit(root.CFrame.LookVector)
 	local toBallFlat = Vector3.new(ballPos.X - root.Position.X, 0, ballPos.Z - root.Position.Z)
 	local forwardDot = if toBallFlat.Magnitude > 0.25 then forward:Dot(toBallFlat.Unit) else 0
-	local toGoal = ShotPhysics.flatUnit(Vector3.new(0, 0, Config.Goal.AwayGoalZ) - root.Position)
+	local nearestGoalZ = if root.Position.Z < 0 then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
+	local toGoal = ShotPhysics.flatUnit(Vector3.new(0, 0, nearestGoalZ) - root.Position)
 	local facingGoalDot = forward:Dot(toGoal)
 
 	local inBikeHeight = ballY >= bikeCfg.MinBallY and ballY <= bikeCfg.MaxBallY
@@ -695,7 +733,7 @@ function BallController:performAerialKick(
 	kickKind: string,
 	player: Player?
 ): boolean
-	if self.GKHasBall then
+	if self.GKHasBall or self.Frozen then
 		return false
 	end
 	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, kickKind, 0)
@@ -719,7 +757,7 @@ function BallController:performAerialKick(
 end
 
 function BallController:performStandingTackle(player: Player, root: BasePart, aimDir: Vector3): boolean
-	if self.Owner == player or self.GKHasBall then
+	if self.Owner == player or self.GKHasBall or self.Frozen then
 		return false
 	end
 
@@ -742,7 +780,7 @@ function BallController:performStandingTackle(player: Player, root: BasePart, ai
 end
 
 function BallController:performSlideTackleTouch(player: Player, root: BasePart, slideDir: Vector3): boolean
-	if self.Owner == player or self.GKHasBall then
+	if self.Owner == player or self.GKHasBall or self.Frozen then
 		return false
 	end
 
@@ -769,6 +807,15 @@ function BallController:launchFromGoalkeeper(originPos: Vector3, clearDir: Vecto
 	local vel = dir * Config.Goalkeeper.ClearPower + Vector3.new(0, Config.Goalkeeper.ClearUpward, 0)
 	local rightAxis = dir:Cross(Vector3.yAxis)
 	self:applyKick(vel, -rightAxis * 10, Color3.fromRGB(168, 224, 96), "GKClear", true, 9, originPos)
+	self.PickupLockUntil = math.max(self.PickupLockUntil, os.clock() + 0.45)
+end
+
+-- Launches ball from a goalkeeper with an exact ballistic velocity vector (used
+-- for targeting the farthest teammate capped at the halfway line Z = 0).
+function BallController:launchFromGoalkeeperVelocity(originPos: Vector3, velocity: Vector3, spin: Vector3?)
+	local flatDir = ShotPhysics.flatUnit(velocity)
+	local rightAxis = flatDir:Cross(Vector3.yAxis)
+	self:applyKick(velocity, spin or (-rightAxis * 8), Color3.fromRGB(168, 224, 96), "GKClear", true, 9, originPos)
 	self.PickupLockUntil = math.max(self.PickupLockUntil, os.clock() + 0.45)
 end
 
@@ -852,7 +899,7 @@ end
 
 function BallController:step(dt: number, players: { Player }, onDribbleTouch: (Player) -> (), opponentController: any?)
 	local ball = self.Ball
-	if not ball or not ball.Parent then
+	if not ball or not ball.Parent or self.Frozen then
 		return
 	end
 

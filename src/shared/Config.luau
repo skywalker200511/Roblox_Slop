@@ -1,15 +1,16 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Includes pitch/stadium geometry, circular domed dressing room lobby geometry,
--- calmer movement & dribbling, time-scaled ball physics, speed-scaled flick-ups,
--- quick-tap knock-on push touches, loose-ball shot/volley pre-loading with W
--- ball-homing, tackles, and balanced GK AI.
+-- 5-minute 2-half match & skippable goal replay rules, calmer movement &
+-- dribbling, time-scaled ball physics, speed-scaled flick-ups, quick-tap
+-- knock-on push touches, loose-ball shot/volley pre-loading with W ball-homing,
+-- tackles, and dual Goalkeeper AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
 
 	Pitch = {
-		Length = 380, -- Z runs from -190 (Away/Target Goal) to +190 (Home Goal)
+		Length = 380, -- Z runs from -190 (North/Away Goal) to +190 (South/Home Goal)
 		Width = 248, -- X runs from -124 to +124
 		ApronPadding = 42,
 		LineWidth = 1.1,
@@ -276,9 +277,12 @@ local Config = {
 		ReturnSpeed = 12,
 	},
 
-	-- Slower, beatable Goalkeeper AI matched to the calmer overall game tempo
+	-- Dual Goalkeeper AI (one guarding each goal; launches to farthest teammate capped at halfway line Z = 0)
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
+		HomeOffsetFromGoal = 7.0,
+		MaxAdvanceFromGoal = 10.5,
+		SlowGatherFromGoal = 22.0,
 		MaxAdvanceZ = -179.5,
 		SlowGatherMaxZ = -168.0,
 		SlowGatherMaxSpeed = 42,
@@ -303,7 +307,7 @@ local Config = {
 		StealRadius = 3.6,
 		DiveStealRadius = 4.5,
 		CatchMaxSpeed = 46,
-		HoldDuration = 1.45,
+		HoldDuration = 1.35,
 		ReactionDelay = 0.36,
 		CenterJumpReactionDelay = 0.18,
 		FastShotExtraDelay = 0.08,
@@ -313,10 +317,21 @@ local Config = {
 		AutoJumpWindow = 0.48,
 		ClearPower = 60,
 		ClearUpward = 14.5,
+		HalfwayLineZ = 0,
+		MinDistributionDist = 28,
 	},
 
+	-- 5-minute playable match (2:30 per half), 5s halftime stats/ratings screen,
+	-- fulltime summary screen, and skippable cinematic goal replays (75% vote threshold)
 	Match = {
+		HalfDuration = 150, -- 2:30 per half (5:00 total)
+		HalftimeDuration = 5.0, -- 5s halftime stats & ratings break before swapping sides
+		FulltimeDuration = 15.0, -- Auto-starts next match after 15s (players can Go To Lobby anytime)
 		GoalResetDelay = 3.0,
+		ReplayBufferSeconds = 4.2,
+		ReplayPostGoalSeconds = 1.1,
+		ReplaySampleInterval = 0.05, -- 20 Hz server capture
+		ReplaySkipThreshold = 0.75, -- 75% of active pitch players skip -> skip replay
 	},
 
 	Tracer = {

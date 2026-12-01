@@ -1,12 +1,12 @@
 --!strict
 -- Server entry point:
--- 1. Clears legacy scene objects & builds the football stadium + circular domed
---    dressing room lobby (shell, numbered lockers/props, center info table,
---    huge live TV, and illuminated ENTER doorway)
--- 2. Sets up shared RemoteEvents under ReplicatedStorage.Remotes (including LobbyAction)
--- 3. Spawns connected footballers starting in the dressing room lobby ("Lobby")
---    with Red/Blue kit support, pitch teleport on SelectTeam, and safe ExitToLobby
---    possession release + lobby return
+-- 1. Builds the football stadium + circular domed dressing room lobby
+-- 2. Spawns TWO Goalkeepers (GoalkeeperNorth at -Z, GoalkeeperSouth at +Z),
+--    each synced to its defending team and launching catches to the farthest
+--    teammate strictly capped at the halfway line (Z = 0)
+-- 3. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
+--    5s halftime stats/ratings screen, fulltime stats/ratings + Exit to Lobby)
+-- 4. Runs the 20Hz Goal Replay recorder + 75% player skip voting system
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -18,8 +18,9 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local GoalManager = require(script.GoalManager)
 local GoalkeeperController = require(script.GoalkeeperController)
 local LobbyBuilder = require(script.LobbyBuilder)
-local OpponentController = require(script.OpponentController)
+local MatchManager = require(script.MatchManager)
 local PitchBuilder = require(script.PitchBuilder)
+local ReplayManager = require(script.ReplayManager)
 
 Players.CharacterAutoLoads = false
 
@@ -47,17 +48,14 @@ local DribbleTouchRemote = makeRemote("DribbleTouch")
 local LaunchPlayerRemote = makeRemote("LaunchPlayer")
 local ResetCameraRemote = makeRemote("ResetCamera")
 local LobbyActionRemote = makeRemote("LobbyAction")
+local MatchStateRemote = makeRemote("MatchState")
+local ReplayRemote = makeRemote("ReplayEvent")
 
 local pitchRefs = PitchBuilder.build()
 local lobbyRefs = LobbyBuilder.build()
 
-type PlayerStats = {
-	Team: string, -- "Red" | "Blue" | "Lobby"
-	Goals: number,
-	Touches: number,
-}
-
-local playerStats: { [Player]: PlayerStats } = {}
+local matchManager = MatchManager.new(MatchStateRemote)
+local replayManager = ReplayManager.new(ReplayRemote)
 
 local JERSEY_PART_NAMES: { [string]: boolean } = {
 	JerseyChestUpper = true,
@@ -87,13 +85,23 @@ local function applyTeamKitToRig(rig: Model?, teamSide: string)
 end
 
 local function isPlayerInLobby(player: Player): boolean
-	local stats = playerStats[player]
-	if stats and stats.Team == "Lobby" then
+	local st = matchManager:ensurePlayer(player)
+	if st.Team == "Lobby" then
 		return true
 	end
 	local char = player.Character
 	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
 	return (root ~= nil) and (root.Position.Y >= 60)
+end
+
+local function getActivePitchPlayers(): { Player }
+	local list: { Player } = {}
+	for _, p in Players:GetPlayers() do
+		if not isPlayerInLobby(p) then
+			table.insert(list, p)
+		end
+	end
+	return list
 end
 
 local function getLobbySpawnCF(playerIndex: number): CFrame
@@ -104,10 +112,10 @@ local function getLobbySpawnCF(playerIndex: number): CFrame
 end
 
 local function getPitchSpawnCF(player: Player, teamSide: string): CFrame
-	local base = Config.Ball.PlayerKickoffPos
+	local defendSign = matchManager:getTeamDefendEndSign(teamSide) -- +1 spawns at +Z facing -Z; -1 spawns at -Z facing +Z
 	local sideCount = 0
 	for _, p in Players:GetPlayers() do
-		local st = playerStats[p]
+		local st = matchManager.PlayerStats[p]
 		if st and st.Team == teamSide then
 			sideCount += 1
 			if p == player then
@@ -116,33 +124,14 @@ local function getPitchSpawnCF(player: Player, teamSide: string): CFrame
 		end
 	end
 	local slotIdx = math.max(1, sideCount)
-	local teamX = if teamSide == "Red" then -7 else 7
-	local slotOffset = if slotIdx <= 1 then 0 else ((slotIdx % 2 == 0 and 1 or -1) * math.floor(slotIdx / 2) * 5.5)
-	local pos = Vector3.new(base.X + teamX + slotOffset, base.Y, base.Z)
-	return CFrame.lookAt(pos, Config.Ball.SpawnPos)
+	local slotOffset = if slotIdx <= 1 then 0 else ((slotIdx % 2 == 0 and 1 or -1) * math.floor(slotIdx / 2) * 8.0)
+	local pos = Vector3.new(slotOffset, 3.65, defendSign * 26)
+	return CFrame.lookAt(pos, Vector3.new(slotOffset * 0.25, 3.65, 0))
 end
 
-local function ensurePlayerStats(player: Player): PlayerStats
-	local stats = playerStats[player]
-	if not stats then
-		stats = {
-			Team = "Lobby",
-			Goals = 0,
-			Touches = 0,
-		}
-		playerStats[player] = stats
-		player:SetAttribute("TeamSide", stats.Team)
-		player:SetAttribute("InLobby", true)
-		player:SetAttribute("Goals", stats.Goals)
-		player:SetAttribute("Touches", stats.Touches)
-	end
-	return stats
-end
-
-local function recordPlayerTouch(player: Player)
-	local stats = ensurePlayerStats(player)
-	stats.Touches += 1
-	player:SetAttribute("Touches", stats.Touches)
+local function getTargetYawForCFrame(cf: CFrame): number
+	local look = cf.LookVector
+	return math.atan2(-look.X, -look.Z)
 end
 
 local function noOpFeedback(_text: string, _style: string?) end
@@ -155,11 +144,21 @@ local function triggerPlayerLaunch(player: Player, impulseDir: Vector3)
 	LaunchPlayerRemote:FireClient(player, impulseDir)
 end
 
-local ballController = BallController.new(noOpFeedback, triggerPlayerLaunch, recordPlayerTouch)
-local gkController = GoalkeeperController.new(ballController, noOpFeedback)
-local opponentController = OpponentController.new(noOpFeedback)
+local ballController = BallController.new(noOpFeedback, triggerPlayerLaunch, function(player: Player)
+	matchManager:recordTouch(player)
+end)
 
-local activeSlides: { [Player]: { endTime: number, dir: Vector3, hitBall: boolean, hitOpponent: boolean } } = {}
+-- Dual Goalkeepers: North guards AwayGoal (-190), South guards HomeGoal (+190)
+local gkNorth = GoalkeeperController.new(ballController, noOpFeedback, -1, "GoalkeeperNorth", matchManager:getDefendingTeamForGoal(-1))
+local gkSouth = GoalkeeperController.new(ballController, noOpFeedback, 1, "GoalkeeperSouth", matchManager:getDefendingTeamForGoal(1))
+local goalkeepers = { gkNorth, gkSouth }
+
+local activeSlides: { [Player]: { endTime: number, dir: Vector3, hitBall: boolean } } = {}
+
+local function syncGoalkeeperTeams()
+	gkNorth:setDefendingTeam(matchManager:getDefendingTeamForGoal(-1))
+	gkSouth:setDefendingTeam(matchManager:getDefendingTeamForGoal(1))
+end
 
 local function pivotRigTo(rig: Model, targetCF: CFrame, teamSide: string)
 	rig:PivotTo(targetCF)
@@ -176,57 +175,42 @@ local function pivotRigTo(rig: Model, targetCF: CFrame, teamSide: string)
 	rig:SetAttribute("TeamSide", teamSide)
 end
 
-local function resetPlay()
-	ballController:reset(Config.Ball.SpawnPos)
-	gkController:reset()
-	opponentController:reset()
-
-	local pitchIdx = 0
-	local lobbyIdx = 0
-	for _, player in Players:GetPlayers() do
-		local stats = ensurePlayerStats(player)
-		local char = player.Character
-		if stats.Team == "Red" or stats.Team == "Blue" then
-			pitchIdx += 1
-			if char then
-				pivotRigTo(char, getPitchSpawnCF(player, stats.Team), stats.Team)
-			end
-		else
-			lobbyIdx += 1
-			if char then
-				pivotRigTo(char, getLobbySpawnCF(lobbyIdx), "Lobby")
-			end
-		end
-		ResetCameraRemote:FireClient(player)
-	end
-	local _ = pitchIdx
-end
-
 local goalManager: any = nil
 
-local function refreshLobbyDisplays()
+local function broadcastScoreAndLobbyDisplays()
+	local redScore = matchManager.RedScore
+	local blueScore = matchManager.BlueScore
+	local timerStr = matchManager:formatDisplayTimer()
+	local clockOnly = matchManager:formatClock()
+	local halfLabel = matchManager:getHalfLabel()
+
+	ScoreUpdateRemote:FireAllClients(redScore, blueScore, timerStr, halfLabel, clockOnly)
+	if goalManager then
+		goalManager:updateStadiumBoard(redScore, blueScore, timerStr)
+	end
+
 	local entries = {}
 	local redOnPitch: { string } = {}
 	local blueOnPitch: { string } = {}
 	local lobbyCount = 0
 
 	for _, player in Players:GetPlayers() do
-		local stats = ensurePlayerStats(player)
+		local st = matchManager:ensurePlayer(player)
 		local displayName = if player.DisplayName ~= "" then player.DisplayName else player.Name
 		table.insert(entries, {
 			Name = displayName,
-			Team = stats.Team,
-			Goals = stats.Goals,
-			Touches = stats.Touches,
+			Team = st.Team,
+			Goals = st.Goals,
+			Touches = st.Touches,
 		})
 
-		local inLobby = (stats.Team == "Lobby") or isPlayerInLobby(player)
+		local inLobby = (st.Team == "Lobby") or isPlayerInLobby(player)
 		player:SetAttribute("InLobby", inLobby)
 
 		if not inLobby then
-			if stats.Team == "Red" then
+			if st.Team == "Red" then
 				table.insert(redOnPitch, displayName)
-			elseif stats.Team == "Blue" then
+			elseif st.Team == "Blue" then
 				table.insert(blueOnPitch, displayName)
 			end
 		else
@@ -234,52 +218,100 @@ local function refreshLobbyDisplays()
 		end
 	end
 
-	local homeScore = if goalManager then goalManager.HomeScore else 0
-	local awayScore = if goalManager then goalManager.AwayScore else 0
-	local timerText = if goalManager then goalManager:formatTimer() else "00:00"
-
 	if lobbyRefs.CenterTable then
-		lobbyRefs.CenterTable:update(entries, homeScore, awayScore, timerText)
+		lobbyRefs.CenterTable:update(entries, redScore, blueScore, timerStr)
 	end
 	if lobbyRefs.MatchTV then
-		lobbyRefs.MatchTV:update(homeScore, awayScore, timerText, redOnPitch, blueOnPitch, lobbyCount)
+		lobbyRefs.MatchTV:update(redScore, blueScore, timerStr, redOnPitch, blueOnPitch, lobbyCount)
 	end
+end
+
+local function resetPitchForKickoff(resetCameraForLobbyToo: boolean?)
+	table.clear(activeSlides)
+	syncGoalkeeperTeams()
+	ballController:setFrozen(false)
+	ballController:reset(Config.Ball.SpawnPos)
+	for _, gk in goalkeepers do
+		gk:reset()
+	end
+	if goalManager then
+		goalManager:resetTracking()
+	end
+	replayManager:clearBuffer()
+
+	local lobbyIdx = 0
+	for _, player in Players:GetPlayers() do
+		local st = matchManager:ensurePlayer(player)
+		local char = player.Character
+		if st.Team == "Red" or st.Team == "Blue" then
+			local spawnCF = getPitchSpawnCF(player, st.Team)
+			if char then
+				pivotRigTo(char, spawnCF, st.Team)
+			end
+			ResetCameraRemote:FireClient(player, getTargetYawForCFrame(spawnCF))
+		elseif resetCameraForLobbyToo then
+			lobbyIdx += 1
+			local lobbyCF = getLobbySpawnCF(lobbyIdx)
+			if char then
+				pivotRigTo(char, lobbyCF, "Lobby")
+			end
+			ResetCameraRemote:FireClient(player, getTargetYawForCFrame(lobbyCF))
+		end
+	end
+
+	broadcastScoreAndLobbyDisplays()
 end
 
 goalManager = GoalManager.new(
 	pitchRefs,
 	ballController,
-	gkController,
-	function(scoringSide: string, homeScore: number, awayScore: number)
-		if scoringSide == "Home" and ballController.LastTouchPlayer then
-			local scorer = ballController.LastTouchPlayer
-			if scorer.Parent then
-				local stats = ensurePlayerStats(scorer)
-				stats.Goals += 1
-				scorer:SetAttribute("Goals", stats.Goals)
-			end
-		end
+	function(goalEndSign: number)
+		local prevAge = os.clock() - (ballController.PrevTouchTime or 0)
+		local goalEntry = matchManager:recordGoal(
+			goalEndSign,
+			ballController.LastTouchPlayer,
+			ballController.PrevTouchPlayer,
+			prevAge
+		)
 
-		local goalBannerText = if scoringSide == "Home" then "GOAL!" else "OWN GOAL!"
-		ScoreUpdateRemote:FireAllClients(homeScore, awayScore, goalManager:formatTimer())
-		sendGoalFeedback(goalBannerText)
+		local bannerText = if goalEntry.IsOwnGoal
+			then string.format("%s GOAL! (OG)", string.upper(goalEntry.ScoringTeam))
+			else string.format("%s GOAL!", string.upper(goalEntry.ScoringTeam))
+
+		goalManager:triggerGoalVFX(goalEndSign, bannerText)
+		sendGoalFeedback(bannerText)
 		if lobbyRefs.MatchTV then
-			lobbyRefs.MatchTV:triggerGoalBanner(goalBannerText)
+			lobbyRefs.MatchTV:triggerGoalBanner(bannerText)
 		end
-		refreshLobbyDisplays()
+		broadcastScoreAndLobbyDisplays()
 
-		for _, player in Players:GetPlayers() do
-			if not isPlayerInLobby(player) then
-				local char = player.Character
-				if char then
-					char:SetAttribute("AnimState", "Celebrate")
-					char:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
-				end
+		for _, player in getActivePitchPlayers() do
+			local char = player.Character
+			if char then
+				char:SetAttribute("AnimState", "Celebrate")
+				char:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
 			end
 		end
-	end,
-	noOpFeedback,
-	resetPlay
+
+		-- Record 1.1s post-goal net impact, then launch skippable cinematic replay
+		replayManager:beginGoalCapture({
+			scoringTeam = goalEntry.ScoringTeam,
+			scorerName = goalEntry.ScorerName,
+			assistName = goalEntry.AssistName,
+			isOwnGoal = goalEntry.IsOwnGoal,
+			goalEndSign = goalEndSign,
+			goalZ = if goalEndSign < 0 then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ,
+			redScore = matchManager.RedScore,
+			blueScore = matchManager.BlueScore,
+			clockText = goalEntry.ClockText,
+			halfLabel = goalEntry.HalfLabel,
+		}, function()
+			-- After replay finishes (or 75% skip), reset for kickoff unless half/match ended
+			if matchManager:isPlaying() then
+				resetPitchForKickoff(false)
+			end
+		end)
+	end
 )
 
 local function spawnFootballer(player: Player, slotIndex: number?)
@@ -287,14 +319,14 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 		player.Character:Destroy()
 	end
 
-	local stats = ensurePlayerStats(player)
+	local st = matchManager:ensurePlayer(player)
 	local idx = slotIndex or #Players:GetPlayers()
-	local spawnCF = if stats.Team == "Red" or stats.Team == "Blue"
-		then getPitchSpawnCF(player, stats.Team)
+	local spawnCF = if st.Team == "Red" or st.Team == "Blue"
+		then getPitchSpawnCF(player, st.Team)
 		else getLobbySpawnCF(idx)
 
 	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player")
-	applyTeamKitToRig(rig, stats.Team)
+	applyTeamKitToRig(rig, st.Team)
 	rig.Parent = workspace
 	player.Character = rig
 
@@ -310,19 +342,16 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 		noBallHit.Parent = root
 	end
 
-	player:SetAttribute("InLobby", stats.Team == "Lobby")
-	ScoreUpdateRemote:FireClient(player, goalManager.HomeScore, goalManager.AwayScore, goalManager:formatTimer())
-	ResetCameraRemote:FireClient(player)
-	refreshLobbyDisplays()
+	player:SetAttribute("InLobby", st.Team == "Lobby")
+	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(spawnCF))
+	broadcastScoreAndLobbyDisplays()
 end
 
 local function enterMatchOnTeam(player: Player, teamSide: string)
-	local stats = ensurePlayerStats(player)
-	stats.Team = teamSide
-	player:SetAttribute("TeamSide", teamSide)
-	player:SetAttribute("InLobby", false)
+	matchManager:setPlayerTeam(player, teamSide)
 	activeSlides[player] = nil
 
+	local spawnCF = getPitchSpawnCF(player, teamSide)
 	local char = player.Character
 	if not char or not char.Parent then
 		spawnFootballer(player, #Players:GetPlayers())
@@ -330,9 +359,15 @@ local function enterMatchOnTeam(player: Player, teamSide: string)
 	end
 
 	applyTeamKitToRig(char, teamSide)
-	pivotRigTo(char, getPitchSpawnCF(player, teamSide), teamSide)
-	ResetCameraRemote:FireClient(player)
-	refreshLobbyDisplays()
+	pivotRigTo(char, spawnCF, teamSide)
+	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(spawnCF))
+
+	-- If entering while a break screen (Halftime/Fulltime) is active, send current overlay state
+	if matchManager:isFrozenPhase() then
+		MatchStateRemote:FireClient(player, "Overlay", matchManager:buildSummaryPayload())
+	end
+
+	broadcastScoreAndLobbyDisplays()
 end
 
 local function exitMatchToLobby(player: Player)
@@ -340,12 +375,9 @@ local function exitMatchToLobby(player: Player)
 		ballController:releasePossession(0.25)
 	end
 	activeSlides[player] = nil
+	matchManager:setPlayerTeam(player, "Lobby")
 
-	local stats = ensurePlayerStats(player)
-	stats.Team = "Lobby"
-	player:SetAttribute("TeamSide", "Lobby")
-	player:SetAttribute("InLobby", true)
-
+	local lobbyCF = getLobbySpawnCF(#Players:GetPlayers())
 	local char = player.Character
 	if not char or not char.Parent then
 		spawnFootballer(player, #Players:GetPlayers())
@@ -353,9 +385,13 @@ local function exitMatchToLobby(player: Player)
 	end
 
 	applyTeamKitToRig(char, "Lobby")
-	pivotRigTo(char, getLobbySpawnCF(#Players:GetPlayers()), "Lobby")
-	ResetCameraRemote:FireClient(player)
-	refreshLobbyDisplays()
+	pivotRigTo(char, lobbyCF, "Lobby")
+	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(lobbyCF))
+	MatchStateRemote:FireClient(player, "HideOverlay", {})
+	ReplayRemote:FireClient(player, "Stop", {})
+
+	replayManager:handleVoterPoolChange(getActivePitchPlayers())
+	broadcastScoreAndLobbyDisplays()
 end
 
 LobbyActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, payload: any)
@@ -372,6 +408,12 @@ LobbyActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any
 	end
 end)
 
+ReplayRemote.OnServerEvent:Connect(function(player: Player, actionName: any)
+	if actionName == "VoteSkip" then
+		replayManager:registerSkipVote(player, getActivePitchPlayers())
+	end
+end)
+
 Players.PlayerAdded:Connect(function(player: Player)
 	spawnFootballer(player, #Players:GetPlayers())
 end)
@@ -383,15 +425,21 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	if ballController.LastTouchPlayer == player then
 		ballController.LastTouchPlayer = nil
 	end
+	if ballController.PrevTouchPlayer == player then
+		ballController.PrevTouchPlayer = nil
+	end
 	activeSlides[player] = nil
-	playerStats[player] = nil
-	task.defer(refreshLobbyDisplays)
+	matchManager:removePlayer(player)
+	task.defer(function()
+		replayManager:handleVoterPoolChange(getActivePitchPlayers())
+		broadcastScoreAndLobbyDisplays()
+	end)
 end)
 
 for idx, player in Players:GetPlayers() do
 	task.spawn(spawnFootballer, player, idx)
 end
-refreshLobbyDisplays()
+broadcastScoreAndLobbyDisplays()
 
 StateSyncRemote.OnServerEvent:Connect(function(player: Player, stateData: any)
 	if typeof(stateData) ~= "table" then
@@ -434,25 +482,15 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	end
 	local data = if typeof(payload) == "table" then payload else {}
 
-	if actionName == "GKDiveLeft" then
-		gkController:triggerDive("Left")
-		return
-	elseif actionName == "GKDiveRight" then
-		gkController:triggerDive("Right")
-		return
-	elseif actionName == "GKLongBall" then
-		gkController:triggerLongBall()
-		return
-	elseif actionName == "ResetPlay" then
-		if isPlayerInLobby(player) then
+	if actionName == "ResetPlay" then
+		if isPlayerInLobby(player) or replayManager.IsPlayingReplay or matchManager:isFrozenPhase() then
 			return
 		end
-		goalManager.GoalLock = false
-		resetPlay()
+		resetPitchForKickoff(false)
 		return
 	end
 
-	if isPlayerInLobby(player) then
+	if isPlayerInLobby(player) or replayManager.IsPlayingReplay or matchManager:isFrozenPhase() then
 		return
 	end
 
@@ -470,7 +508,9 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	if actionName == "Shoot" then
 		local aerialKind = ballController:evaluateAerialKick(player, root)
 		if aerialKind then
-			ballController:performAerialKick(root, aimDir, charge, aerialKind, player)
+			if ballController:performAerialKick(root, aimDir, charge, aerialKind, player) then
+				matchManager:recordShot(player)
+			end
 			return
 		end
 
@@ -479,7 +519,10 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
 		local pressTime = if typeof(data.pressTime) == "number" then data.pressTime else nil
-		ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin, carryVel, pressTime)
+		local ok, kickType = ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin, carryVel, pressTime)
+		if ok and kickType ~= "KnockOn" then
+			matchManager:recordShot(player)
+		end
 	elseif actionName == "FlickUp" then
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
@@ -494,10 +537,8 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		if ballController.Owner == player then
 			return
 		end
-		local hitOpp = opponentController:tryHitByTackle(root, aimDir, false)
-		local hitBall = ballController:performStandingTackle(player, root, aimDir)
-		if hitOpp and not hitBall and ballController.OpponentHasBall then
-			ballController:dispossess(aimDir, Config.Actions.StandingTackle.PokePower, Config.Actions.StandingTackle.Lift)
+		if ballController:performStandingTackle(player, root, aimDir) then
+			matchManager:recordTackle(player)
 		end
 	elseif actionName == "SlideTackle" then
 		if ballController.Owner == player then
@@ -507,7 +548,6 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 			endTime = os.clock() + Config.Actions.SlideTackle.SlideDuration,
 			dir = aimDir,
 			hitBall = false,
-			hitOpponent = false,
 		}
 	elseif actionName == "TestLaunch" then
 		if ballController.Owner == player then
@@ -520,54 +560,72 @@ local lastTimerBroadcast = 0
 
 RunService.Heartbeat:Connect(function(dt: number)
 	local clampedDt = math.min(dt, 0.05)
-	local playerList = Players:GetPlayers()
+	local now = os.clock()
+	local activePitchPlayers = getActivePitchPlayers()
 
-	local activePitchPlayers: { Player } = {}
-	for _, p in playerList do
-		if not isPlayerInLobby(p) then
-			table.insert(activePitchPlayers, p)
-		else
-			activeSlides[p] = nil
-		end
+	-- Match state machine (2:30 halves, 5s halftime stats/ratings, side swap, fulltime summary)
+	local isReplayBusy = replayManager.IsPlayingReplay or replayManager.IsCapturingPostGoal
+	matchManager:step(clampedDt, #activePitchPlayers, isReplayBusy, {
+		onFreeze = function()
+			replayManager:stopReplay()
+			ballController:setFrozen(true)
+			table.clear(activeSlides)
+		end,
+		onStartHalf = function()
+			resetPitchForKickoff(false)
+		end,
+		onSwapSidesAndStartSecondHalf = function()
+			resetPitchForKickoff(false)
+		end,
+		onNextMatchReset = function()
+			resetPitchForKickoff(false)
+		end,
+	})
+
+	-- Keep ball frozen during active replay playback as well
+	local shouldFreezeBall = matchManager:isFrozenPhase() or replayManager.IsPlayingReplay
+	if ballController.Frozen ~= shouldFreezeBall then
+		ballController:setFrozen(shouldFreezeBall)
 	end
 
-	local now = os.clock()
+	-- Active slide tackles
 	for player, slide in activeSlides do
-		if now >= slide.endTime or not player.Parent or isPlayerInLobby(player) then
+		if now >= slide.endTime or not player.Parent or isPlayerInLobby(player) or shouldFreezeBall then
 			activeSlides[player] = nil
 		else
 			local char = player.Character
 			local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-			if root then
-				if not slide.hitOpponent then
-					if opponentController:tryHitByTackle(root, slide.dir, true) then
-						slide.hitOpponent = true
-						if ballController.OpponentHasBall and not slide.hitBall then
-							ballController:dispossess(slide.dir, Config.Actions.SlideTackle.DeflectPower, Config.Actions.SlideTackle.Lift)
-							slide.hitBall = true
-						end
-					end
-				end
-				if not slide.hitBall then
-					if ballController:performSlideTackleTouch(player, root, slide.dir) then
-						slide.hitBall = true
-					end
+			if root and not slide.hitBall then
+				if ballController:performSlideTackleTouch(player, root, slide.dir) then
+					slide.hitBall = true
+					matchManager:recordTackle(player)
 				end
 			end
 		end
 	end
 
-	ballController:step(clampedDt, activePitchPlayers, function(player: Player)
-		DribbleTouchRemote:FireAllClients(player.UserId)
-	end, opponentController)
+	if not shouldFreezeBall then
+		ballController:step(clampedDt, activePitchPlayers, function(player: Player)
+			DribbleTouchRemote:FireAllClients(player.UserId)
+		end, nil)
 
-	gkController:step(clampedDt)
-	opponentController:step(clampedDt, activePitchPlayers)
-	goalManager:step(clampedDt)
+		for _, gk in goalkeepers do
+			gk:step(clampedDt, activePitchPlayers)
+		end
 
-	if (now - lastTimerBroadcast) >= 0.5 then
+		goalManager:step(clampedDt, matchManager:isPlaying())
+	end
+
+	replayManager:step(
+		clampedDt,
+		ballController.Ball,
+		activePitchPlayers,
+		goalkeepers,
+		matchManager:isPlaying() and not goalManager.GoalLock
+	)
+
+	if (now - lastTimerBroadcast) >= 0.35 then
 		lastTimerBroadcast = now
-		ScoreUpdateRemote:FireAllClients(goalManager.HomeScore, goalManager.AwayScore, goalManager:formatTimer())
-		refreshLobbyDisplays()
+		broadcastScoreAndLobbyDisplays()
 	end
 end)
