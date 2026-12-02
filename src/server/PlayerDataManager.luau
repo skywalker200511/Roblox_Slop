@@ -3,7 +3,8 @@
 -- - Stores Coins, Owned cosmetics, and Equipped Loadout per player
 -- - Rolls a random free starter hairstyle & hair color for brand-new profiles
 -- - Uses DataStoreService with safe pcall fallback for offline/Studio playtests
--- - Authoritatively validates purchases, equip requests, and 1–99 jersey numbers
+-- - Authoritatively validates item purchases, bundle purchases (with prorated
+--   discounts for already-owned items), equip requests, and 1–99 jersey numbers
 -- - Syncs Coins attribute and full data snapshot to the owning client
 
 local DataStoreService = game:GetService("DataStoreService")
@@ -236,6 +237,67 @@ function PlayerDataManager:equipItem(player: Player, itemId: string): (boolean, 
 	profile.Dirty = true
 	self:syncToClient(player)
 	return true, "Equipped"
+end
+
+-- Purchases all missing items in a Showpiece Bundle at the prorated discounted price
+-- and immediately equips the entire set on the player's loadout.
+function PlayerDataManager:buyBundle(player: Player, bundleId: string): (boolean, string)
+	local bundle = CosmeticsConfig.getBundle(bundleId)
+	if not bundle then
+		return false, "Invalid bundle"
+	end
+
+	local profile = self:getProfile(player)
+	local remainingPrice, _, _, isFullyOwned = CosmeticsConfig.computeBundleQuote(bundleId, profile.Owned)
+	if isFullyOwned then
+		return false, "Bundle already owned"
+	end
+
+	if profile.Coins < remainingPrice then
+		return false, "Not enough coins"
+	end
+
+	profile.Coins -= remainingPrice
+	local loadoutAny = profile.Loadout :: any
+	for _, itemId in bundle.ItemIds do
+		local item = CosmeticsConfig.getItem(itemId)
+		if item then
+			profile.Owned[itemId] = true
+			if CosmeticsConfig.ValidSlots[item.Slot] then
+				loadoutAny[item.Slot] = itemId
+			end
+		end
+	end
+
+	profile.Dirty = true
+	self:syncToClient(player, -remainingPrice, bundle.Name .. " SET")
+	return true, "Purchased bundle"
+end
+
+-- Equips every item in a Showpiece Bundle once the player owns all pieces.
+function PlayerDataManager:equipBundle(player: Player, bundleId: string): (boolean, string)
+	local bundle = CosmeticsConfig.getBundle(bundleId)
+	if not bundle then
+		return false, "Invalid bundle"
+	end
+
+	local profile = self:getProfile(player)
+	local _, _, _, isFullyOwned = CosmeticsConfig.computeBundleQuote(bundleId, profile.Owned)
+	if not isFullyOwned then
+		return false, "Bundle not fully owned"
+	end
+
+	local loadoutAny = profile.Loadout :: any
+	for _, itemId in bundle.ItemIds do
+		local item = CosmeticsConfig.getItem(itemId)
+		if item and CosmeticsConfig.ValidSlots[item.Slot] then
+			loadoutAny[item.Slot] = itemId
+		end
+	end
+
+	profile.Dirty = true
+	self:syncToClient(player)
+	return true, "Equipped bundle"
 end
 
 function PlayerDataManager:setJerseyNumber(player: Player, num: number): (boolean, string)

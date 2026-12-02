@@ -5,7 +5,8 @@
 --    each synced to its defending team and launching catches to the farthest
 --    teammate strictly capped at the halfway line (Z = 0)
 -- 3. Loads/saves per-player Coins, Owned cosmetics, and Equipped Loadout via
---    PlayerDataManager, applying live zero-respawn 3D cosmetics via CharacterBuilder
+--    PlayerDataManager (including Showpiece Bundle purchases & equipping),
+--    applying live zero-respawn 3D cosmetics via CharacterBuilder
 -- 4. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
 --    5s halftime stats/ratings screen, fulltime stats/ratings + Coin payouts)
 -- 5. Runs the 20Hz Goal Replay recorder + strike yardage + 3-phase speed curve
@@ -456,6 +457,16 @@ ShopActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any,
 		end
 	elseif actionName == "EquipItem" and typeof(payload) == "string" then
 		local ok = playerDataManager:equipItem(player, payload)
+		if ok then
+			refreshPlayerRigAppearance(player)
+		end
+	elseif actionName == "BuyBundle" and typeof(payload) == "string" then
+		local ok = playerDataManager:buyBundle(player, payload)
+		if ok then
+			refreshPlayerRigAppearance(player)
+		end
+	elseif actionName == "EquipBundle" and typeof(payload) == "string" then
+		local ok = playerDataManager:equipBundle(player, payload)
 		if ok then
 			refreshPlayerRigAppearance(player)
 		end

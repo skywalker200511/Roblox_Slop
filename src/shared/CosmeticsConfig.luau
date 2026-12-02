@@ -1,6 +1,7 @@
 --!strict
 -- Central catalog for all Locker Room & Shop cosmetics, rarity tiers,
--- match coin payouts, default loadout, and Legendary VFX metadata.
+-- match coin payouts, default loadout, Legendary VFX metadata, and
+-- Lobby Showpiece Bundles with automatic prorated pricing.
 
 local CosmeticsConfig = {}
 
@@ -34,6 +35,19 @@ export type PlayerLoadout = {
 	AccessoryNeck: string,
 	AccessoryLegs: string,
 	Celebration: string,
+}
+
+export type ShowpieceBundle = {
+	Id: string,
+	Name: string,
+	Tagline: string,
+	Rarity: Rarity,
+	FullPrice: number,
+	OriginalTotal: number,
+	TeamPreview: string, -- "Red" | "Blue" | "Lobby"
+	JerseyNumber: number,
+	ItemIds: { string },
+	DisplayLoadout: PlayerLoadout,
 }
 
 CosmeticsConfig.CoinRewards = {
@@ -277,6 +291,130 @@ function CosmeticsConfig.cloneDefaultLoadout(): PlayerLoadout
 		AccessoryLegs = d.AccessoryLegs,
 		Celebration = d.Celebration,
 	}
+end
+
+local function buildBundleDisplayLoadout(
+	itemIds: { string },
+	jerseyNumber: number,
+	skinColor: string?,
+	hairColor: string?,
+	facialHair: string?
+): PlayerLoadout
+	local loadout = CosmeticsConfig.cloneDefaultLoadout()
+	loadout.JerseyNumber = jerseyNumber
+	if skinColor then
+		loadout.SkinColor = skinColor
+	end
+	if hairColor then
+		loadout.HairColor = hairColor
+	end
+	if facialHair then
+		loadout.FacialHair = facialHair
+	end
+	local loadoutAny = loadout :: any
+	for _, itemId in itemIds do
+		local item = itemsById[itemId]
+		if item and CosmeticsConfig.ValidSlots[item.Slot] then
+			loadoutAny[item.Slot] = itemId
+		end
+	end
+	return loadout
+end
+
+local function sumItemPrices(itemIds: { string }): number
+	local total = 0
+	for _, itemId in itemIds do
+		local item = itemsById[itemId]
+		if item then
+			total += item.Price
+		end
+	end
+	return total
+end
+
+-- =============================================================================
+-- LOBBY SHOWPIECE BUNDLES (Task 15A: Common Street Baller Bundle)
+-- =============================================================================
+local COMMON_STREET_ITEMS = {
+	"hair_spiky", -- 250
+	"sleeve_long", -- 250
+	"bcol_orange", -- 200
+	"bpat_stripes", -- 250
+	"acchead_thin_band", -- 250
+	"accarm_wrist_tape", -- 200
+	"cel_knee_slide", -- 350
+}
+
+CosmeticsConfig.ShowpieceBundles = {
+	{
+		Id = "bundle_common_street_baller",
+		Name = "STREET BALLER",
+		Tagline = "CLASSIC CAGE FIT • 7-PIECE COMMON SET",
+		Rarity = "Common",
+		FullPrice = 1300,
+		OriginalTotal = sumItemPrices(COMMON_STREET_ITEMS), -- 1,750 Coins (~26% bundle savings)
+		TeamPreview = "Blue",
+		JerseyNumber = 7,
+		ItemIds = COMMON_STREET_ITEMS,
+		DisplayLoadout = buildBundleDisplayLoadout(
+			COMMON_STREET_ITEMS,
+			7,
+			"skin_tan",
+			"hcol_black",
+			"facial_stubble"
+		),
+	},
+} :: { ShowpieceBundle }
+
+local bundlesById: { [string]: ShowpieceBundle } = {}
+for _, bundle in CosmeticsConfig.ShowpieceBundles do
+	bundlesById[bundle.Id] = bundle
+end
+
+function CosmeticsConfig.getBundle(bundleId: string): ShowpieceBundle?
+	return bundlesById[bundleId]
+end
+
+-- Computes dynamic prorated pricing for a bundle based on what the player already owns.
+-- Returns: (remainingPrice, originalRemainingTotal, missingItemIds, isFullyOwned)
+function CosmeticsConfig.computeBundleQuote(
+	bundleId: string,
+	ownedMap: { [string]: boolean }?
+): (number, number, { string }, boolean)
+	local bundle = bundlesById[bundleId]
+	if not bundle then
+		return 0, 0, {}, true
+	end
+
+	local owned = ownedMap or {}
+	local missing: { string } = {}
+	local originalRemaining = 0
+	local totalPaidCount = 0
+
+	for _, itemId in bundle.ItemIds do
+		local item = itemsById[itemId]
+		if item and item.Price > 0 then
+			totalPaidCount += 1
+			if not owned[itemId] then
+				table.insert(missing, itemId)
+				originalRemaining += item.Price
+			end
+		end
+	end
+
+	if #missing == 0 then
+		return 0, 0, missing, true
+	end
+
+	if #missing >= totalPaidCount then
+		return bundle.FullPrice, bundle.OriginalTotal, missing, false
+	end
+
+	local ratio = if bundle.OriginalTotal > 0 then (bundle.FullPrice / bundle.OriginalTotal) else 1
+	local rawProrated = originalRemaining * ratio
+	local rounded = math.floor((rawProrated + 2.5) / 5) * 5
+	local finalPrice = math.clamp(rounded, 5, originalRemaining)
+	return finalPrice, originalRemaining, missing, false
 end
 
 return CosmeticsConfig
