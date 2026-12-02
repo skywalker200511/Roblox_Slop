@@ -4,12 +4,12 @@
 -- - Initializes CameraController, HUDController (wired to ExitToLobby),
 --   LockerRoomController (Lobby Locker Room / Shop UI + 3D Orbit Preview Camera),
 --   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
+--   LobbyAtmosphereController (Brainrot floating props/ticker + pulsating rainbow lights),
 --   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
 --   ReplayController (cinematic 3D goal replays + 75% skip voting),
 --   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
--- - Balances indoor lighting in the lobby so grey Concrete/Slate/Wood textures
---   read naturally under the ceiling downlights (neither dim nor washed out),
---   and restores full stadium daylight when on the pitch
+-- - Balances indoor lighting in the lobby so rainbow pulsating lights & textures
+--   pop cleanly without washing out, and restores full stadium daylight on pitch
 -- - Toggles Legendary Boot Trails/Particles cleanly while sprinting (and previews
 --   Legendary boot particles when inspecting the Boots tab in the Locker Room)
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
@@ -25,6 +25,7 @@ local Workspace = game:GetService("Workspace")
 local CameraController = require(script.CameraController)
 local CelebrationVFXController = require(script.CelebrationVFXController)
 local HUDController = require(script.HUDController)
+local LobbyAtmosphereController = require(script.LobbyAtmosphereController)
 local LobbyDoorController = require(script.LobbyDoorController)
 local LobbyTVController = require(script.LobbyTVController)
 local LockerRoomController = require(script.LockerRoomController)
@@ -80,6 +81,7 @@ end)
 local netSimulator = NetSimulator.new()
 local lobbyTVController = LobbyTVController.new()
 local lobbyDoorController = LobbyDoorController.new(remotes.LobbyAction, cameraController)
+local lobbyAtmosphereController = LobbyAtmosphereController.new()
 local lockerRoomController = LockerRoomController.new(remotes.ShopAction, remotes.PlayerDataSync, cameraController)
 local celebrationVFXController = CelebrationVFXController.new(cameraController)
 local matchSummaryController = MatchSummaryController.new(remotes.MatchState, remotes.LobbyAction, cameraController)
@@ -91,8 +93,8 @@ local playerController = PlayerController.new({
 
 local _ = matchSummaryController
 
--- Balanced matte indoor lobby lighting: neutral exposure, mid-tone ambient fill,
--- and zero specular sheen so the ceiling downlights read cleanly without glare.
+-- Balanced indoor lobby lighting so pulsating rainbow lights & posters pop cleanly,
+-- switching back to full daylight stadium lighting when stepping onto the pitch.
 local lastLightingLobbyMode: boolean? = nil
 local function syncEnvironmentLighting()
 	local char = localPlayer.Character
@@ -106,10 +108,10 @@ local function syncEnvironmentLighting()
 	lastLightingLobbyMode = inLobby
 
 	if inLobby then
-		Lighting.Brightness = 0.40
-		Lighting.Ambient = Color3.fromRGB(92, 96, 106)
-		Lighting.OutdoorAmbient = Color3.fromRGB(78, 82, 92)
-		Lighting.EnvironmentDiffuseScale = 0.16
+		Lighting.Brightness = 0.36
+		Lighting.Ambient = Color3.fromRGB(78, 82, 98)
+		Lighting.OutdoorAmbient = Color3.fromRGB(64, 68, 84)
+		Lighting.EnvironmentDiffuseScale = 0.14
 		Lighting.EnvironmentSpecularScale = 0
 		Lighting.ExposureCompensation = 0.0
 	else
@@ -310,6 +312,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	cameraController:update(clampedDt, localPlayer.Character)
 	lockerRoomController:update(clampedDt)
 	celebrationVFXController:update(clampedDt, timeNow)
+	lobbyAtmosphereController:update(clampedDt)
 	netSimulator:update(clampedDt, activeNetBall)
 	hudController:updateFrame(realBall, localPlayer.Character)
 	lobbyTVController:update(clampedDt)

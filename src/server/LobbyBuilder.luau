@@ -2,13 +2,14 @@
 -- Grey-Textured Circular Domed Dressing Room Lobby Builder:
 -- - Medium-grey architectural dressing room (Concrete walls & dome, Slate floor,
 --   Wood slats & pilasters, Fabric floor tracks) with soft light Red (-X) &
---   Blue (+X) team accents, zero neon glare, staggered Z-fight-free circular
---   floor/dais elevations, and balanced ceiling downlights.
+--   Blue (+X) team accents, staggered Z-fight-free circular floor/dais elevations,
+--   balanced ceiling downlights, plus brainrot posters/props & pulsating rainbow lights.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local LobbyBrainrotBuilder = require(script.Parent.LobbyBrainrotBuilder)
 local LobbyCenterTable = require(script.Parent.LobbyCenterTable)
 local LobbyEnterDoor = require(script.Parent.LobbyEnterDoor)
 local LobbyMatchTV = require(script.Parent.LobbyMatchTV)
@@ -447,7 +448,7 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		Vector3.new(20, 5.2, 0.45),
 		Color3.fromRGB(76, 82, 94),
 		Color3.fromRGB(218, 184, 72),
-		"MATCHDAY LOCKER ROOM",
+		"SLOP FC LOCKER ROOM",
 		"PICK YOUR SIDE AT THE TUNNEL"
 	)
 end
@@ -532,14 +533,19 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 			})
 
 			if band <= 4 and not isCenterSeam then
-				makePart({
+				local trim = makePart({
 					Name = "DomeRibTrim",
-					Size = Vector3.new(0.16, segLen - 0.25, 0.14),
+					Size = Vector3.new(0.18, segLen - 0.25, 0.16),
 					CFrame = CFrame.fromMatrix(midPos + inwardNormal * 0.94, rightVec, upVec, inwardNormal),
 					Color = if isBlueHalf then cfg.BlueAccent elseif isRedHalf then cfg.RedAccent else Color3.fromRGB(162, 168, 178),
-					Material = Enum.Material.SmoothPlastic,
+					Material = Enum.Material.Neon,
 					Parent = domeFolder,
 				})
+				trim:SetAttribute("RainbowPart", true)
+				trim:SetAttribute("RainbowPhase", (ribIdx / segments) + band * 0.08)
+				trim:SetAttribute("RainbowSpeed", 0.20)
+				trim:SetAttribute("RainbowSat", 0.85)
+				trim:SetAttribute("RainbowVal", 0.92)
 			end
 		end
 	end
@@ -703,7 +709,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 		return center.Y + wallH + domeH * sinPhi
 	end
 
-	-- 1. Center Halo Downlight + gentle dome fill (long 60-stud range reaches floor cleanly)
+	-- 1. Center Halo Downlight + gentle dome fill
 	local centerEmitter = makePart({
 		Name = "CenterHaloMainEmitter",
 		Size = Vector3.new(1, 0.4, 1),
@@ -715,7 +721,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 	local centerSpot = Instance.new("SpotLight")
 	centerSpot.Face = Enum.NormalId.Bottom
 	centerSpot.Color = warmColor
-	centerSpot.Brightness = 1.15
+	centerSpot.Brightness = 0.85
 	centerSpot.Range = 60
 	centerSpot.Angle = 110
 	centerSpot.Shadows = false
@@ -723,12 +729,12 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 
 	local centerFill = Instance.new("PointLight")
 	centerFill.Color = warmColor
-	centerFill.Brightness = 0.40
+	centerFill.Brightness = 0.32
 	centerFill.Range = 54
 	centerFill.Shadows = false
 	centerFill.Parent = centerEmitter
 
-	-- 2. Inner Ceiling Ring: 8 fixtures suspended at +28.5, 4 alternating active downlights (56-stud reach)
+	-- 2. Inner Ceiling Ring: 8 fixtures suspended at +28.5, 4 alternating active downlights
 	local innerR = 25.0
 	local innerY = center.Y + 28.5
 	local innerRoofY = domeRoofYAtRadius(innerR)
@@ -743,13 +749,13 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 			innerRoofY,
 			2.6,
 			(i % 2 == 0),
-			0.85,
+			0.62,
 			56,
 			100
 		)
 	end
 
-	-- 3. Outer Locker Ring: 12 fixtures suspended at +23.0, 6 alternating active downlights (50-stud reach)
+	-- 3. Outer Locker Ring: 12 fixtures suspended at +23.0, 6 alternating active downlights
 	local outerR = 44.5
 	local outerY = center.Y + 23.0
 	local outerRoofY = domeRoofYAtRadius(outerR)
@@ -764,7 +770,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 			outerRoofY,
 			2.2,
 			(i % 2 == 0),
-			0.80,
+			0.58,
 			50,
 			105
 		)
@@ -792,6 +798,7 @@ function LobbyBuilder.build(): LobbyRefs
 	buildPerimeterWalls(root, center, radius, wallH, segments)
 	buildDomeCeiling(root, center, radius, wallH, domeH, segments)
 	buildInteriorLighting(root, center, radius, wallH, domeH)
+	LobbyBrainrotBuilder.build(root, center, radius, wallH, domeH, segments)
 
 	local blueIndices: { number } = {}
 	for idx = 3, 13 do
