@@ -3,7 +3,8 @@
 -- - Medium-grey architectural dressing room (Concrete walls & dome, Slate floor,
 --   Wood slats & pilasters, Fabric floor tracks) with soft light Red (-X) &
 --   Blue (+X) team accents, staggered Z-fight-free circular floor/dais elevations,
---   balanced ceiling downlights, plus brainrot posters/props & pulsating rainbow lights.
+--   balanced ceiling downlights, brainrot posters/props & pulsating rainbow lights,
+--   and rear Showpiece pedestals.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -14,6 +15,7 @@ local LobbyCenterTable = require(script.Parent.LobbyCenterTable)
 local LobbyEnterDoor = require(script.Parent.LobbyEnterDoor)
 local LobbyMatchTV = require(script.Parent.LobbyMatchTV)
 local LobbyPropsBuilder = require(script.Parent.LobbyPropsBuilder)
+local LobbyShowpieceBuilder = require(script.Parent.LobbyShowpieceBuilder)
 
 local LobbyBuilder = {}
 
@@ -799,6 +801,7 @@ function LobbyBuilder.build(): LobbyRefs
 	buildDomeCeiling(root, center, radius, wallH, domeH, segments)
 	buildInteriorLighting(root, center, radius, wallH, domeH)
 	LobbyBrainrotBuilder.build(root, center, radius, wallH, domeH, segments)
+	LobbyShowpieceBuilder.build(root, center)
 
 	local blueIndices: { number } = {}
 	for idx = 3, 13 do

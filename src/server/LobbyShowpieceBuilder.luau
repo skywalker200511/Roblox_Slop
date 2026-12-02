@@ -1,0 +1,258 @@
+--!strict
+-- Builds the 3D Lobby Showpiece Pedestals in the open rear showcase arc (+Z)
+-- of the circular dressing room (15B-1: Common Pedestal, Placard & Trigger Pad).
+-- Slot layout along the rear arc (R = 44.5, facing center):
+--   Common    = 196 deg (rear-left)
+--   Legendary = 180 deg (rear-center, reserved for Task 17)
+--   Epic      = 164 deg (rear-right, reserved for Task 16)
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local CosmeticsConfig = require(ReplicatedStorage.Shared.CosmeticsConfig)
+
+local LobbyShowpieceBuilder = {}
+
+local SLOT_ANGLES_DEG: { [string]: number } = {
+	Common = 196,
+	Legendary = 180,
+	Epic = 164,
+}
+
+local RARITY_ACCENTS: { [string]: Color3 } = {
+	Common = Color3.fromRGB(92, 242, 142),
+	Rare = Color3.fromRGB(64, 224, 255),
+	Epic = Color3.fromRGB(255, 92, 178),
+	Legendary = Color3.fromRGB(255, 212, 58),
+}
+
+local function makePart(props: {
+	Name: string,
+	Size: Vector3,
+	CFrame: CFrame,
+	Color: Color3,
+	Material: Enum.Material?,
+	Transparency: number?,
+	CanCollide: boolean?,
+	CanQuery: boolean?,
+	Shape: Enum.PartType?,
+	Parent: Instance,
+}): Part
+	local p = Instance.new("Part")
+	p.Name = props.Name
+	p.Size = props.Size
+	p.Anchored = true
+	p.Color = props.Color
+	p.Material = props.Material or Enum.Material.SmoothPlastic
+	p.Reflectance = 0
+	p.Transparency = props.Transparency or 0
+	p.CanCollide = if props.CanCollide ~= nil then props.CanCollide else false
+	p.CanQuery = if props.CanQuery ~= nil then props.CanQuery else false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	if props.Shape then
+		p.Shape = props.Shape
+	end
+	p.CFrame = props.CFrame
+	p.Parent = props.Parent
+	return p
+end
+
+local function buildPodiumForBundle(
+	parent: Instance,
+	center: Vector3,
+	bundle: CosmeticsConfig.ShowpieceBundle
+)
+	local angleDeg = SLOT_ANGLES_DEG[bundle.Rarity] or 196
+	local theta = math.rad(angleDeg)
+	local radius = 44.5
+	local radial = Vector3.new(math.sin(theta), 0, -math.cos(theta))
+	local floorY = center.Y + 0.064 -- Cleans above FloorTrack (+0.062)
+
+	local basePos = Vector3.new(
+		center.X + radial.X * radius,
+		floorY,
+		center.Z + radial.Z * radius
+	)
+	-- Look inward toward the center of the dressing room
+	local podiumCF = CFrame.lookAt(basePos, Vector3.new(center.X, floorY, center.Z))
+	local accent = RARITY_ACCENTS[bundle.Rarity] or Color3.fromRGB(92, 242, 142)
+
+	local model = Instance.new("Model")
+	model.Name = "Showpiece_" .. bundle.Id
+	model:SetAttribute("BundleId", bundle.Id)
+	model:SetAttribute("BundleRarity", bundle.Rarity)
+	model.Parent = parent
+
+	-- 1. Solid stepped circular pedestal (lower plinth + neon ring + upper stage)
+	local lowerH = 0.70
+	local upperH = 0.65
+	local totalStageH = lowerH + upperH -- Top of stage sits at floorY + 1.35
+
+	makePart({
+		Name = "PedestalLower",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(lowerH, 7.2, 7.2),
+		CFrame = CFrame.new(basePos.X, floorY + lowerH * 0.5, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(48, 42, 76),
+		Material = Enum.Material.Slate,
+		CanCollide = true,
+		CanQuery = true,
+		Parent = model,
+	})
+
+	makePart({
+		Name = "PedestalGlowRing",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.18, 6.5, 6.5),
+		CFrame = CFrame.new(basePos.X, floorY + lowerH + 0.09, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = accent,
+		Material = Enum.Material.Neon,
+		Parent = model,
+	})
+
+	local stageTop = makePart({
+		Name = "PedestalStage",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(upperH, 5.8, 5.8),
+		CFrame = CFrame.new(basePos.X, floorY + lowerH + upperH * 0.5, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(34, 30, 58),
+		Material = Enum.Material.SmoothPlastic,
+		CanCollide = true,
+		CanQuery = true,
+		Parent = model,
+	})
+	stageTop:SetAttribute("MannequinStandY", floorY + totalStageH)
+
+	-- Soft accent spotlight illuminating the pedestal
+	local spotHolder = makePart({
+		Name = "ShowpieceSpotAnchor",
+		Size = Vector3.new(0.4, 0.4, 0.4),
+		CFrame = CFrame.new(basePos.X, floorY + 12.5, basePos.Z),
+		Color = accent,
+		Transparency = 1,
+		Parent = model,
+	})
+	local spot = Instance.new("SpotLight")
+	spot.Face = Enum.NormalId.Bottom
+	spot.Color = accent:Lerp(Color3.fromRGB(255, 255, 255), 0.45)
+	spot.Brightness = 1.6
+	spot.Range = 18
+	spot.Angle = 55
+	spot.Shadows = false
+	spot.Parent = spotHolder
+
+	-- 2. Overhead Showpiece Tier Placard (floating cleanly above the mannequin's head)
+	local signPart = makePart({
+		Name = "ShowpiecePlacard",
+		Size = Vector3.new(6.8, 2.1, 0.24),
+		CFrame = podiumCF * CFrame.new(0, totalStageH + 8.6, 0.35),
+		Color = Color3.fromRGB(28, 22, 56),
+		Material = Enum.Material.SmoothPlastic,
+		Parent = model,
+	})
+
+	local gui = Instance.new("SurfaceGui")
+	gui.Name = "ShowpiecePlacardGui"
+	gui.Face = Enum.NormalId.Front
+	gui.CanvasSize = Vector2.new(540, 170)
+	gui.LightInfluence = 0.20
+	gui.Brightness = 1.05
+	gui.Parent = signPart
+
+	local bg = Instance.new("Frame")
+	bg.Size = UDim2.fromScale(1, 1)
+	bg.BackgroundColor3 = Color3.fromRGB(32, 22, 66)
+	bg.BorderSizePixel = 0
+	bg.Parent = gui
+	Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 16)
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = accent
+	stroke.Thickness = 6
+	stroke.Parent = bg
+
+	local tierLbl = Instance.new("TextLabel")
+	tierLbl.Size = UDim2.new(0.92, 0, 0.26, 0)
+	tierLbl.Position = UDim2.new(0.04, 0, 0.08, 0)
+	tierLbl.BackgroundTransparency = 1
+	tierLbl.Font = Enum.Font.GothamBlack
+	tierLbl.Text = string.format("★ %s STYLE SHOWPIECE ★", string.upper(bundle.Rarity))
+	tierLbl.TextColor3 = accent
+	tierLbl.TextScaled = true
+	tierLbl.Parent = bg
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Size = UDim2.new(0.92, 0, 0.38, 0)
+	nameLbl.Position = UDim2.new(0.04, 0, 0.34, 0)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.Font = Enum.Font.GothamBlack
+	nameLbl.Text = bundle.Name
+	nameLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	nameLbl.TextScaled = true
+	nameLbl.Parent = bg
+
+	local priceLbl = Instance.new("TextLabel")
+	priceLbl.Size = UDim2.new(0.92, 0, 0.22, 0)
+	priceLbl.Position = UDim2.new(0.04, 0, 0.74, 0)
+	priceLbl.BackgroundTransparency = 1
+	priceLbl.Font = Enum.Font.GothamBold
+	priceLbl.Text = string.format("%d COINS  (SAVE %d!)  •  STEP ON PAD", bundle.FullPrice, math.max(0, bundle.OriginalTotal - bundle.FullPrice))
+	priceLbl.TextColor3 = Color3.fromRGB(255, 212, 58)
+	priceLbl.TextScaled = true
+	priceLbl.Parent = bg
+
+	-- 3. Walk-Up Floor Trigger Pad directly in front of the pedestal (ready for 15C UI)
+	local padCF = podiumCF * CFrame.new(0, 0.06, -5.2)
+	local triggerPad = makePart({
+		Name = "ShowpieceTrigger",
+		Size = Vector3.new(5.4, 0.12, 3.2),
+		CFrame = padCF,
+		Color = Color3.fromRGB(36, 30, 66),
+		Material = Enum.Material.Slate,
+		CanCollide = false,
+		CanQuery = true,
+		Parent = model,
+	})
+	triggerPad:SetAttribute("IsShowpieceTrigger", true)
+	triggerPad:SetAttribute("BundleId", bundle.Id)
+
+	makePart({
+		Name = "TriggerPadTrim",
+		Size = Vector3.new(5.55, 0.14, 0.18),
+		CFrame = padCF * CFrame.new(0, 0.01, -1.52),
+		Color = accent,
+		Material = Enum.Material.Neon,
+		Parent = model,
+	})
+
+	local padGui = Instance.new("SurfaceGui")
+	padGui.Name = "ShowpiecePadGui"
+	padGui.Face = Enum.NormalId.Top
+	padGui.CanvasSize = Vector2.new(380, 180)
+	padGui.LightInfluence = 0.25
+	padGui.Brightness = 1.0
+	padGui.Parent = triggerPad
+
+	local padLbl = Instance.new("TextLabel")
+	padLbl.Size = UDim2.fromScale(1, 1)
+	padLbl.BackgroundTransparency = 1
+	padLbl.Font = Enum.Font.GothamBlack
+	padLbl.Text = "★ INSPECT / BUY ★"
+	padLbl.TextColor3 = accent
+	padLbl.TextSize = 32
+	padLbl.Parent = padGui
+end
+
+function LobbyShowpieceBuilder.build(lobbyRoot: Folder, center: Vector3)
+	local folder = Instance.new("Folder")
+	folder.Name = "Showpieces"
+	folder.Parent = lobbyRoot
+
+	for _, bundle in CosmeticsConfig.ShowpieceBundles do
+		buildPodiumForBundle(folder, center, bundle)
+	end
+end
+
+return LobbyShowpieceBuilder
