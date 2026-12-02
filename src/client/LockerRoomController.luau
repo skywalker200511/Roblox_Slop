@@ -5,6 +5,8 @@
 -- - Right-side drawer with "MY LOCKER" (owned/free items + live 1–99 Jersey Number editor)
 --   and "SHOP" (locked items grouped by slot with rarity badges & coin prices)
 -- - 5 Category Tabs: Appearance, Kit, Boots, Accessories, Celebrations
+-- - Live Celebration Preview ("PREVIEW" / "REPLAY" button on every owned & locked celebration
+--   in the CELEBS tab, playing the full procedural animation + Legendary VFX on your character)
 -- - Smooth 3D orbit preview camera framing the character on the left half of the screen
 --   with per-tab zoom presets (Head/Torso/Boots/Full), drag-to-rotate, and Front/Back toggle.
 
@@ -73,10 +75,11 @@ local CAMERA_PRESETS: { [string]: { Dist: number, FocusY: number, PitchDeg: numb
 	Kit = { Dist = 8.6, FocusY = 0.35, PitchDeg = -6 },
 	Boots = { Dist = 5.6, FocusY = -1.95, PitchDeg = -18 },
 	Accessories = { Dist = 7.6, FocusY = 0.70, PitchDeg = -5 },
-	Celebrations = { Dist = 10.6, FocusY = 0.15, PitchDeg = -8 },
+	Celebrations = { Dist = 11.4, FocusY = 0.55, PitchDeg = -6 },
 }
 
 local DRAWER_WIDTH = 440
+local PREVIEW_DURATION = 3.2
 
 function LockerRoomController.new(
 	shopActionRemote: RemoteEvent,
@@ -113,6 +116,10 @@ function LockerRoomController.new(
 	self.ZoomOffset = 0
 	self.IsDraggingViewport = false
 	self.LastDragX = 0
+
+	-- Live celebration preview state
+	self.PreviewingCelebrationId = nil :: string?
+	self.PreviewEndTime = 0
 
 	self.ToastHideAt = 0
 	self.StatusHideAt = 0
@@ -170,6 +177,46 @@ end
 
 function LockerRoomController:_isEquipped(item: CosmeticsConfig.CosmeticItem): boolean
 	return (self.Loadout :: any)[item.Slot] == item.Id
+end
+
+function LockerRoomController:startCelebrationPreview(item: CosmeticsConfig.CosmeticItem)
+	local char = self.LocalPlayer.Character
+	if not char or not char.Parent then
+		return
+	end
+
+	self.PreviewingCelebrationId = item.Id
+	self.PreviewEndTime = os.clock() + PREVIEW_DURATION
+
+	char:SetAttribute("PreviewCelebration", item.Id)
+	char:SetAttribute("AnimState", "Celebrate")
+	char:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
+
+	local accent = if item.Rarity == "Legendary" then THEME.Gold else Config.Lobby.BlueAccent
+	self:_setStatus("Previewing " .. item.Name, accent)
+
+	if self.IsOpen and self.ActiveTab == "Celebrations" then
+		self:_rebuildItemList()
+	end
+end
+
+function LockerRoomController:stopCelebrationPreview(skipRebuild: boolean?)
+	local wasActive = (self.PreviewingCelebrationId ~= nil)
+	self.PreviewingCelebrationId = nil
+	self.PreviewEndTime = 0
+
+	local char = self.LocalPlayer.Character
+	if char and char.Parent then
+		char:SetAttribute("PreviewCelebration", "")
+		if char:GetAttribute("AnimState") == "Celebrate" then
+			char:SetAttribute("AnimState", "Idle")
+			char:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
+		end
+	end
+
+	if wasActive and not skipRebuild and self.IsOpen and self.ActiveTab == "Celebrations" then
+		self:_rebuildItemList()
+	end
 end
 
 function LockerRoomController:_buildUI()
@@ -496,7 +543,7 @@ function LockerRoomController:_buildUI()
 	scrollLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	scrollLayout.Parent = scroll
 
-	-- Bottom Status Bar (feedback on purchase / insufficient coins / equip)
+	-- Bottom Status Bar (feedback on purchase / insufficient coins / equip / preview)
 	local statusBar = Instance.new("TextLabel")
 	statusBar.Name = "StatusBar"
 	statusBar.Size = UDim2.new(1, -24, 0, 26)
@@ -646,6 +693,9 @@ function LockerRoomController:_setMode(mode: string)
 end
 
 function LockerRoomController:_setTab(tabId: string)
+	if self.ActiveTab == "Celebrations" and tabId ~= "Celebrations" then
+		self:stopCelebrationPreview(true)
+	end
 	self.ActiveTab = tabId
 	self.ZoomOffset = 0
 	self.LocalPlayer:SetAttribute("LockerPreviewTab", tabId)
@@ -716,7 +766,7 @@ function LockerRoomController:_addJerseyNumberEditor(order: number)
 	local function applyNum(n: number)
 		local clamped = math.clamp(math.floor(n + 0.5), 1, 99)
 		self.Loadout.JerseyNumber = clamped
-		self.TargetOrbitYaw = math.rad(166) -- Swing to back so player sees their new number live
+		self.TargetOrbitYaw = math.rad(166)
 		self.ShopActionRemote:FireServer("SetJerseyNumber", clamped)
 		self:_setStatus("Jersey number set to #" .. tostring(clamped), THEME.Green)
 	end
@@ -807,6 +857,8 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 	local owned = self:_isOwned(item.Id)
 	local equipped = self:_isEquipped(item)
 	local canAfford = self.Coins >= item.Price
+	local isCelebration = (item.Slot == "Celebration")
+	local isPreviewing = isCelebration and (self.PreviewingCelebrationId == item.Id)
 
 	local card = Instance.new("Frame")
 	card.Name = "Item_" .. item.Id
@@ -818,8 +870,11 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 9)
 
 	local stroke = Instance.new("UIStroke")
-	stroke.Color = if equipped then THEME.Green else THEME.Stroke
-	stroke.Thickness = if equipped then 1.8 else 1.0
+	stroke.Color = if isPreviewing
+		then Config.Lobby.BlueAccent
+		elseif equipped then THEME.Green
+		else THEME.Stroke
+	stroke.Thickness = if (equipped or isPreviewing) then 1.8 else 1.0
 	stroke.Parent = card
 
 	-- Left rarity color strip
@@ -847,8 +902,10 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 		textLeft = 54
 	end
 
+	local rightReserved = if isCelebration then 176 else 106
+
 	local nameLbl = Instance.new("TextLabel")
-	nameLbl.Size = UDim2.new(1, -(textLeft + 106), 0, 22)
+	nameLbl.Size = UDim2.new(1, -(textLeft + rightReserved), 0, 22)
 	nameLbl.Position = UDim2.new(0, textLeft, 0, 7)
 	nameLbl.BackgroundTransparency = 1
 	nameLbl.Font = Enum.Font.GothamBlack
@@ -860,7 +917,7 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 	nameLbl.Parent = card
 
 	local metaLbl = Instance.new("TextLabel")
-	metaLbl.Size = UDim2.new(1, -(textLeft + 106), 0, 18)
+	metaLbl.Size = UDim2.new(1, -(textLeft + rightReserved), 0, 18)
 	metaLbl.Position = UDim2.new(0, textLeft, 0, 30)
 	metaLbl.BackgroundTransparency = 1
 	metaLbl.Font = Enum.Font.GothamBold
@@ -875,10 +932,35 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 	metaLbl.TextSize = 10
 	metaLbl.Parent = card
 
+	if isCelebration then
+		local previewBtn = Instance.new("TextButton")
+		previewBtn.Name = "PreviewButton"
+		previewBtn.Size = UDim2.new(0, 64, 0, 32)
+		previewBtn.Position = UDim2.new(1, -166, 0.5, -16)
+		previewBtn.BackgroundColor3 = if isPreviewing then Config.Lobby.BlueColor else THEME.Panel
+		previewBtn.BorderSizePixel = 0
+		previewBtn.AutoButtonColor = true
+		previewBtn.Font = Enum.Font.GothamBlack
+		previewBtn.Text = if isPreviewing then "REPLAY" else "PREVIEW"
+		previewBtn.TextColor3 = if isPreviewing then Color3.fromRGB(255, 255, 255) else Config.Lobby.BlueAccent
+		previewBtn.TextSize = 11
+		previewBtn.Parent = card
+		Instance.new("UICorner", previewBtn).CornerRadius = UDim.new(0, 8)
+		local pStroke = Instance.new("UIStroke")
+		pStroke.Color = Config.Lobby.BlueColor
+		pStroke.Thickness = 1.1
+		pStroke.Parent = previewBtn
+
+		previewBtn.MouseButton1Click:Connect(function()
+			self:startCelebrationPreview(item)
+		end)
+	end
+
+	local actionWidth = if isCelebration then 88 else 92
 	local actionBtn = Instance.new("TextButton")
 	actionBtn.Name = "ActionButton"
-	actionBtn.Size = UDim2.new(0, 92, 0, 32)
-	actionBtn.Position = UDim2.new(1, -100, 0.5, -16)
+	actionBtn.Size = UDim2.new(0, actionWidth, 0, 32)
+	actionBtn.Position = UDim2.new(1, -(actionWidth + 8), 0.5, -16)
 	actionBtn.BorderSizePixel = 0
 	actionBtn.AutoButtonColor = not equipped
 	actionBtn.Font = Enum.Font.GothamBlack
@@ -906,16 +988,27 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 
 	actionBtn.MouseButton1Click:Connect(function()
 		if equipped then
+			if isCelebration then
+				self:startCelebrationPreview(item)
+			end
 			return
 		end
 		if owned then
 			(self.Loadout :: any)[item.Slot] = item.Id
 			self.ShopActionRemote:FireServer("EquipItem", item.Id)
-			self:_setStatus("Equipped " .. item.Name, THEME.Green)
-			self:_rebuildItemList()
+			if isCelebration then
+				self:startCelebrationPreview(item)
+			else
+				self:_setStatus("Equipped " .. item.Name, THEME.Green)
+				self:_rebuildItemList()
+			end
 		elseif canAfford then
 			self.ShopActionRemote:FireServer("BuyItem", item.Id)
-			self:_setStatus("Purchasing " .. item.Name .. "...", THEME.Gold)
+			if isCelebration then
+				self:startCelebrationPreview(item)
+			else
+				self:_setStatus("Purchasing " .. item.Name .. "...", THEME.Gold)
+			end
 		else
 			local need = item.Price - self.Coins
 			self:_setStatus(string.format("Need %d more coins to unlock %s", need, item.Name), Config.Lobby.RedAccent)
@@ -1025,6 +1118,7 @@ function LockerRoomController:close()
 		return
 	end
 
+	self:stopCelebrationPreview(true)
 	self.IsOpen = false
 	self.IsDraggingViewport = false
 	self.Overlay.Visible = false
@@ -1062,7 +1156,7 @@ function LockerRoomController:_updatePreviewCamera(dt: number)
 	self:_forceCharacterVisible()
 
 	local preset = CAMERA_PRESETS[self.ActiveTab] or CAMERA_PRESETS.Kit
-	local targetDist = math.clamp(preset.Dist + self.ZoomOffset, 4.0, 13.5)
+	local targetDist = math.clamp(preset.Dist + self.ZoomOffset, 4.0, 14.5)
 	local targetFocusY = preset.FocusY
 	local targetPitch = math.rad(preset.PitchDeg)
 
@@ -1072,7 +1166,6 @@ function LockerRoomController:_updatePreviewCamera(dt: number)
 	self.CurrentFocusY += (targetFocusY - self.CurrentFocusY) * smooth
 	self.CurrentPitch += (targetPitch - self.CurrentPitch) * smooth
 
-	-- Base front direction of the player character
 	local look = root.CFrame.LookVector
 	local flatFront = Vector3.new(look.X, 0, look.Z)
 	if flatFront.Magnitude < 0.01 then
@@ -1081,7 +1174,6 @@ function LockerRoomController:_updatePreviewCamera(dt: number)
 		flatFront = flatFront.Unit
 	end
 
-	-- Orbit camera around character starting in front of their face
 	local rotCF = CFrame.fromAxisAngle(Vector3.yAxis, self.OrbitYaw)
 	local horizDir = rotCF:VectorToWorldSpace(flatFront)
 	local rightAxis = horizDir:Cross(Vector3.yAxis)
@@ -1097,7 +1189,6 @@ function LockerRoomController:_updatePreviewCamera(dt: number)
 	local focusPoint = root.Position + Vector3.new(0, self.CurrentFocusY, 0)
 	local camPos = focusPoint + camDir * self.CurrentDist
 
-	-- Offset look target slightly to camera-right so the character sits cleanly in the open left viewport
 	local camForward = (focusPoint - camPos).Unit
 	local camRight = camForward:Cross(Vector3.yAxis)
 	if camRight.Magnitude > 0.01 then
@@ -1129,6 +1220,10 @@ function LockerRoomController:update(dt: number)
 		self.StatusHideAt = 0
 		self.StatusBar.Text = "GOAL +5  •  ASSIST +5  •  TACKLE +1  •  MATCH +20  •  MVP +10"
 		self.StatusBar.TextColor3 = THEME.Muted
+	end
+
+	if self.PreviewEndTime > 0 and now >= self.PreviewEndTime then
+		self:stopCelebrationPreview(false)
 	end
 
 	if not inLobby and self.IsOpen then
