@@ -2,13 +2,15 @@
 -- Client bootstrap:
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
 -- - Initializes CameraController, HUDController (wired to ExitToLobby),
+--   LockerRoomController (Lobby Locker Room / Shop UI + 3D Orbit Preview Camera),
 --   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
 --   ReplayController (cinematic 3D goal replays + 75% skip voting),
 --   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
 -- - Balances indoor lighting in the lobby so grey Concrete/Slate/Wood textures
 --   read naturally under the ceiling downlights (neither dim nor washed out),
 --   and restores full stadium daylight when on the pitch
--- - Toggles Legendary Boot Trails/Particles cleanly while sprinting/moving fast
+-- - Toggles Legendary Boot Trails/Particles cleanly while sprinting (and previews
+--   Legendary boot particles when inspecting the Boots tab in the Locker Room)
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
 --   and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
 
@@ -23,6 +25,7 @@ local CameraController = require(script.CameraController)
 local HUDController = require(script.HUDController)
 local LobbyDoorController = require(script.LobbyDoorController)
 local LobbyTVController = require(script.LobbyTVController)
+local LockerRoomController = require(script.LockerRoomController)
 local MatchSummaryController = require(script.MatchSummaryController)
 local NetSimulator = require(script.NetSimulator)
 local PlayerController = require(script.PlayerController)
@@ -64,6 +67,8 @@ local remotes = {
 	LobbyAction = remotesFolder:WaitForChild("LobbyAction") :: RemoteEvent,
 	MatchState = remotesFolder:WaitForChild("MatchState") :: RemoteEvent,
 	ReplayEvent = remotesFolder:WaitForChild("ReplayEvent") :: RemoteEvent,
+	ShopAction = remotesFolder:WaitForChild("ShopAction") :: RemoteEvent,
+	PlayerDataSync = remotesFolder:WaitForChild("PlayerDataSync") :: RemoteEvent,
 }
 
 local cameraController = CameraController.new()
@@ -73,6 +78,7 @@ end)
 local netSimulator = NetSimulator.new()
 local lobbyTVController = LobbyTVController.new()
 local lobbyDoorController = LobbyDoorController.new(remotes.LobbyAction, cameraController)
+local lockerRoomController = LockerRoomController.new(remotes.ShopAction, remotes.PlayerDataSync, cameraController)
 local matchSummaryController = MatchSummaryController.new(remotes.MatchState, remotes.LobbyAction, cameraController)
 local replayController = ReplayController.new(remotes.ReplayEvent, cameraController)
 local playerController = PlayerController.new({
@@ -113,7 +119,8 @@ local function syncEnvironmentLighting()
 	end
 end
 
--- Enables Legendary boot trails & turf spark particles while moving fast / sprinting
+-- Enables Legendary boot trails & turf spark particles while moving fast / sprinting,
+-- plus previews particles while inspecting Boots in the Locker Room.
 local function syncLegendaryBootVFX()
 	for _, player in Players:GetPlayers() do
 		local char = player.Character
@@ -122,16 +129,25 @@ local function syncLegendaryBootVFX()
 		end
 		local speed = (char:GetAttribute("MoveSpeed") :: number?) or 0
 		local isSprinting = (char:GetAttribute("IsSprinting") :: boolean?) == true
+		local previewingBoots = (player == localPlayer)
+			and (localPlayer:GetAttribute("LockerRoomOpen") == true)
+			and (localPlayer:GetAttribute("LockerPreviewTab") == "Boots")
+
 		local showTrail = isSprinting or speed >= 10.5
+		local showParticles = showTrail or previewingBoots
 
 		for _, legName in { "LeftLowerLeg", "RightLowerLeg" } do
 			local leg = char:FindFirstChild(legName)
 			if leg then
 				for _, desc in leg:GetDescendants() do
 					if desc:GetAttribute("LegendaryBootVFX") == true then
-						if desc:IsA("Trail") or desc:IsA("ParticleEmitter") then
+						if desc:IsA("Trail") then
 							if desc.Enabled ~= showTrail then
 								desc.Enabled = showTrail
+							end
+						elseif desc:IsA("ParticleEmitter") then
+							if desc.Enabled ~= showParticles then
+								desc.Enabled = showParticles
 							end
 						end
 					end
@@ -289,6 +305,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	playerController:update(clampedDt)
 	replayController:update(clampedDt, timeNow)
 	cameraController:update(clampedDt, localPlayer.Character)
+	lockerRoomController:update(clampedDt)
 	netSimulator:update(clampedDt, activeNetBall)
 	hudController:updateFrame(realBall, localPlayer.Character)
 	lobbyTVController:update(clampedDt)

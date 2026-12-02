@@ -7,8 +7,8 @@
 -- camera shake, loose-ball shot/volley pre-loading with W ball-homing, off-ball
 -- tackles (3s Slide Tackle cooldown, 1.5s Standing Poke cooldown), speed-scaled
 -- Flick-Up (Space on-ball) / vertical Jump (Space off-ball), directional kickoff
--- facing for both halves, and clean freeze during Halftime, Fulltime, and Goal
--- Replays while keeping Lobby movement unrestricted.
+-- facing for both halves, and clean freeze during Halftime, Fulltime, Goal
+-- Replays, and the Lobby Locker Room preview.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -208,7 +208,15 @@ function PlayerController:_isInLobby(): boolean
 	return false
 end
 
+function PlayerController:_isLockerOpen(): boolean
+	local lp = Players.LocalPlayer
+	return (lp ~= nil) and (lp:GetAttribute("LockerRoomOpen") == true)
+end
+
 function PlayerController:_isPitchFrozen(): boolean
+	if self:_isLockerOpen() then
+		return true
+	end
 	if self:_isInLobby() then
 		return false
 	end
@@ -640,7 +648,6 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		return false
 	end
 
-	-- Enforce 20s Power Shot reuse cooldown (smoothly falls back to normal/curve shot)
 	if isPower and now < self.PowerShotReadyAt then
 		isPower = false
 	end
@@ -971,7 +978,9 @@ function PlayerController:_bindInputs()
 			end
 			return
 		elseif InputConfig.matchesInput("ToggleMouseLock", input) then
-			self.CameraController:toggleMouseLock()
+			if not self:_isLockerOpen() then
+				self.CameraController:toggleMouseLock()
+			end
 			return
 		end
 
