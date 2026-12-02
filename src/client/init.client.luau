@@ -12,8 +12,8 @@
 --   pop cleanly without washing out, and restores full stadium daylight on pitch
 -- - Toggles Legendary Boot Trails/Particles cleanly while sprinting (and previews
 --   Legendary boot particles when inspecting the Boots tab in the Locker Room)
--- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
---   and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
+-- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote),
+--   showpiece mannequins, and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
 
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
@@ -234,6 +234,16 @@ local function syncTrackedRigs()
 		local npc = Workspace:FindFirstChild(npcName)
 		if npc and npc:IsA("Model") then
 			ensureAnimator(npc)
+		end
+	end
+
+	local lobbyFolder = Workspace:FindFirstChild("LobbyDressingRoom")
+	local showpiecesFolder = if lobbyFolder then lobbyFolder:FindFirstChild("Showpieces") else nil
+	if showpiecesFolder then
+		for _, child in showpiecesFolder:GetChildren() do
+			if child:IsA("Model") and child:GetAttribute("IsShowpieceMannequin") == true then
+				ensureAnimator(child)
+			end
 		end
 	end
 end
