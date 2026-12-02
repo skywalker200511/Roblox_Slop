@@ -1,9 +1,8 @@
 --!strict
--- Walk-On "ENTER" Door Trigger & White-Themed Red/Blue Side Picker UI:
+-- Walk-On "ENTER" Door Trigger & Colorful Arcade Side Picker UI (Tasks 7–9):
 -- Watches the local player's position relative to LobbyDressingRoom.EnterDoor.EnterDoorTrigger.
--- Stepping onto the pad opens a clean white & soft Red/Blue team selection modal
--- showing live squad counts, unlocks the cursor cleanly, and sends SelectTeam to
--- the server to switch your kit and enter the match.
+-- Stepping onto the pad opens a vibrant bordered Red / Blue team selection modal
+-- with subtle outer glow, playful arcade styling, live squad counts, and kit switching.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -11,9 +10,12 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local UIStyle = require(script.Parent.UIStyle)
 
 local LobbyDoorController = {}
 LobbyDoorController.__index = LobbyDoorController
+
+local P = UIStyle.Palette
 
 function LobbyDoorController.new(lobbyActionRemote: RemoteEvent, cameraController: any)
 	local self = setmetatable({}, LobbyDoorController)
@@ -75,135 +77,143 @@ function LobbyDoorController:_buildUI()
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "Backdrop"
 	backdrop.Size = UDim2.fromScale(1, 1)
-	backdrop.BackgroundColor3 = Color3.fromRGB(16, 22, 32)
-	backdrop.BackgroundTransparency = 0.45
+	backdrop.BackgroundColor3 = Color3.fromRGB(14, 10, 30)
+	backdrop.BackgroundTransparency = 0.36
 	backdrop.BorderSizePixel = 0
 	backdrop.Visible = false
 	backdrop.Parent = gui
 
-	-- Clean bright white modal card
+	-- Vibrant colorful modal card with crisp border, soft glow & chunky drop shadow
 	local card = Instance.new("Frame")
 	card.Name = "SidePickerCard"
-	card.Size = UDim2.new(0, 560, 0, 344)
-	card.Position = UDim2.new(0.5, -280, 0.5, -172)
-	card.BackgroundColor3 = Color3.fromRGB(246, 248, 252)
+	card.Size = UDim2.new(0, 580, 0, 362)
+	card.Position = UDim2.new(0.5, -290, 0.5, -181)
+	card.BackgroundColor3 = P.BgDark
 	card.BorderSizePixel = 0
+	card.ZIndex = 4
 	card.Parent = backdrop
 
-	local cardCorner = Instance.new("UICorner")
-	cardCorner.CornerRadius = UDim.new(0, 16)
-	cardCorner.Parent = card
-
-	local cardStroke = Instance.new("UIStroke")
-	cardStroke.Color = Color3.fromRGB(196, 204, 216)
-	cardStroke.Thickness = 2
-	cardStroke.Parent = card
+	UIStyle.addCorner(card, 18)
+	UIStyle.addGradient(card, Color3.fromRGB(40, 26, 86), Color3.fromRGB(20, 16, 46), 125)
+	UIStyle.addBorder(card, P.Cyan, 2.8)
+	UIStyle.addSoftGlow(card, P.Purple, 18, 7, 0.76)
+	UIStyle.addSlopShadow(card, 18, 6)
+	UIStyle.addTopGloss(card, 18, 4)
 
 	local title = Instance.new("TextLabel")
-	title.Size = UDim2.new(1, -40, 0, 34)
-	title.Position = UDim2.new(0, 20, 0, 18)
+	title.Size = UDim2.new(1, -40, 0, 36)
+	title.Position = UDim2.new(0, 20, 0, 16)
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamBlack
-	title.Text = "CHOOSE YOUR SIDE"
-	title.TextColor3 = Color3.fromRGB(34, 40, 52)
+	title.Text = "★  CHOOSE YOUR SIDE  ★"
+	title.TextColor3 = P.Gold
 	title.TextSize = 26
+	title.Rotation = -0.8
+	title.ZIndex = 6
 	title.Parent = card
+	UIStyle.addTextOutline(title, P.InkDark, 2.4)
 
 	local subtitle = Instance.new("TextLabel")
 	subtitle.Size = UDim2.new(1, -40, 0, 22)
-	subtitle.Position = UDim2.new(0, 20, 0, 52)
+	subtitle.Position = UDim2.new(0, 20, 0, 54)
 	subtitle.BackgroundTransparency = 1
 	subtitle.Font = Enum.Font.GothamBold
-	subtitle.Text = "PICK RED OR BLUE TO EQUIP YOUR MATCHDAY KIT"
-	subtitle.TextColor3 = Color3.fromRGB(108, 118, 136)
+	subtitle.Text = "PICK RED OR BLUE TO HIT THE PITCH!"
+	subtitle.TextColor3 = P.Cyan
 	subtitle.TextSize = 13
+	subtitle.ZIndex = 6
 	subtitle.Parent = card
 
 	local function makeTeamCard(
 		teamSide: string,
 		xPos: number,
 		primaryColor: Color3,
-		subTextColor: Color3,
-		bgTint: Color3,
-		roleText: string
+		borderColor: Color3,
+		bgTop: Color3,
+		bgBottom: Color3,
+		roleText: string,
+		tiltDeg: number
 	): TextLabel
 		local panel = Instance.new("Frame")
 		panel.Name = teamSide .. "Option"
-		panel.Size = UDim2.new(0, 248, 0, 188)
-		panel.Position = UDim2.new(0, xPos, 0, 90)
-		panel.BackgroundColor3 = bgTint
+		panel.Size = UDim2.new(0, 256, 0, 196)
+		panel.Position = UDim2.new(0, xPos, 0, 92)
+		panel.BackgroundColor3 = bgTop
 		panel.BorderSizePixel = 0
+		panel.ZIndex = 5
 		panel.Parent = card
 
-		local pc = Instance.new("UICorner")
-		pc.CornerRadius = UDim.new(0, 12)
-		pc.Parent = panel
-
-		local ps = Instance.new("UIStroke")
-		ps.Color = primaryColor
-		ps.Thickness = 2
-		ps.Parent = panel
+		UIStyle.addCorner(panel, 14)
+		UIStyle.addGradient(panel, bgTop, bgBottom, 90)
+		UIStyle.addBorder(panel, borderColor, 2.4)
+		UIStyle.addSoftGlow(panel, primaryColor, 14, 4, 0.82)
+		UIStyle.addSlopShadow(panel, 14, 4)
 
 		local topBar = Instance.new("Frame")
-		topBar.Size = UDim2.new(1, 0, 0, 8)
+		topBar.Size = UDim2.new(1, 0, 0, 10)
 		topBar.BackgroundColor3 = primaryColor
 		topBar.BorderSizePixel = 0
+		topBar.ZIndex = 6
 		topBar.Parent = panel
-		local tc = Instance.new("UICorner")
-		tc.CornerRadius = UDim.new(0, 12)
-		tc.Parent = topBar
+		UIStyle.addCorner(topBar, 14)
 
 		local teamTitle = Instance.new("TextLabel")
 		teamTitle.Size = UDim2.new(1, -20, 0, 34)
-		teamTitle.Position = UDim2.new(0, 10, 0, 20)
+		teamTitle.Position = UDim2.new(0, 10, 0, 22)
 		teamTitle.BackgroundTransparency = 1
 		teamTitle.Font = Enum.Font.GothamBlack
 		teamTitle.Text = string.upper(teamSide) .. " SQUAD"
-		teamTitle.TextColor3 = Color3.fromRGB(34, 40, 52)
-		teamTitle.TextSize = 23
+		teamTitle.TextColor3 = P.Text
+		teamTitle.TextSize = 24
+		teamTitle.Rotation = tiltDeg
+		teamTitle.ZIndex = 6
 		teamTitle.Parent = panel
+		UIStyle.addTextOutline(teamTitle, P.InkDark, 2.0)
 
 		local roleLbl = Instance.new("TextLabel")
 		roleLbl.Size = UDim2.new(1, -20, 0, 20)
-		roleLbl.Position = UDim2.new(0, 10, 0, 54)
+		roleLbl.Position = UDim2.new(0, 10, 0, 56)
 		roleLbl.BackgroundTransparency = 1
-		roleLbl.Font = Enum.Font.GothamBold
+		roleLbl.Font = Enum.Font.GothamBlack
 		roleLbl.Text = roleText
-		roleLbl.TextColor3 = subTextColor
-		roleLbl.TextSize = 13
+		roleLbl.TextColor3 = borderColor
+		roleLbl.TextSize = 12
+		roleLbl.ZIndex = 6
 		roleLbl.Parent = panel
 
 		local countBadge = Instance.new("TextLabel")
 		countBadge.Name = "CountBadge"
-		countBadge.Size = UDim2.new(0, 148, 0, 30)
-		countBadge.Position = UDim2.new(0.5, -74, 0, 86)
-		countBadge.BackgroundColor3 = Color3.fromRGB(252, 253, 255)
+		countBadge.Size = UDim2.new(0, 156, 0, 32)
+		countBadge.Position = UDim2.new(0.5, -78, 0, 88)
+		countBadge.BackgroundColor3 = Color3.fromRGB(22, 18, 46)
 		countBadge.BorderSizePixel = 0
-		countBadge.Font = Enum.Font.GothamBold
+		countBadge.Font = Enum.Font.GothamBlack
 		countBadge.Text = "0 PLAYERS"
-		countBadge.TextColor3 = Color3.fromRGB(56, 64, 78)
+		countBadge.TextColor3 = P.Gold
 		countBadge.TextSize = 14
+		countBadge.ZIndex = 6
 		countBadge.Parent = panel
-		local cc = Instance.new("UICorner")
-		cc.CornerRadius = UDim.new(0, 8)
-		cc.Parent = countBadge
+		UIStyle.addCorner(countBadge, 9)
+		UIStyle.addBorder(countBadge, borderColor, 1.5, 0.25)
 
 		local btn = Instance.new("TextButton")
 		btn.Name = "Join" .. teamSide .. "Button"
-		btn.Size = UDim2.new(1, -28, 0, 44)
-		btn.Position = UDim2.new(0, 14, 1, -56)
+		btn.Size = UDim2.new(1, -28, 0, 46)
+		btn.Position = UDim2.new(0, 14, 1, -58)
 		btn.BackgroundColor3 = primaryColor
 		btn.BorderSizePixel = 0
 		btn.AutoButtonColor = true
 		btn.Font = Enum.Font.GothamBlack
-		btn.Text = "JOIN " .. string.upper(teamSide)
+		btn.Text = "JOIN " .. string.upper(teamSide) .. " ▶"
 		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 		btn.TextSize = 17
+		btn.ZIndex = 7
 		btn.Parent = panel
 
-		local bc = Instance.new("UICorner")
-		bc.CornerRadius = UDim.new(0, 10)
-		bc.Parent = btn
+		UIStyle.addCorner(btn, 11)
+		UIStyle.addBorder(btn, Color3.fromRGB(255, 255, 255), 1.8, 0.28)
+		UIStyle.addSlopShadow(btn, 11, 3)
+		UIStyle.addTextOutline(btn, P.InkDark, 1.8)
 
 		btn.MouseButton1Click:Connect(function()
 			self:_selectTeam(teamSide)
@@ -212,40 +222,61 @@ function LobbyDoorController:_buildUI()
 		return countBadge
 	end
 
-	local redCountLbl = makeTeamCard("Red", 24, cfg.RedColor, Color3.fromRGB(178, 62, 68), Color3.fromRGB(250, 234, 236), "HOME KIT  •  SOFT RED")
-	local blueCountLbl = makeTeamCard("Blue", 288, cfg.BlueColor, Color3.fromRGB(52, 114, 184), Color3.fromRGB(230, 240, 250), "AWAY KIT  •  SOFT BLUE")
+	local redCountLbl = makeTeamCard(
+		"Red",
+		24,
+		Color3.fromRGB(244, 78, 102),
+		Color3.fromRGB(255, 162, 178),
+		Color3.fromRGB(82, 26, 48),
+		Color3.fromRGB(46, 18, 34),
+		"HOME KIT  •  SOFT RED",
+		-1.2
+	)
+	local blueCountLbl = makeTeamCard(
+		"Blue",
+		300,
+		Color3.fromRGB(68, 162, 255),
+		Color3.fromRGB(146, 214, 255),
+		Color3.fromRGB(24, 48, 96),
+		Color3.fromRGB(16, 28, 60),
+		"AWAY KIT  •  SOFT BLUE",
+		1.2
+	)
 
 	local currentLbl = Instance.new("TextLabel")
 	currentLbl.Size = UDim2.new(0, 270, 0, 34)
-	currentLbl.Position = UDim2.new(0, 24, 1, -48)
+	currentLbl.Position = UDim2.new(0, 24, 1, -50)
 	currentLbl.BackgroundTransparency = 1
-	currentLbl.Font = Enum.Font.GothamBold
+	currentLbl.Font = Enum.Font.GothamBlack
 	currentLbl.TextXAlignment = Enum.TextXAlignment.Left
 	currentLbl.Text = "CURRENT: LOBBY"
-	currentLbl.TextColor3 = Color3.fromRGB(98, 110, 128)
+	currentLbl.TextColor3 = P.Muted
 	currentLbl.TextSize = 13
+	currentLbl.ZIndex = 6
 	currentLbl.Parent = card
 
 	local closeBtn = Instance.new("TextButton")
 	closeBtn.Name = "ClosePickerButton"
-	closeBtn.Size = UDim2.new(0, 190, 0, 36)
-	closeBtn.Position = UDim2.new(1, -214, 1, -49)
-	closeBtn.BackgroundColor3 = Color3.fromRGB(224, 230, 240)
+	closeBtn.Size = UDim2.new(0, 200, 0, 38)
+	closeBtn.Position = UDim2.new(1, -224, 1, -52)
+	closeBtn.BackgroundColor3 = P.Panel
 	closeBtn.BorderSizePixel = 0
-	closeBtn.Font = Enum.Font.GothamBold
-	closeBtn.Text = "STAY IN LOBBY (ESC)"
-	closeBtn.TextColor3 = Color3.fromRGB(48, 56, 70)
+	closeBtn.Font = Enum.Font.GothamBlack
+	closeBtn.Text = "STAY IN LOBBY [ESC]"
+	closeBtn.TextColor3 = P.Text
 	closeBtn.TextSize = 13
+	closeBtn.ZIndex = 6
 	closeBtn.Parent = card
 
-	local closeCorner = Instance.new("UICorner")
-	closeCorner.CornerRadius = UDim.new(0, 8)
-	closeCorner.Parent = closeBtn
+	UIStyle.addCorner(closeBtn, 10)
+	UIStyle.addBorder(closeBtn, P.Purple, 1.8)
+	UIStyle.addSlopShadow(closeBtn, 10, 3)
 
 	closeBtn.MouseButton1Click:Connect(function()
 		self:close(true)
 	end)
 
+	local _ = cfg
 	self.ScreenGui = gui
 	self.Backdrop = backdrop
 	self.RedCountLabel = redCountLbl
