@@ -1,7 +1,9 @@
 --!strict
--- Shared colorful arcade / "slop" UI styling helpers (Tasks 7–9):
+-- Shared colorful arcade / "slop" UI styling helpers (Tasks 7–12):
 -- - Crisp vibrant borders (UIStroke), subtle outer glow halos, glossy top rim
---   highlights, chunky 3D cartoon drop shadows, text outlines, and 2-stop gradients.
+--   highlights, chunky 3D cartoon drop shadows, text outlines, 2-stop & multi-stop
+--   gradients, and pure-Luau clipped geometric UI patterns (diagonal stripes,
+--   arcade halftone dots, and angled speed chevrons) requiring zero external assets.
 
 local UIStyle = {}
 
@@ -81,7 +83,25 @@ function UIStyle.addGradient(
 	return grad
 end
 
--- Subtle, non-harsh outer glow halo + faint inner top sheen so cards feel vibrant and alive
+function UIStyle.addTriGradient(
+	inst: Instance,
+	c0: Color3,
+	c1: Color3,
+	c2: Color3,
+	rotation: number?
+): UIGradient
+	local grad = Instance.new("UIGradient")
+	grad.Rotation = rotation or 45
+	grad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, c0),
+		ColorSequenceKeypoint.new(0.5, c1),
+		ColorSequenceKeypoint.new(1, c2),
+	})
+	grad.Parent = inst
+	return grad
+end
+
+-- Subtle, non-harsh outer glow halo so cards and buttons feel vibrant and alive
 function UIStyle.addSoftGlow(
 	target: GuiObject,
 	glowColor: Color3,
@@ -147,6 +167,143 @@ function UIStyle.addTopGloss(target: GuiObject, cornerPx: number, heightPx: numb
 	gloss.Parent = target
 	UIStyle.addCorner(gloss, math.max(2, cornerPx - 2))
 	return gloss
+end
+
+-- Clipped diagonal racing-stripe pattern overlay (pure Luau, zero external textures)
+function UIStyle.addDiagonalStripes(
+	target: GuiObject,
+	cornerPx: number,
+	stripeColor: Color3,
+	transparency: number?,
+	stripeCount: number?,
+	stripeWidthPx: number?,
+	zIndex: number?
+): Frame
+	local count = stripeCount or 7
+	local widthPx = stripeWidthPx or 20
+	local alpha = transparency or 0.90
+	local z = zIndex or (target.ZIndex + 1)
+
+	local clip = Instance.new("Frame")
+	clip.Name = "StripePatternLayer"
+	clip.Size = UDim2.fromScale(1, 1)
+	clip.BackgroundTransparency = 1
+	clip.BorderSizePixel = 0
+	clip.ClipsDescendants = true
+	clip.ZIndex = z
+	clip.Parent = target
+	UIStyle.addCorner(clip, cornerPx)
+
+	for i = 1, count do
+		local frac = (i - 0.5) / count
+		local bar = Instance.new("Frame")
+		bar.Name = "Stripe_" .. tostring(i)
+		bar.Size = UDim2.new(0, widthPx, 2.4, 0)
+		bar.AnchorPoint = Vector2.new(0.5, 0.5)
+		bar.Position = UDim2.new(frac * 1.25 - 0.12, 0, 0.5, 0)
+		bar.Rotation = 24
+		bar.BackgroundColor3 = stripeColor
+		bar.BackgroundTransparency = alpha
+		bar.BorderSizePixel = 0
+		bar.ZIndex = z
+		bar.Parent = clip
+	end
+
+	return clip
+end
+
+-- Clipped pop-art halftone dot grid overlay for playful arcade menu texture
+function UIStyle.addHalftoneDots(
+	target: GuiObject,
+	cornerPx: number,
+	dotColor: Color3,
+	transparency: number?,
+	cols: number?,
+	rows: number?,
+	dotSizePx: number?,
+	zIndex: number?
+): Frame
+	local numCols = cols or 8
+	local numRows = rows or 3
+	local sizePx = dotSizePx or 6
+	local alpha = transparency or 0.86
+	local z = zIndex or (target.ZIndex + 1)
+
+	local clip = Instance.new("Frame")
+	clip.Name = "HalftonePatternLayer"
+	clip.Size = UDim2.fromScale(1, 1)
+	clip.BackgroundTransparency = 1
+	clip.BorderSizePixel = 0
+	clip.ClipsDescendants = true
+	clip.ZIndex = z
+	clip.Parent = target
+	UIStyle.addCorner(clip, cornerPx)
+
+	for r = 1, numRows do
+		local yScale = (r - 0.5) / numRows
+		local rowOffset = if r % 2 == 0 then (0.5 / numCols) else 0
+		for c = 1, numCols do
+			local xScale = ((c - 0.5) / numCols) + rowOffset
+			if xScale <= 1.02 then
+				local dot = Instance.new("Frame")
+				dot.Name = string.format("Dot_%d_%d", r, c)
+				dot.Size = UDim2.new(0, sizePx, 0, sizePx)
+				dot.AnchorPoint = Vector2.new(0.5, 0.5)
+				dot.Position = UDim2.fromScale(xScale, yScale)
+				dot.BackgroundColor3 = dotColor
+				dot.BackgroundTransparency = alpha
+				dot.BorderSizePixel = 0
+				dot.ZIndex = z
+				dot.Parent = clip
+				UIStyle.addCorner(dot, sizePx)
+			end
+		end
+	end
+
+	return clip
+end
+
+-- Clipped angled accent speed-bars along the right edge of cards & banners
+function UIStyle.addSpeedAccents(
+	target: GuiObject,
+	cornerPx: number,
+	accentColor: Color3,
+	transparency: number?,
+	zIndex: number?
+): Frame
+	local alpha = transparency or 0.84
+	local z = zIndex or (target.ZIndex + 1)
+
+	local clip = Instance.new("Frame")
+	clip.Name = "SpeedAccentLayer"
+	clip.Size = UDim2.fromScale(1, 1)
+	clip.BackgroundTransparency = 1
+	clip.BorderSizePixel = 0
+	clip.ClipsDescendants = true
+	clip.ZIndex = z
+	clip.Parent = target
+	UIStyle.addCorner(clip, cornerPx)
+
+	local specs = {
+		{ x = 0.78, w = 14, a = alpha },
+		{ x = 0.85, w = 8, a = math.min(0.95, alpha + 0.04) },
+		{ x = 0.91, w = 22, a = math.min(0.95, alpha + 0.05) },
+	}
+	for idx, sp in specs do
+		local bar = Instance.new("Frame")
+		bar.Name = "AccentBar_" .. tostring(idx)
+		bar.Size = UDim2.new(0, sp.w, 2.2, 0)
+		bar.AnchorPoint = Vector2.new(0.5, 0.5)
+		bar.Position = UDim2.new(sp.x, 0, 0.5, 0)
+		bar.Rotation = 22
+		bar.BackgroundColor3 = accentColor
+		bar.BackgroundTransparency = sp.a
+		bar.BorderSizePixel = 0
+		bar.ZIndex = z
+		bar.Parent = clip
+	end
+
+	return clip
 end
 
 return UIStyle
