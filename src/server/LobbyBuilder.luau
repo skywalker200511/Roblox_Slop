@@ -2,8 +2,8 @@
 -- Grey-Textured Circular Domed Dressing Room Lobby Builder:
 -- - Medium-grey architectural dressing room (Concrete walls & dome, Slate floor,
 --   Wood slats & pilasters, Fabric floor tracks) with soft light Red (-X) &
---   Blue (+X) team accents, zero neon glare, and balanced ceiling downlights
---   sized to cleanly reach the floor without overexposure.
+--   Blue (+X) team accents, zero neon glare, staggered Z-fight-free circular
+--   floor/dais elevations, and balanced ceiling downlights.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -134,6 +134,15 @@ local function addWallSign(
 	sub.Parent = frame
 end
 
+-- Strictly layered floor elevations (relative to center.Y) to eliminate all Z-fighting:
+--   MainFloorSlab top:   +0.000
+--   InnerWalkway top:    +0.030 (odd) / +0.036 (even)
+--   FloorTrack top:      +0.056 (odd) / +0.062 (even)
+--   FloorRingLine top:   +0.084 (odd) / +0.090 (even)
+--   CenterDividers top:  +0.114
+--   CenterDaisRim top:   +0.154
+--   CenterDaisPad top:   +0.210
+--   CenterDaisStrips:    +0.242
 local function buildFloor(parent: Instance, center: Vector3, radius: number, segments: number)
 	local cfg = Config.Lobby
 	local floorFolder = Instance.new("Folder")
@@ -162,92 +171,108 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 	for i = 0, segments - 1 do
 		local theta = (i + 0.5) * dTheta
 		local isBlue = (i < segments / 2)
+		local parityStep = if i % 2 == 0 then 0.006 else 0.0
 		local radial = Vector3.new(math.sin(theta), 0, -math.cos(theta))
 		local right = Vector3.new(math.cos(theta), 0, math.sin(theta))
 
+		-- Inner slate walkway wedges (staggered even/odd height eliminates corner Z-fighting)
+		local inHeight = 0.030 + parityStep
+		local rMidIn = (innerInnerR + innerOuterR) * 0.5
+		local inWidth = 2 * innerOuterR * math.tan(dTheta * 0.5) + 0.35
+		local inDepth = innerOuterR - innerInnerR
+		local inPos = center + radial * rMidIn + Vector3.new(0, inHeight * 0.5, 0)
+		makePart({
+			Name = "InnerWalkway_" .. tostring(i + 1),
+			Size = Vector3.new(inWidth, inHeight, inDepth),
+			CFrame = CFrame.fromMatrix(inPos, right, Vector3.yAxis, -radial),
+			Color = if i % 2 == 0 then Color3.fromRGB(130, 136, 146) else Color3.fromRGB(122, 128, 138),
+			Material = Enum.Material.Slate,
+			Parent = floorFolder,
+		})
+
+		-- Outer Red/Blue fabric floor tracks
+		local outHeight = 0.056 + parityStep
 		local rMidOut = (outerInnerR + outerOuterR) * 0.5
 		local outWidth = 2 * outerOuterR * math.tan(dTheta * 0.5) + 0.35
 		local outDepth = outerOuterR - outerInnerR
-		local outPos = center + radial * rMidOut + Vector3.new(0, 0.025, 0)
+		local outPos = center + radial * rMidOut + Vector3.new(0, outHeight * 0.5, 0)
 		makePart({
 			Name = (if isBlue then "Blue" else "Red") .. "FloorTrack_" .. tostring(i + 1),
-			Size = Vector3.new(outWidth, 0.05, outDepth),
+			Size = Vector3.new(outWidth, outHeight, outDepth),
 			CFrame = CFrame.fromMatrix(outPos, right, Vector3.yAxis, -radial),
 			Color = if isBlue then cfg.BlueFloorTint else cfg.RedFloorTint,
 			Material = Enum.Material.Fabric,
 			Parent = floorFolder,
 		})
 
+		-- Team accent ring line between inner walkway and outer locker track
+		local trimHeight = 0.084 + parityStep
 		local trimWidth = 2 * outerInnerR * math.tan(dTheta * 0.5) + 0.25
-		local trimPos = center + radial * (outerInnerR - 0.30) + Vector3.new(0, 0.04, 0)
+		local trimPos = center + radial * (outerInnerR - 0.30) + Vector3.new(0, trimHeight * 0.5, 0)
 		makePart({
 			Name = (if isBlue then "Blue" else "Red") .. "FloorRingLine_" .. tostring(i + 1),
-			Size = Vector3.new(trimWidth, 0.06, 0.60),
+			Size = Vector3.new(trimWidth, trimHeight, 0.60),
 			CFrame = CFrame.fromMatrix(trimPos, right, Vector3.yAxis, -radial),
 			Color = if isBlue then cfg.BlueColor else cfg.RedColor,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = floorFolder,
 		})
-
-		local rMidIn = (innerInnerR + innerOuterR) * 0.5
-		local inWidth = 2 * innerOuterR * math.tan(dTheta * 0.5) + 0.35
-		local inDepth = innerOuterR - innerInnerR
-		local inPos = center + radial * rMidIn + Vector3.new(0, 0.015, 0)
-		makePart({
-			Name = "InnerWalkway_" .. tostring(i + 1),
-			Size = Vector3.new(inWidth, 0.03, inDepth),
-			CFrame = CFrame.fromMatrix(inPos, right, Vector3.yAxis, -radial),
-			Color = if i % 2 == 0 then Color3.fromRGB(130, 136, 146) else Color3.fromRGB(122, 128, 138),
-			Material = Enum.Material.Slate,
-			Parent = floorFolder,
-		})
 	end
 
+	-- North/South team-split floor divider cleanly above all radial rings
 	local daisR = cfg.CenterDaisRadius
 	local halfSpan = (radius - 1.2) - (daisR + 0.6)
 	local divCenterOffset = daisR + 0.6 + halfSpan * 0.5
+	local divHeight = 0.114
 	for _, zSign in { -1, 1 } do
 		makePart({
 			Name = if zSign < 0 then "CenterDividerNorth" else "CenterDividerSouth",
-			Size = Vector3.new(0.70, 0.08, halfSpan),
-			Position = center + Vector3.new(0, 0.045, zSign * divCenterOffset),
+			Size = Vector3.new(0.70, divHeight, halfSpan),
+			Position = center + Vector3.new(0, divHeight * 0.5, zSign * divCenterOffset),
 			Color = Color3.fromRGB(184, 190, 200),
 			Material = Enum.Material.SmoothPlastic,
 			Parent = floorFolder,
 		})
 	end
 
+	-- Stepped center dais cylinders with generous vertical separation
+	local rimHeight = 0.154
 	makePart({
 		Name = "CenterDaisRim",
 		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.14, (daisR + 0.8) * 2, (daisR + 0.8) * 2),
-		CFrame = CFrame.new(center.X, center.Y + 0.07, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
+		Size = Vector3.new(rimHeight, (daisR + 0.8) * 2, (daisR + 0.8) * 2),
+		CFrame = CFrame.new(center.X, center.Y + rimHeight * 0.5, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = Color3.fromRGB(154, 162, 174),
 		Material = Enum.Material.Slate,
 		Parent = floorFolder,
 	})
+
+	local padHeight = 0.210
 	makePart({
 		Name = "CenterDaisPad",
 		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.18, daisR * 2, daisR * 2),
-		CFrame = CFrame.new(center.X, center.Y + 0.09, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
+		Size = Vector3.new(padHeight, daisR * 2, daisR * 2),
+		CFrame = CFrame.new(center.X, center.Y + padHeight * 0.5, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = Color3.fromRGB(138, 144, 156),
 		Material = Enum.Material.Concrete,
 		Parent = floorFolder,
 	})
 
+	-- Red/Blue dais accent strips seated cleanly on top of CenterDaisPad
+	local stripHeight = 0.032
+	local stripCenterY = center.Y + padHeight + stripHeight * 0.5
 	makePart({
 		Name = "CenterDaisRedHalf",
-		Size = Vector3.new(0.45, 0.20, daisR * 1.92),
-		Position = center + Vector3.new(-0.35, 0.10, 0),
+		Size = Vector3.new(0.45, stripHeight, daisR * 1.92),
+		Position = Vector3.new(center.X - 0.35, stripCenterY, center.Z),
 		Color = cfg.RedColor,
 		Material = Enum.Material.SmoothPlastic,
 		Parent = floorFolder,
 	})
 	makePart({
 		Name = "CenterDaisBlueHalf",
-		Size = Vector3.new(0.45, 0.20, daisR * 1.92),
-		Position = center + Vector3.new(0.35, 0.10, 0),
+		Size = Vector3.new(0.45, stripHeight, daisR * 1.92),
+		Position = Vector3.new(center.X + 0.35, stripCenterY, center.Z),
 		Color = cfg.BlueColor,
 		Material = Enum.Material.SmoothPlastic,
 		Parent = floorFolder,
@@ -779,7 +804,7 @@ function LobbyBuilder.build(): LobbyRefs
 
 	LobbyPropsBuilder.build(root, center, radius, segments, redIndices, blueIndices)
 
-	local centerTablePos = center + Vector3.new(0, 0.18, 0)
+	local centerTablePos = center + Vector3.new(0, 0.21, 0)
 	local centerTable = LobbyCenterTable.build(root, centerTablePos)
 
 	local featureFrontZ = center.Z - radius + 3.4
