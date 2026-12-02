@@ -5,7 +5,7 @@
 --    each synced to its defending team and launching catches to the farthest
 --    teammate strictly capped at the halfway line (Z = 0)
 -- 3. Loads/saves per-player Coins, Owned cosmetics, and Equipped Loadout via
---    PlayerDataManager, wiring ShopAction & PlayerDataSync remotes
+--    PlayerDataManager, applying live zero-respawn 3D cosmetics via CharacterBuilder
 -- 4. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
 --    5s halftime stats/ratings screen, fulltime stats/ratings + Coin payouts)
 -- 5. Runs the 20Hz Goal Replay recorder + strike yardage + 3-phase speed curve
@@ -75,17 +75,6 @@ type PlayerCooldowns = {
 }
 
 local playerCooldowns: { [Player]: PlayerCooldowns } = {}
-local playerAppearances: { [Player]: CharacterBuilder.Appearance } = {}
-
-local function getOrRollAppearance(player: Player): CharacterBuilder.Appearance
-	local appearance = playerAppearances[player]
-	if not appearance then
-		appearance = CharacterBuilder.pickRandomAppearance()
-		playerAppearances[player] = appearance
-		player:SetAttribute("HairStyle", appearance.HairStyle)
-	end
-	return appearance
-end
 
 local function getCooldowns(player: Player): PlayerCooldowns
 	local cd = playerCooldowns[player]
@@ -115,32 +104,14 @@ local function resetAllCooldowns()
 	end
 end
 
-local JERSEY_PART_NAMES: { [string]: boolean } = {
-	JerseyChestUpper = true,
-	JerseyShoulderL = true,
-	JerseyShoulderR = true,
-	JerseyTorsoMid = true,
-	JerseyWaistHem = true,
-	SleeveL = true,
-	SleeveR = true,
-}
-
-local function applyTeamKitToRig(rig: Model?, teamSide: string)
-	if not rig or not rig.Parent then
+local function refreshPlayerRigAppearance(player: Player)
+	local char = player.Character
+	if not char or not char.Parent then
 		return
 	end
-	local lCfg = Config.Lobby
-	local jerseyColor = if teamSide == "Red"
-		then lCfg.RedColor
-		elseif teamSide == "Blue" then lCfg.BlueColor
-		else Color3.fromRGB(132, 142, 158)
-
-	for _, desc in rig:GetDescendants() do
-		if desc:IsA("BasePart") and JERSEY_PART_NAMES[desc.Name] then
-			desc.Color = jerseyColor
-		end
-	end
-	rig:SetAttribute("TeamSide", teamSide)
+	local st = matchManager:ensurePlayer(player)
+	local profile = playerDataManager:getProfile(player)
+	CharacterBuilder.applyLoadout(char, profile.Loadout, st.Team)
 end
 
 local function isPlayerInLobby(player: Player): boolean
@@ -380,17 +351,15 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 		player.Character:Destroy()
 	end
 
-	playerDataManager:loadPlayer(player)
+	local profile = playerDataManager:loadPlayer(player)
 	local st = matchManager:ensurePlayer(player)
 	resetPlayerCooldowns(player)
-	local appearance = getOrRollAppearance(player)
 	local idx = slotIndex or #Players:GetPlayers()
 	local spawnCF = if st.Team == "Red" or st.Team == "Blue"
 		then getPitchSpawnCF(player, st.Team)
 		else getLobbySpawnCF(idx)
 
-	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player", appearance)
-	applyTeamKitToRig(rig, st.Team)
+	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player", profile.Loadout, st.Team)
 	rig.Parent = workspace
 	player.Character = rig
 
@@ -423,7 +392,7 @@ local function enterMatchOnTeam(player: Player, teamSide: string)
 		return
 	end
 
-	applyTeamKitToRig(char, teamSide)
+	refreshPlayerRigAppearance(player)
 	pivotRigTo(char, spawnCF, teamSide)
 	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(spawnCF))
 
@@ -449,7 +418,7 @@ local function exitMatchToLobby(player: Player)
 		return
 	end
 
-	applyTeamKitToRig(char, "Lobby")
+	refreshPlayerRigAppearance(player)
 	pivotRigTo(char, lobbyCF, "Lobby")
 	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(lobbyCF))
 	MatchStateRemote:FireClient(player, "HideOverlay", {})
@@ -481,11 +450,20 @@ ShopActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any,
 	if actionName == "RequestSync" then
 		playerDataManager:syncToClient(player)
 	elseif actionName == "BuyItem" and typeof(payload) == "string" then
-		playerDataManager:buyItem(player, payload)
+		local ok = playerDataManager:buyItem(player, payload)
+		if ok then
+			refreshPlayerRigAppearance(player)
+		end
 	elseif actionName == "EquipItem" and typeof(payload) == "string" then
-		playerDataManager:equipItem(player, payload)
+		local ok = playerDataManager:equipItem(player, payload)
+		if ok then
+			refreshPlayerRigAppearance(player)
+		end
 	elseif actionName == "SetJerseyNumber" and typeof(payload) == "number" then
-		playerDataManager:setJerseyNumber(player, payload)
+		local ok = playerDataManager:setJerseyNumber(player, payload)
+		if ok then
+			refreshPlayerRigAppearance(player)
+		end
 	end
 end)
 
@@ -511,7 +489,6 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	end
 	activeSlides[player] = nil
 	playerCooldowns[player] = nil
-	playerAppearances[player] = nil
 	playerDataManager:unloadPlayer(player)
 	matchManager:removePlayer(player)
 	task.defer(function()

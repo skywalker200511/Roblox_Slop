@@ -1,6 +1,7 @@
 --!strict
 -- Server-side Player Economy & Cosmetics Persistence Manager:
 -- - Stores Coins, Owned cosmetics, and Equipped Loadout per player
+-- - Rolls a random free starter hairstyle & hair color for brand-new profiles
 -- - Uses DataStoreService with safe pcall fallback for offline/Studio playtests
 -- - Authoritatively validates purchases, equip requests, and 1–99 jersey numbers
 -- - Syncs Coins attribute and full data snapshot to the owning client
@@ -21,6 +22,17 @@ export type PlayerProfile = {
 }
 
 local STORE_NAME = "ArcadeFootball_PlayerData_v1"
+
+local FREE_STARTER_HAIRS = { "hair_buzzcut", "hair_fade", "hair_bald", "hair_curlytop" }
+local FREE_STARTER_HAIR_COLORS = {
+	"hcol_black",
+	"hcol_espresso",
+	"hcol_chestnut",
+	"hcol_warm_brown",
+	"hcol_dirty_blonde",
+	"hcol_auburn",
+}
+local rng = Random.new()
 
 function PlayerDataManager.new(dataSyncRemote: RemoteEvent)
 	local self = setmetatable({}, PlayerDataManager)
@@ -46,10 +58,14 @@ function PlayerDataManager:_makeDefaultProfile(): PlayerProfile
 		end
 	end
 
+	local loadout = CosmeticsConfig.cloneDefaultLoadout()
+	loadout.HairStyle = FREE_STARTER_HAIRS[rng:NextInteger(1, #FREE_STARTER_HAIRS)]
+	loadout.HairColor = FREE_STARTER_HAIR_COLORS[rng:NextInteger(1, #FREE_STARTER_HAIR_COLORS)]
+
 	return {
 		Coins = 0,
 		Owned = owned,
-		Loadout = CosmeticsConfig.cloneDefaultLoadout(),
+		Loadout = loadout,
 		Dirty = false,
 	}
 end

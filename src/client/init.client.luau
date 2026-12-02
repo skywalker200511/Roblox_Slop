@@ -8,6 +8,7 @@
 -- - Balances indoor lighting in the lobby so grey Concrete/Slate/Wood textures
 --   read naturally under the ceiling downlights (neither dim nor washed out),
 --   and restores full stadium daylight when on the pitch
+-- - Toggles Legendary Boot Trails/Particles cleanly while sprinting/moving fast
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
 --   and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
 
@@ -112,6 +113,34 @@ local function syncEnvironmentLighting()
 	end
 end
 
+-- Enables Legendary boot trails & turf spark particles while moving fast / sprinting
+local function syncLegendaryBootVFX()
+	for _, player in Players:GetPlayers() do
+		local char = player.Character
+		if not char or not char.Parent then
+			continue
+		end
+		local speed = (char:GetAttribute("MoveSpeed") :: number?) or 0
+		local isSprinting = (char:GetAttribute("IsSprinting") :: boolean?) == true
+		local showTrail = isSprinting or speed >= 10.5
+
+		for _, legName in { "LeftLowerLeg", "RightLowerLeg" } do
+			local leg = char:FindFirstChild(legName)
+			if leg then
+				for _, desc in leg:GetDescendants() do
+					if desc:GetAttribute("LegendaryBootVFX") == true then
+						if desc:IsA("Trail") or desc:IsA("ParticleEmitter") then
+							if desc.Enabled ~= showTrail then
+								desc.Enabled = showTrail
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
 local rigAnimators: { [Model]: any } = {}
 
 local function ensureAnimator(model: Model?): any
@@ -191,6 +220,7 @@ end
 syncTrackedRigs()
 syncEnvironmentLighting()
 local lastRigScan = os.clock()
+local lastVfxScan = os.clock()
 
 remotes.ScoreUpdate.OnClientEvent:Connect(function(
 	redScore: number,
@@ -244,6 +274,11 @@ RunService.RenderStepped:Connect(function(dt: number)
 	if (now - lastRigScan) >= 0.5 then
 		lastRigScan = now
 		syncTrackedRigs()
+	end
+
+	if (now - lastVfxScan) >= 0.08 then
+		lastVfxScan = now
+		syncLegendaryBootVFX()
 	end
 
 	syncEnvironmentLighting()

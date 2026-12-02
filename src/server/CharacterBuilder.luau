@@ -1,11 +1,18 @@
 --!strict
 -- Builds a coherent, lean ~6.8-stud athletic footballer rig with securely
--- seated shoulder, hip, elbow, knee, and neck joints, PBR Fabric jerseys,
--- Leather boots/gloves, high-res 512x512 jersey numbers, and sculpted
--- per-player procedural hairstyles (Mohawk, Fade, Braids, Bald, CurlyTop,
--- BuzzCut, Spiky, Afro) with randomized natural/footballer hair colors.
+-- seated shoulder, hip, elbow, knee, and neck joints plus live, zero-respawn
+-- 3D cosmetic rendering via CharacterBuilder.applyLoadout():
+-- - 8 Skin tones & 6 Facial Hair styles
+-- - 17 Sculpted Hairstyles (including Legendary Ember/Frost/Solar VFX) & 10 Hair Colors
+-- - Live 1–99 Jersey Numbers, 5 Sleeve/Collar fits, 3 Sock fits
+-- - 12 Boot Colors × 13 Boot Patterns (including Legendary sprint trails)
+-- - 17 Head, Arm, Neck & Leg Accessories (including Legendary glints/auras)
 
 local PhysicsService = game:GetService("PhysicsService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Config = require(ReplicatedStorage.Shared.Config)
+local CosmeticsConfig = require(ReplicatedStorage.Shared.CosmeticsConfig)
 
 local CharacterBuilder = {}
 
@@ -26,46 +33,43 @@ export type Appearance = {
 	HairColor: Color3,
 }
 
-CharacterBuilder.HAIR_STYLES = {
-	"Mohawk",
-	"Fade",
-	"Braids",
-	"Bald",
-	"CurlyTop",
-	"BuzzCut",
-	"Spiky",
-	"Afro",
+local GK_HAIR_STYLES = {
+	"hair_buzzcut",
+	"hair_fade",
+	"hair_bald",
+	"hair_curlytop",
+	"hair_spiky",
+	"hair_slickback",
+	"hair_mohawk",
+	"hair_braids",
 }
 
-CharacterBuilder.HAIR_COLORS = {
-	Color3.fromRGB(24, 22, 22), -- Jet black
-	Color3.fromRGB(46, 34, 26), -- Dark espresso
-	Color3.fromRGB(78, 52, 34), -- Chestnut brown
-	Color3.fromRGB(112, 78, 48), -- Warm medium brown
-	Color3.fromRGB(172, 136, 78), -- Dirty blonde
-	Color3.fromRGB(218, 194, 128), -- Bleached footballer blonde
-	Color3.fromRGB(122, 54, 34), -- Auburn
+local GK_HAIR_COLORS = {
+	Color3.fromRGB(24, 22, 22),
+	Color3.fromRGB(46, 34, 26),
+	Color3.fromRGB(78, 52, 34),
+	Color3.fromRGB(112, 78, 48),
+	Color3.fromRGB(172, 136, 78),
+	Color3.fromRGB(122, 54, 34),
 }
 
 local hairRng = Random.new()
 
 function CharacterBuilder.pickRandomAppearance(): Appearance
-	local styles = CharacterBuilder.HAIR_STYLES
-	local colors = CharacterBuilder.HAIR_COLORS
 	return {
-		HairStyle = styles[hairRng:NextInteger(1, #styles)],
-		HairColor = colors[hairRng:NextInteger(1, #colors)],
+		HairStyle = GK_HAIR_STYLES[hairRng:NextInteger(1, #GK_HAIR_STYLES)],
+		HairColor = GK_HAIR_COLORS[hairRng:NextInteger(1, #GK_HAIR_COLORS)],
 	}
 end
 
 local PLAYER_KIT: KitColors = {
-	Jersey = Color3.fromRGB(98, 158, 224), -- Soft light sky-blue matching Config.Lobby.BlueColor
+	Jersey = Color3.fromRGB(98, 158, 224),
 	JerseyAccent = Color3.fromRGB(246, 248, 255),
 	Shorts = Color3.fromRGB(24, 34, 54),
 	Socks = Color3.fromRGB(246, 248, 255),
 	Skin = Color3.fromRGB(218, 174, 138),
 	Hair = Color3.fromRGB(34, 28, 24),
-	Boots = Color3.fromRGB(245, 118, 28),
+	Boots = Color3.fromRGB(232, 236, 242),
 	Gloves = nil,
 	NumberText = "10",
 }
@@ -135,7 +139,8 @@ local function weldVisual(
 	color: Color3,
 	shape: Enum.PartType?,
 	meshType: Enum.MeshType?,
-	material: Enum.Material?
+	material: Enum.Material?,
+	isDynamic: boolean?
 ): Part
 	local p = Instance.new("Part")
 	p.Name = name
@@ -148,6 +153,9 @@ local function weldVisual(
 	p.CanTouch = false
 	p.Massless = true
 	p.CollisionGroup = "Character"
+	if isDynamic then
+		p:SetAttribute("CosmeticDynamic", true)
+	end
 	if shape then
 		p.Shape = shape
 	elseif meshType then
@@ -176,33 +184,126 @@ local function createMotor(name: string, part0: BasePart, part1: BasePart, c0: C
 	return m
 end
 
+local function makeDynamicAttachment(parent: BasePart, name: string, pos: Vector3): Attachment
+	local att = Instance.new("Attachment")
+	att.Name = name
+	att.Position = pos
+	att:SetAttribute("CosmeticDynamic", true)
+	att.Parent = parent
+	return att
+end
+
+local function addLegendaryHairVFX(head: BasePart, vfxKind: string)
+	local att = makeDynamicAttachment(head, "LegendaryHairVFX", Vector3.new(0, 0.58, 0.04))
+	local pe = Instance.new("ParticleEmitter")
+	pe.Name = "HairVFXEmitter"
+	pe:SetAttribute("CosmeticDynamic", true)
+	pe.LightInfluence = 0.25
+	pe.LockedToPart = false
+
+	if vfxKind == "HairEmber" then
+		pe.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 186, 68)),
+			ColorSequenceKeypoint.new(0.6, Color3.fromRGB(232, 92, 42)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(160, 48, 30)),
+		})
+		pe.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.14),
+			NumberSequenceKeypoint.new(1, 0.02),
+		})
+		pe.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.2),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		pe.Lifetime = NumberRange.new(0.45, 0.85)
+		pe.Rate = 10
+		pe.Speed = NumberRange.new(1.0, 2.2)
+		pe.SpreadAngle = Vector2.new(28, 28)
+		pe.Acceleration = Vector3.new(0, 2.8, 0)
+		pe.LightEmission = 0.45
+	elseif vfxKind == "HairFrost" then
+		pe.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(204, 238, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(122, 194, 242)),
+		})
+		pe.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.24),
+			NumberSequenceKeypoint.new(1, 0.08),
+		})
+		pe.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.45),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		pe.Lifetime = NumberRange.new(0.55, 1.0)
+		pe.Rate = 8
+		pe.Speed = NumberRange.new(0.5, 1.3)
+		pe.SpreadAngle = Vector2.new(55, 55)
+		pe.Acceleration = Vector3.new(0, -0.6, 0)
+		pe.LightEmission = 0.25
+	else -- HairSolar
+		pe.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 232, 140)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(232, 178, 52)),
+		})
+		pe.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.16),
+			NumberSequenceKeypoint.new(1, 0.03),
+		})
+		pe.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.25),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		pe.Lifetime = NumberRange.new(0.5, 0.95)
+		pe.Rate = 9
+		pe.Speed = NumberRange.new(0.8, 1.8)
+		pe.SpreadAngle = Vector2.new(40, 40)
+		pe.Acceleration = Vector3.new(0, 1.6, 0)
+		pe.LightEmission = 0.40
+	end
+
+	pe.Parent = att
+end
+
 -- Sculpted procedural hairstyles anchored cleanly to the (1.10 x 1.20 x 1.12)
 -- ellipsoid head, keeping the face & eyes (-Z, Y=0.06) completely unobstructed.
-local function buildHairStyle(head: BasePart, style: string, hairColor: Color3, skinColor: Color3)
-	-- Subtle eyebrows matched to hair color so every style (including Bald) reads expressively
+local function buildHairStyle(head: BasePart, styleId: string, hairColor: Color3, skinColor: Color3, isDynamic: boolean)
 	local browColor = hairColor:Lerp(Color3.fromRGB(28, 24, 22), 0.35)
-	weldVisual(head, "LeftBrow", Vector3.new(0.20, 0.055, 0.08), CFrame.new(-0.23, 0.205, -0.495) * CFrame.Angles(0, math.rad(14), math.rad(-5)), browColor)
-	weldVisual(head, "RightBrow", Vector3.new(0.20, 0.055, 0.08), CFrame.new(0.23, 0.205, -0.495) * CFrame.Angles(0, math.rad(-14), math.rad(5)), browColor)
+	weldVisual(head, "LeftBrow", Vector3.new(0.20, 0.055, 0.08), CFrame.new(-0.23, 0.205, -0.495) * CFrame.Angles(0, math.rad(14), math.rad(-5)), browColor, nil, nil, nil, isDynamic)
+	weldVisual(head, "RightBrow", Vector3.new(0.20, 0.055, 0.08), CFrame.new(0.23, 0.205, -0.495) * CFrame.Angles(0, math.rad(-14), math.rad(5)), browColor, nil, nil, nil, isDynamic)
 
-	if style == "Bald" then
+	if styleId == "hair_bald" or styleId == "Bald" then
 		return
 	end
 
 	local fadeColor = hairColor:Lerp(skinColor, 0.42)
-	local bandColor = Color3.fromRGB(214, 178, 68)
+	local goldColor = Color3.fromRGB(218, 178, 62)
 
-	if style == "BuzzCut" then
-		weldVisual(head, "HairBuzzCrown", Vector3.new(1.12, 0.80, 1.06), CFrame.new(0, 0.23, 0.07), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
-		weldVisual(head, "HairBuzzBack", Vector3.new(0.98, 0.72, 0.70), CFrame.new(0, -0.02, 0.25), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
-	elseif style == "Fade" then
-		-- Skin-blended tapered lower crown + crisp fuller top crop
-		weldVisual(head, "HairFadeLower", Vector3.new(1.10, 0.66, 1.04), CFrame.new(0, 0.27, 0.08), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
-		weldVisual(head, "HairFadeTop", Vector3.new(0.92, 0.42, 0.96), CFrame.new(0, 0.50, -0.02) * CFrame.Angles(math.rad(6), 0, 0), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
-		weldVisual(head, "HairFadeFront", Vector3.new(0.76, 0.24, 0.42), CFrame.new(0, 0.56, -0.33) * CFrame.Angles(math.rad(16), 0, 0), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
-		weldVisual(head, "HairFadeBack", Vector3.new(0.86, 0.44, 0.54), CFrame.new(0, 0.34, 0.30), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
-	elseif style == "Mohawk" then
-		-- Tapered central crest running cleanly from forehead over the crown down to the nape
-		weldVisual(head, "HairMohawkBase", Vector3.new(0.32, 0.72, 1.08), CFrame.new(0, 0.28, 0.06), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+	if styleId == "hair_buzzcut" or styleId == "BuzzCut" then
+		weldVisual(head, "HairBuzzCrown", Vector3.new(1.12, 0.80, 1.06), CFrame.new(0, 0.23, 0.07), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairBuzzBack", Vector3.new(0.98, 0.72, 0.70), CFrame.new(0, -0.02, 0.25), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+	elseif styleId == "hair_fade" or styleId == "Fade" or styleId == "hair_frosted_fade" then
+		local isFrosted = (styleId == "hair_frosted_fade")
+		local tipColor = if isFrosted then Color3.fromRGB(224, 206, 152) else hairColor
+		weldVisual(head, "HairFadeLower", Vector3.new(1.10, 0.66, 1.04), CFrame.new(0, 0.27, 0.08), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairFadeTop", Vector3.new(0.92, 0.42, 0.96), CFrame.new(0, 0.50, -0.02) * CFrame.Angles(math.rad(6), 0, 0), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairFadeFront", Vector3.new(0.76, 0.24, 0.42), CFrame.new(0, 0.56, -0.33) * CFrame.Angles(math.rad(16), 0, 0), tipColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairFadeBack", Vector3.new(0.86, 0.44, 0.54), CFrame.new(0, 0.34, 0.30), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		if isFrosted then
+			local tips = {
+				Vector3.new(-0.22, 0.64, -0.14),
+				Vector3.new(0.0, 0.68, -0.08),
+				Vector3.new(0.22, 0.64, -0.14),
+				Vector3.new(-0.14, 0.64, 0.14),
+				Vector3.new(0.14, 0.64, 0.14),
+			}
+			for idx, pos in tips do
+				weldVisual(head, "HairFrostTip_" .. tostring(idx), Vector3.new(0.26, 0.22, 0.26), CFrame.new(pos), tipColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+			end
+		end
+	elseif styleId == "hair_mohawk" or styleId == "Mohawk" or styleId == "hair_ember_mohawk" then
+		local isEmber = (styleId == "hair_ember_mohawk")
+		local tipCol = if isEmber then Color3.fromRGB(236, 112, 52) else hairColor
+		weldVisual(head, "HairMohawkBase", Vector3.new(0.32, 0.72, 1.08), CFrame.new(0, 0.28, 0.06), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 		local segments = {
 			{ Size = Vector3.new(0.24, 0.44, 0.32), Pos = Vector3.new(0, 0.64, -0.30), Pitch = -22 },
 			{ Size = Vector3.new(0.26, 0.52, 0.34), Pos = Vector3.new(0, 0.72, -0.08), Pitch = -8 },
@@ -217,20 +318,23 @@ local function buildHairStyle(head: BasePart, style: string, hairColor: Color3, 
 				"HairMohawkFin_" .. tostring(idx),
 				seg.Size,
 				CFrame.new(seg.Pos) * CFrame.Angles(math.rad(seg.Pitch), 0, 0),
-				hairColor,
+				if isEmber and idx <= 4 then hairColor:Lerp(tipCol, 0.55) else hairColor,
 				nil,
 				Enum.MeshType.Head,
-				Enum.Material.Fabric
+				Enum.Material.Fabric,
+				isDynamic
 			)
 		end
-	elseif style == "Braids" then
-		-- Snug scalp base + 5 top-to-back cornrow braids + 2 side braids with end bands
-		weldVisual(head, "HairBraidBase", Vector3.new(1.12, 0.74, 1.06), CFrame.new(0, 0.24, 0.06), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		if isEmber then
+			addLegendaryHairVFX(head, "HairEmber")
+		end
+	elseif styleId == "hair_braids" or styleId == "Braids" or styleId == "hair_gold_braids" then
+		local isGoldCuff = (styleId == "hair_gold_braids")
+		weldVisual(head, "HairBraidBase", Vector3.new(1.12, 0.74, 1.06), CFrame.new(0, 0.24, 0.06), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 
 		local topLanes = { -0.34, -0.17, 0.0, 0.17, 0.34 }
 		for idx, xOff in topLanes do
 			local dropY = 0.06 * (1 - math.abs(xOff) / 0.42)
-			-- Top cornrow ridge sweeping back over the crown
 			weldVisual(
 				head,
 				"HairCornrow_" .. tostring(idx),
@@ -239,9 +343,9 @@ local function buildHairStyle(head: BasePart, style: string, hairColor: Color3, 
 				hairColor,
 				nil,
 				Enum.MeshType.Head,
-				Enum.Material.Fabric
+				Enum.Material.Fabric,
+				isDynamic
 			)
-			-- Hanging braid tail down the back of the head (clears collar cleanly)
 			local tailZ = 0.56 - math.abs(xOff) * 0.24
 			local tailY = -0.02 - (idx % 2) * 0.05
 			weldVisual(
@@ -252,19 +356,33 @@ local function buildHairStyle(head: BasePart, style: string, hairColor: Color3, 
 				hairColor,
 				nil,
 				Enum.MeshType.Head,
-				Enum.Material.Fabric
+				Enum.Material.Fabric,
+				isDynamic
 			)
-			-- Subtle gold tie band near the tip of each braid
 			weldVisual(
 				head,
 				"HairBraidBand_" .. tostring(idx),
-				Vector3.new(0.16, 0.06, 0.16),
+				Vector3.new(0.16, if isGoldCuff then 0.10 else 0.06, 0.16),
 				CFrame.new(xOff * 1.16, tailY - 0.30, tailZ + 0.08) * CFrame.Angles(math.rad(14), 0, math.rad(xOff * 24)),
-				bandColor,
+				goldColor,
 				nil,
 				Enum.MeshType.Head,
-				Enum.Material.SmoothPlastic
+				if isGoldCuff then Enum.Material.Metal else Enum.Material.SmoothPlastic,
+				isDynamic
 			)
+			if isGoldCuff then
+				weldVisual(
+					head,
+					"HairBraidMidCuff_" .. tostring(idx),
+					Vector3.new(0.17, 0.09, 0.17),
+					CFrame.new(xOff * 1.11, tailY + 0.04, tailZ + 0.02) * CFrame.Angles(math.rad(14), 0, math.rad(xOff * 24)),
+					goldColor,
+					nil,
+					Enum.MeshType.Head,
+					Enum.Material.Metal,
+					isDynamic
+				)
+			end
 		end
 
 		for _, side in { -1, 1 } do
@@ -276,12 +394,77 @@ local function buildHairStyle(head: BasePart, style: string, hairColor: Color3, 
 				hairColor,
 				nil,
 				Enum.MeshType.Head,
-				Enum.Material.Fabric
+				Enum.Material.Fabric,
+				isDynamic
 			)
 		end
-	elseif style == "CurlyTop" then
-		-- Tapered fade sides + fluffy sculpted cluster of curls on top & browline
-		weldVisual(head, "HairCurlyFade", Vector3.new(1.09, 0.64, 1.04), CFrame.new(0, 0.26, 0.08), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+	elseif styleId == "hair_dreadlocks" or styleId == "hair_frost_locs" then
+		local isFrost = (styleId == "hair_frost_locs")
+		local locTipColor = if isFrost then Color3.fromRGB(164, 218, 246) else hairColor:Lerp(Color3.fromRGB(168, 128, 84), 0.25)
+		weldVisual(head, "HairLocsBase", Vector3.new(1.16, 0.78, 1.12), CFrame.new(0, 0.28, 0.06), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+
+		local locRing = {
+			{ x = -0.48, z = -0.10, ry = 18, rz = 16, len = 0.72 },
+			{ x = 0.48, z = -0.10, ry = -18, rz = -16, len = 0.72 },
+			{ x = -0.52, z = 0.18, ry = 14, rz = 14, len = 0.84 },
+			{ x = 0.52, z = 0.18, ry = -14, rz = -14, len = 0.84 },
+			{ x = -0.36, z = 0.46, ry = 16, rz = 8, len = 0.90 },
+			{ x = 0.36, z = 0.46, ry = -16, rz = -8, len = 0.90 },
+			{ x = -0.14, z = 0.56, ry = 18, rz = 3, len = 0.94 },
+			{ x = 0.14, z = 0.56, ry = -18, rz = -3, len = 0.94 },
+			{ x = 0.00, z = 0.58, ry = 18, rz = 0, len = 0.96 },
+		}
+		for idx, loc in locRing do
+			local cf = CFrame.new(loc.x, 0.08, loc.z) * CFrame.Angles(math.rad(16), 0, math.rad(loc.rz))
+			weldVisual(head, "HairLoc_" .. tostring(idx), Vector3.new(0.20, loc.len, 0.20), cf, hairColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, isDynamic)
+			if isFrost then
+				weldVisual(head, "HairLocTip_" .. tostring(idx), Vector3.new(0.21, 0.22, 0.21), cf * CFrame.new(0, -loc.len * 0.36, 0), locTipColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, isDynamic)
+			end
+		end
+		-- Crown locs draping from the top
+		for i = -2, 2 do
+			weldVisual(
+				head,
+				"HairLocCrown_" .. tostring(i + 3),
+				Vector3.new(0.22, 0.64, 0.22),
+				CFrame.new(i * 0.19, 0.58, 0.02) * CFrame.Angles(math.rad(72), 0, math.rad(-i * 12)),
+				if isFrost and (i == 0 or math.abs(i) == 2) then locTipColor else hairColor,
+				nil,
+				Enum.MeshType.Head,
+				Enum.Material.Fabric,
+				isDynamic
+			)
+		end
+		if isFrost then
+			addLegendaryHairVFX(head, "HairFrost")
+		end
+	elseif styleId == "hair_slickback" or styleId == "hair_solar_flow" then
+		local isSolar = (styleId == "hair_solar_flow")
+		local flowColor = if isSolar then hairColor:Lerp(Color3.fromRGB(232, 186, 68), 0.35) else hairColor
+		weldVisual(head, "HairFlowBase", Vector3.new(1.13, 0.74, 1.08), CFrame.new(0, 0.26, 0.08), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairFlowSweepTop", Vector3.new(1.00, 0.38, 1.06), CFrame.new(0, 0.52, 0.08) * CFrame.Angles(math.rad(-14), 0, 0), flowColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairFlowBack", Vector3.new(1.04, 0.66, 0.72), CFrame.new(0, 0.18, 0.34) * CFrame.Angles(math.rad(14), 0, 0), flowColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		for _, side in { -1, 1 } do
+			weldVisual(head, if side < 0 then "HairFlowSideL" else "HairFlowSideR", Vector3.new(0.26, 0.42, 0.74), CFrame.new(side * 0.48, 0.34, 0.14) * CFrame.Angles(math.rad(-12), math.rad(side * -10), 0), flowColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		end
+		if isSolar then
+			weldVisual(head, "HairSolarCrownAccent", Vector3.new(0.96, 0.10, 0.98), CFrame.new(0, 0.56, 0.04), goldColor, nil, Enum.MeshType.Sphere, Enum.Material.Metal, isDynamic)
+			addLegendaryHairVFX(head, "HairSolar")
+		end
+	elseif styleId == "hair_mullet" then
+		-- Tapered temples + textured crown + longer sculpted nape/mullet back
+		weldVisual(head, "HairMulletFade", Vector3.new(1.08, 0.62, 1.00), CFrame.new(0, 0.28, 0.06), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairMulletTop", Vector3.new(0.92, 0.42, 0.96), CFrame.new(0, 0.52, -0.02), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairMulletBackUpper", Vector3.new(0.96, 0.64, 0.54), CFrame.new(0, 0.22, 0.40), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairMulletBackTail", Vector3.new(0.86, 0.62, 0.42), CFrame.new(0, -0.14, 0.48) * CFrame.Angles(math.rad(14), 0, 0), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+	elseif styleId == "hair_manbun" then
+		-- Pulled-back sleek crown + tapered fade sides + tied top knot bun
+		weldVisual(head, "HairBunFade", Vector3.new(1.08, 0.62, 1.02), CFrame.new(0, 0.26, 0.08), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairBunCrown", Vector3.new(1.04, 0.46, 1.02), CFrame.new(0, 0.46, 0.06) * CFrame.Angles(math.rad(-8), 0, 0), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairBunTie", Vector3.new(0.32, 0.14, 0.32), CFrame.new(0, 0.68, 0.28) * CFrame.Angles(math.rad(24), 0, 0), Color3.fromRGB(36, 40, 48), nil, Enum.MeshType.Head, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairBunKnot", Vector3.new(0.46, 0.42, 0.46), CFrame.new(0, 0.80, 0.34), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+	elseif styleId == "hair_curlytop" or styleId == "CurlyTop" then
+		weldVisual(head, "HairCurlyFade", Vector3.new(1.09, 0.64, 1.04), CFrame.new(0, 0.26, 0.08), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 		local curls = {
 			{ Size = Vector3.new(0.46, 0.40, 0.44), Pos = Vector3.new(0.00, 0.66, -0.04) },
 			{ Size = Vector3.new(0.42, 0.36, 0.42), Pos = Vector3.new(-0.26, 0.60, -0.18) },
@@ -296,12 +479,11 @@ local function buildHairStyle(head: BasePart, style: string, hairColor: Color3, 
 			{ Size = Vector3.new(0.32, 0.28, 0.32), Pos = Vector3.new(0.18, 0.50, -0.38) },
 		}
 		for idx, c in curls do
-			weldVisual(head, "HairCurl_" .. tostring(idx), c.Size, CFrame.new(c.Pos), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+			weldVisual(head, "HairCurl_" .. tostring(idx), c.Size, CFrame.new(c.Pos), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 		end
-	elseif style == "Spiky" then
-		-- Snug base cap + dynamic swept-up arcade footballer spikes
-		weldVisual(head, "HairSpikyBase", Vector3.new(1.12, 0.74, 1.06), CFrame.new(0, 0.24, 0.07), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
-		weldVisual(head, "HairSpikyBack", Vector3.new(0.98, 0.66, 0.68), CFrame.new(0, 0.02, 0.26), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+	elseif styleId == "hair_spiky" or styleId == "Spiky" then
+		weldVisual(head, "HairSpikyBase", Vector3.new(1.12, 0.74, 1.06), CFrame.new(0, 0.24, 0.07), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
+		weldVisual(head, "HairSpikyBack", Vector3.new(0.98, 0.66, 0.68), CFrame.new(0, 0.02, 0.26), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 		local spikes = {
 			{ Size = Vector3.new(0.24, 0.46, 0.24), Pos = Vector3.new(0.00, 0.68, -0.26), Rot = Vector3.new(-28, 0, 0) },
 			{ Size = Vector3.new(0.22, 0.42, 0.22), Pos = Vector3.new(-0.26, 0.62, -0.20), Rot = Vector3.new(-24, 0, 22) },
@@ -320,12 +502,12 @@ local function buildHairStyle(head: BasePart, style: string, hairColor: Color3, 
 				hairColor,
 				nil,
 				Enum.MeshType.Head,
-				Enum.Material.Fabric
+				Enum.Material.Fabric,
+				isDynamic
 			)
 		end
-	elseif style == "Afro" then
-		-- Textured compact athletic afro framing the crown, sides, and back (face clear)
-		weldVisual(head, "HairAfroMain", Vector3.new(1.42, 1.04, 1.34), CFrame.new(0, 0.40, 0.12), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+	elseif styleId == "hair_afro" or styleId == "Afro" then
+		weldVisual(head, "HairAfroMain", Vector3.new(1.42, 1.04, 1.34), CFrame.new(0, 0.40, 0.12), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 		local puffs = {
 			{ Size = Vector3.new(0.66, 0.58, 0.64), Pos = Vector3.new(-0.46, 0.46, 0.06) },
 			{ Size = Vector3.new(0.66, 0.58, 0.64), Pos = Vector3.new(0.46, 0.46, 0.06) },
@@ -335,12 +517,610 @@ local function buildHairStyle(head: BasePart, style: string, hairColor: Color3, 
 			{ Size = Vector3.new(0.58, 0.52, 0.54), Pos = Vector3.new(0.34, 0.28, 0.36) },
 		}
 		for idx, pf in puffs do
-			weldVisual(head, "HairAfroPuff_" .. tostring(idx), pf.Size, CFrame.new(pf.Pos), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+			weldVisual(head, "HairAfroPuff_" .. tostring(idx), pf.Size, CFrame.new(pf.Pos), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 		end
 	else
-		-- Clean default fallback crop
-		weldVisual(head, "HairDefaultCrop", Vector3.new(1.12, 0.78, 1.06), CFrame.new(0, 0.25, 0.07), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric)
+		weldVisual(head, "HairDefaultCrop", Vector3.new(1.12, 0.78, 1.06), CFrame.new(0, 0.25, 0.07), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 	end
+end
+
+local function buildFacialHair(head: BasePart, facialId: string, hairColor: Color3, skinColor: Color3)
+	if facialId == "facial_clean" then
+		return
+	end
+	local beardColor = hairColor:Lerp(Color3.fromRGB(24, 20, 18), 0.18)
+	local stubbleColor = hairColor:Lerp(skinColor, 0.52)
+
+	if facialId == "facial_stubble" then
+		weldVisual(head, "FacialStubbleJaw", Vector3.new(0.96, 0.44, 0.88), CFrame.new(0, -0.34, -0.14), stubbleColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, true)
+	elseif facialId == "facial_mustache" then
+		weldVisual(head, "FacialMustacheL", Vector3.new(0.24, 0.09, 0.12), CFrame.new(-0.10, -0.16, -0.52) * CFrame.Angles(0, math.rad(14), math.rad(-10)), beardColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, true)
+		weldVisual(head, "FacialMustacheR", Vector3.new(0.24, 0.09, 0.12), CFrame.new(0.10, -0.16, -0.52) * CFrame.Angles(0, math.rad(-14), math.rad(10)), beardColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, true)
+	elseif facialId == "facial_goatee" then
+		weldVisual(head, "FacialGoateeStache", Vector3.new(0.36, 0.09, 0.12), CFrame.new(0, -0.16, -0.52), beardColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, true)
+		weldVisual(head, "FacialGoateeChin", Vector3.new(0.36, 0.30, 0.28), CFrame.new(0, -0.39, -0.40), beardColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, true)
+	elseif facialId == "facial_short_beard" then
+		weldVisual(head, "FacialShortStache", Vector3.new(0.42, 0.09, 0.12), CFrame.new(0, -0.16, -0.52), beardColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, true)
+		weldVisual(head, "FacialShortJaw", Vector3.new(0.98, 0.48, 0.88), CFrame.new(0, -0.34, -0.14), beardColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, true)
+		weldVisual(head, "FacialShortChin", Vector3.new(0.48, 0.28, 0.32), CFrame.new(0, -0.42, -0.36), beardColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, true)
+	elseif facialId == "facial_full_beard" then
+		weldVisual(head, "FacialFullStache", Vector3.new(0.46, 0.11, 0.14), CFrame.new(0, -0.16, -0.52), beardColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, true)
+		weldVisual(head, "FacialFullJaw", Vector3.new(1.06, 0.58, 0.94), CFrame.new(0, -0.35, -0.15), beardColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, true)
+		weldVisual(head, "FacialFullChin", Vector3.new(0.58, 0.40, 0.42), CFrame.new(0, -0.46, -0.34), beardColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, true)
+	end
+end
+
+local function buildBootVFX(boot: BasePart, vfxKind: string)
+	local a0 = makeDynamicAttachment(boot, "BootTrailA0", Vector3.new(0, -0.06, 0.38))
+	local a1 = makeDynamicAttachment(boot, "BootTrailA1", Vector3.new(0, 0.14, 0.38))
+
+	local trail = Instance.new("Trail")
+	trail.Name = "LegendaryBootTrail"
+	trail.Attachment0 = a0
+	trail.Attachment1 = a1
+	trail.FaceCamera = true
+	trail.Lifetime = 0.26
+	trail.MinLength = 0.12
+	trail.Enabled = false
+	trail:SetAttribute("CosmeticDynamic", true)
+	trail:SetAttribute("LegendaryBootVFX", true)
+
+	local pe = Instance.new("ParticleEmitter")
+	pe.Name = "LegendaryBootParticles"
+	pe.Enabled = false
+	pe.LightInfluence = 0.25
+	pe:SetAttribute("CosmeticDynamic", true)
+	pe:SetAttribute("LegendaryBootVFX", true)
+
+	if vfxKind == "BootBlaze" then
+		trail.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 174, 58)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(218, 72, 36)),
+		})
+		trail.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 1) })
+		trail.LightEmission = 0.45
+		pe.Color = trail.Color
+		pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.18), NumberSequenceKeypoint.new(1, 0.03) })
+		pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 1) })
+		pe.Lifetime = NumberRange.new(0.22, 0.44)
+		pe.Rate = 18
+		pe.Speed = NumberRange.new(1.5, 4.0)
+		pe.SpreadAngle = Vector2.new(35, 35)
+		pe.Acceleration = Vector3.new(0, 3.5, 0)
+		pe.LightEmission = 0.45
+	elseif vfxKind == "BootVolt" then
+		trail.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(118, 224, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(238, 224, 72)),
+		})
+		trail.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.30), NumberSequenceKeypoint.new(1, 1) })
+		trail.LightEmission = 0.55
+		pe.Color = trail.Color
+		pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.14), NumberSequenceKeypoint.new(1, 0.02) })
+		pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
+		pe.Lifetime = NumberRange.new(0.18, 0.34)
+		pe.Rate = 20
+		pe.Speed = NumberRange.new(2.5, 5.5)
+		pe.SpreadAngle = Vector2.new(55, 55)
+		pe.LightEmission = 0.55
+	elseif vfxKind == "BootFrost" then
+		trail.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(196, 236, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(118, 188, 236)),
+		})
+		trail.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.42), NumberSequenceKeypoint.new(1, 1) })
+		trail.LightEmission = 0.25
+		pe.Color = trail.Color
+		pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.26), NumberSequenceKeypoint.new(1, 0.08) })
+		pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.45), NumberSequenceKeypoint.new(1, 1) })
+		pe.Lifetime = NumberRange.new(0.28, 0.55)
+		pe.Rate = 16
+		pe.Speed = NumberRange.new(1.0, 2.8)
+		pe.SpreadAngle = Vector2.new(45, 45)
+		pe.Acceleration = Vector3.new(0, 1.2, 0)
+		pe.LightEmission = 0.25
+	else -- BootGold
+		trail.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(246, 210, 96)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(214, 164, 42)),
+		})
+		trail.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.36), NumberSequenceKeypoint.new(1, 1) })
+		trail.LightEmission = 0.38
+		pe.Color = trail.Color
+		pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.16), NumberSequenceKeypoint.new(1, 0.03) })
+		pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 1) })
+		pe.Lifetime = NumberRange.new(0.26, 0.52)
+		pe.Rate = 16
+		pe.Speed = NumberRange.new(1.2, 3.2)
+		pe.SpreadAngle = Vector2.new(40, 40)
+		pe.Acceleration = Vector3.new(0, 1.8, 0)
+		pe.LightEmission = 0.38
+	end
+
+	trail.Parent = boot
+	pe.Parent = a0
+end
+
+local function buildBootOnLeg(
+	lowerLeg: BasePart,
+	sideSign: number,
+	bootColor: Color3,
+	secondaryColor: Color3,
+	patternId: string
+)
+	local goldColor = Color3.fromRGB(224, 184, 66)
+	local darkSole = Color3.fromRGB(34, 38, 46)
+	local bootName = if sideSign < 0 then "LeftBoot" else "RightBoot"
+
+	local actualUpper = bootColor
+	local actualAccent = secondaryColor
+	local upperMat = Enum.Material.Leather
+	local soleColor = darkSole
+	local soleMat = Enum.Material.SmoothPlastic
+
+	if patternId == "bpat_mismatched" then
+		actualUpper = if sideSign < 0 then Config.Lobby.RedColor else Config.Lobby.BlueColor
+		actualAccent = Color3.fromRGB(242, 244, 248)
+	elseif patternId == "bpat_golden_boots" then
+		actualUpper = goldColor
+		actualAccent = Color3.fromRGB(252, 236, 170)
+		upperMat = Enum.Material.Metal
+		soleColor = Color3.fromRGB(196, 152, 42)
+		soleMat = Enum.Material.Metal
+	elseif patternId == "bpat_gold_sole" then
+		soleColor = goldColor
+		soleMat = Enum.Material.Metal
+	elseif patternId == "bpat_carbon" then
+		actualAccent = Color3.fromRGB(48, 54, 64)
+	elseif patternId == "bpat_blaze_runners" then
+		actualAccent = Color3.fromRGB(244, 134, 48)
+		soleColor = Color3.fromRGB(198, 68, 36)
+	elseif patternId == "bpat_volt_phantoms" then
+		actualAccent = Color3.fromRGB(118, 224, 255)
+		soleColor = Color3.fromRGB(228, 212, 62)
+	elseif patternId == "bpat_frost_striders" then
+		actualAccent = Color3.fromRGB(178, 226, 250)
+		soleColor = Color3.fromRGB(98, 168, 224)
+	end
+
+	local boot = weldVisual(
+		lowerLeg,
+		bootName,
+		Vector3.new(0.48, 0.36, 0.92),
+		CFrame.new(0, -0.68, -0.18),
+		actualUpper,
+		nil,
+		Enum.MeshType.Sphere,
+		upperMat,
+		true
+	)
+
+	-- Clean soleplate under every boot
+	weldVisual(boot, "BootSole", Vector3.new(0.42, 0.08, 0.80), CFrame.new(0, -0.16, 0.02), soleColor, nil, nil, soleMat, true)
+
+	if patternId == "bpat_stripes" or patternId == "bpat_blaze_runners" then
+		for i = -1, 1 do
+			weldVisual(
+				boot,
+				"BootStripe_" .. tostring(i + 2),
+				Vector3.new(0.50, 0.22, 0.08),
+				CFrame.new(0, 0.01, i * 0.16) * CFrame.Angles(math.rad(24), 0, 0),
+				actualAccent,
+				nil,
+				nil,
+				Enum.Material.SmoothPlastic,
+				true
+			)
+		end
+	elseif patternId == "bpat_half" then
+		weldVisual(boot, "BootToeSplit", Vector3.new(0.47, 0.33, 0.48), CFrame.new(0, -0.01, -0.24), actualAccent, nil, Enum.MeshType.Sphere, Enum.Material.Leather, true)
+	elseif patternId == "bpat_heel_counter" or patternId == "bpat_gold_sole" or patternId == "bpat_frost_striders" then
+		local heelCol = if patternId == "bpat_gold_sole" then goldColor else actualAccent
+		local heelMat = if patternId == "bpat_gold_sole" then Enum.Material.Metal else Enum.Material.SmoothPlastic
+		weldVisual(boot, "BootHeelCup", Vector3.new(0.49, 0.28, 0.36), CFrame.new(0, 0.02, 0.26), heelCol, nil, Enum.MeshType.Sphere, heelMat, true)
+		weldVisual(boot, "BootCollarTrim", Vector3.new(0.46, 0.10, 0.46), CFrame.new(0, 0.17, 0.18), heelCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+	elseif patternId == "bpat_camo" then
+		local camoA = actualUpper:Lerp(Color3.fromRGB(58, 68, 52), 0.55)
+		local camoB = actualUpper:Lerp(Color3.fromRGB(98, 92, 72), 0.48)
+		weldVisual(boot, "BootCamo1", Vector3.new(0.49, 0.16, 0.24), CFrame.new(0, 0.04, -0.18) * CFrame.Angles(0, math.rad(14), 0), camoA, nil, nil, Enum.Material.Fabric, true)
+		weldVisual(boot, "BootCamo2", Vector3.new(0.49, 0.16, 0.26), CFrame.new(0, -0.02, 0.14) * CFrame.Angles(0, math.rad(-18), 0), camoB, nil, nil, Enum.Material.Fabric, true)
+		weldVisual(boot, "BootCamo3", Vector3.new(0.32, 0.12, 0.22), CFrame.new(0, 0.13, -0.02), camoA, nil, nil, Enum.Material.Fabric, true)
+	elseif patternId == "bpat_lightning" or patternId == "bpat_volt_phantoms" then
+		local outerX = sideSign * 0.24
+		weldVisual(boot, "BootBoltA", Vector3.new(0.06, 0.10, 0.36), CFrame.new(outerX, 0.04, -0.10) * CFrame.Angles(math.rad(-22), 0, 0), actualAccent, nil, nil, Enum.Material.SmoothPlastic, true)
+		weldVisual(boot, "BootBoltB", Vector3.new(0.06, 0.10, 0.34), CFrame.new(outerX, -0.02, 0.12) * CFrame.Angles(math.rad(28), 0, 0), actualAccent, nil, nil, Enum.Material.SmoothPlastic, true)
+	elseif patternId == "bpat_carbon" then
+		weldVisual(boot, "BootCarbonFrame", Vector3.new(0.50, 0.20, 0.62), CFrame.new(0, -0.04, 0.12), Color3.fromRGB(48, 54, 64), nil, nil, Enum.Material.Slate, true)
+		weldVisual(boot, "BootCarbonTrim", Vector3.new(0.51, 0.07, 0.72), CFrame.new(0, 0.07, -0.02), secondaryColor, nil, nil, Enum.Material.SmoothPlastic, true)
+	elseif patternId == "bpat_mismatched" then
+		weldVisual(boot, "BootMismatchCollar", Vector3.new(0.46, 0.10, 0.46), CFrame.new(0, 0.17, 0.18), actualAccent, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+	end
+
+	local patItem = CosmeticsConfig.getItem(patternId)
+	if patItem and patItem.VFX then
+		buildBootVFX(boot, patItem.VFX)
+	end
+end
+
+local function buildAccessories(
+	rig: Model,
+	loadout: CosmeticsConfig.PlayerLoadout,
+	teamColor: Color3,
+	skinColor: Color3
+)
+	local head = rig:FindFirstChild("Head") :: BasePart?
+	local upperTorso = rig:FindFirstChild("UpperTorso") :: BasePart?
+	local leftUpperArm = rig:FindFirstChild("LeftUpperArm") :: BasePart?
+	local leftLowerArm = rig:FindFirstChild("LeftLowerArm") :: BasePart?
+	local rightLowerArm = rig:FindFirstChild("RightLowerArm") :: BasePart?
+	local leftLowerLeg = rig:FindFirstChild("LeftLowerLeg") :: BasePart?
+	local rightLowerLeg = rig:FindFirstChild("RightLowerLeg") :: BasePart?
+
+	local goldColor = Color3.fromRGB(224, 184, 66)
+	local carbonDark = Color3.fromRGB(42, 46, 54)
+	local tapeWhite = Color3.fromRGB(238, 240, 244)
+
+	-- 1. HEADWEAR
+	if head then
+		local accHead = loadout.AccessoryHead
+		if accHead == "acchead_thin_band" then
+			weldVisual(head, "AccThinBand", Vector3.new(1.13, 0.11, 1.13), CFrame.new(0, 0.27, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		elseif accHead == "acchead_sweatband" then
+			weldVisual(head, "AccSweatband", Vector3.new(1.15, 0.24, 1.15), CFrame.new(0, 0.28, 0), teamColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		elseif accHead == "acchead_face_mask" or accHead == "acchead_phantom_mask" then
+			local isPhantom = (accHead == "acchead_phantom_mask")
+			local maskCol = if isPhantom then Color3.fromRGB(30, 34, 42) else carbonDark
+			weldVisual(head, "AccMaskBridge", Vector3.new(0.92, 0.20, 0.36), CFrame.new(0, 0.04, -0.44), maskCol, nil, Enum.MeshType.Sphere, Enum.Material.Slate, true)
+			weldVisual(head, "AccMaskCheekL", Vector3.new(0.32, 0.24, 0.24), CFrame.new(-0.28, -0.06, -0.46), maskCol, nil, Enum.MeshType.Sphere, Enum.Material.Slate, true)
+			weldVisual(head, "AccMaskCheekR", Vector3.new(0.32, 0.24, 0.24), CFrame.new(0.28, -0.06, -0.46), maskCol, nil, Enum.MeshType.Sphere, Enum.Material.Slate, true)
+			weldVisual(head, "AccMaskStrap", Vector3.new(1.13, 0.08, 1.12), CFrame.new(0, 0.06, 0.02), maskCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			if isPhantom then
+				weldVisual(head, "AccPhantomGlintL", Vector3.new(0.18, 0.06, 0.08), CFrame.new(-0.23, 0.07, -0.56), Color3.fromRGB(132, 206, 248), nil, nil, Enum.Material.SmoothPlastic, true)
+				weldVisual(head, "AccPhantomGlintR", Vector3.new(0.18, 0.06, 0.08), CFrame.new(0.23, 0.07, -0.56), Color3.fromRGB(132, 206, 248), nil, nil, Enum.Material.SmoothPlastic, true)
+				local att = makeDynamicAttachment(head, "PhantomMaskVFX", Vector3.new(0, 0.06, -0.52))
+				local pe = Instance.new("ParticleEmitter")
+				pe.Name = "PhantomWisp"
+				pe:SetAttribute("CosmeticDynamic", true)
+				pe.Color = ColorSequence.new(Color3.fromRGB(118, 188, 236), Color3.fromRGB(54, 66, 86))
+				pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.14), NumberSequenceKeypoint.new(1, 0.02) })
+				pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.45), NumberSequenceKeypoint.new(1, 1) })
+				pe.Lifetime = NumberRange.new(0.35, 0.65)
+				pe.Rate = 6
+				pe.Speed = NumberRange.new(0.4, 1.0)
+				pe.SpreadAngle = Vector2.new(35, 35)
+				pe.Parent = att
+			end
+		elseif accHead == "acchead_visor" then
+			weldVisual(head, "AccVisorLens", Vector3.new(0.92, 0.28, 0.34), CFrame.new(0, 0.07, -0.45), Color3.fromRGB(36, 54, 78), nil, Enum.MeshType.Sphere, Enum.Material.SmoothPlastic, true)
+			weldVisual(head, "AccVisorStrap", Vector3.new(1.13, 0.10, 1.12), CFrame.new(0, 0.07, 0.02), carbonDark, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		elseif accHead == "acchead_crown_band" then
+			weldVisual(head, "AccCrownBand", Vector3.new(1.15, 0.16, 1.15), CFrame.new(0, 0.30, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Metal, true)
+			for i = -1, 1 do
+				weldVisual(head, "AccCrownPoint_" .. tostring(i + 2), Vector3.new(0.14, 0.22, 0.10), CFrame.new(i * 0.22, 0.42, -0.50) * CFrame.Angles(math.rad(-14), 0, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Metal, true)
+			end
+			local att = makeDynamicAttachment(head, "CrownBandVFX", Vector3.new(0, 0.46, 0))
+			local pe = Instance.new("ParticleEmitter")
+			pe.Name = "CrownSparkles"
+			pe:SetAttribute("CosmeticDynamic", true)
+			pe.Color = ColorSequence.new(Color3.fromRGB(255, 232, 134), goldColor)
+			pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.12), NumberSequenceKeypoint.new(1, 0.02) })
+			pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
+			pe.Lifetime = NumberRange.new(0.45, 0.85)
+			pe.Rate = 8
+			pe.Speed = NumberRange.new(0.6, 1.4)
+			pe.SpreadAngle = Vector2.new(50, 50)
+			pe.Acceleration = Vector3.new(0, 1.4, 0)
+			pe.LightEmission = 0.45
+			pe.Parent = att
+		end
+	end
+
+	-- 2. ARMWEAR & HANDS
+	local accArms = loadout.AccessoryArms
+	local wearingGloves = (accArms == "accarm_gloves")
+	local handColor = if wearingGloves then Color3.fromRGB(46, 50, 58) else skinColor
+	local handMat = if wearingGloves then Enum.Material.Fabric else Enum.Material.SmoothPlastic
+
+	for _, armPart in { leftLowerArm, rightLowerArm } do
+		if armPart then
+			local handName = if armPart == leftLowerArm then "LeftHand" else "RightHand"
+			local hand = armPart:FindFirstChild(handName) :: BasePart?
+			if hand then
+				hand.Color = handColor
+				hand.Material = handMat
+			end
+		end
+	end
+
+	if accArms == "accarm_wrist_tape" then
+		if leftLowerArm then
+			weldVisual(leftLowerArm, "AccWristTapeL", Vector3.new(0.43, 0.22, 0.43), CFrame.new(0, -0.44, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		end
+		if rightLowerArm then
+			weldVisual(rightLowerArm, "AccWristTapeR", Vector3.new(0.43, 0.22, 0.43), CFrame.new(0, -0.44, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		end
+	elseif accArms == "accarm_forearm_sleeve" and rightLowerArm then
+		weldVisual(rightLowerArm, "AccForearmSleeveR", Vector3.new(0.43, 1.02, 0.43), CFrame.new(0, 0.04, 0), carbonDark, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+	elseif accArms == "accarm_captain" and leftUpperArm then
+		weldVisual(leftUpperArm, "AccCaptainBand", Vector3.new(0.51, 0.24, 0.51), CFrame.new(0, -0.10, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		weldVisual(leftUpperArm, "AccCaptainStripe", Vector3.new(0.52, 0.06, 0.52), CFrame.new(0, -0.10, 0), Color3.fromRGB(32, 36, 44), nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+	elseif accArms == "accarm_gold_bands" then
+		if leftLowerArm then
+			weldVisual(leftLowerArm, "AccGoldWristL", Vector3.new(0.44, 0.22, 0.44), CFrame.new(0, -0.44, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Metal, true)
+		end
+		if rightLowerArm then
+			weldVisual(rightLowerArm, "AccGoldWristR", Vector3.new(0.44, 0.22, 0.44), CFrame.new(0, -0.44, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Metal, true)
+		end
+	elseif accArms == "accarm_gold_captain" and leftUpperArm then
+		local band = weldVisual(leftUpperArm, "AccGoldCaptainBand", Vector3.new(0.52, 0.26, 0.52), CFrame.new(0, -0.10, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Metal, true)
+		local att = makeDynamicAttachment(band, "GoldArmbandVFX", Vector3.new(0, 0, 0))
+		local pe = Instance.new("ParticleEmitter")
+		pe.Name = "ArmbandShimmer"
+		pe:SetAttribute("CosmeticDynamic", true)
+		pe.Color = ColorSequence.new(Color3.fromRGB(255, 232, 134), goldColor)
+		pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.10), NumberSequenceKeypoint.new(1, 0.02) })
+		pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 1) })
+		pe.Lifetime = NumberRange.new(0.4, 0.75)
+		pe.Rate = 7
+		pe.Speed = NumberRange.new(0.5, 1.2)
+		pe.SpreadAngle = Vector2.new(45, 45)
+		pe.Acceleration = Vector3.new(0, 1.5, 0)
+		pe.LightEmission = 0.42
+		pe.Parent = att
+	end
+
+	-- 3. NECKWEAR
+	if upperTorso and loadout.AccessoryNeck == "accneck_snood" then
+		weldVisual(upperTorso, "AccNeckSnood", Vector3.new(0.76, 0.36, 0.76), CFrame.new(0, 0.80, 0), carbonDark, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+	end
+
+	-- 4. LEG TAPE
+	if loadout.AccessoryLegs == "accleg_ankle_tape" then
+		if leftLowerLeg then
+			weldVisual(leftLowerLeg, "AccAnkleTapeL", Vector3.new(0.49, 0.20, 0.49), CFrame.new(0, -0.48, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		end
+		if rightLowerLeg then
+			weldVisual(rightLowerLeg, "AccAnkleTapeR", Vector3.new(0.49, 0.20, 0.49), CFrame.new(0, -0.48, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		end
+	end
+end
+
+-- Live zero-respawn cosmetic & team kit updater for player rigs
+function CharacterBuilder.applyLoadout(rig: Model, loadout: CosmeticsConfig.PlayerLoadout, teamSide: string)
+	if not rig or not rig.Parent then
+		return
+	end
+
+	-- 1. Remove previous dynamic cosmetic welds, attachments & emitters
+	for _, desc in rig:GetDescendants() do
+		if desc:GetAttribute("CosmeticDynamic") == true then
+			desc:Destroy()
+		end
+	end
+
+	local lCfg = Config.Lobby
+	local jerseyColor = if teamSide == "Red"
+		then lCfg.RedColor
+		elseif teamSide == "Blue" then lCfg.BlueColor
+		else Color3.fromRGB(132, 142, 158)
+	local jerseyAccent = Color3.fromRGB(246, 248, 255)
+	local shortsColor = if teamSide == "Red"
+		then Color3.fromRGB(48, 28, 32)
+		elseif teamSide == "Blue" then Color3.fromRGB(24, 34, 54)
+		else Color3.fromRGB(42, 46, 56)
+
+	local skinItem = CosmeticsConfig.getItem(loadout.SkinColor)
+	local skinColor = if skinItem and skinItem.Color then skinItem.Color else PLAYER_KIT.Skin
+
+	local hairColItem = CosmeticsConfig.getItem(loadout.HairColor)
+	local hairColor = if hairColItem and hairColItem.Color then hairColItem.Color else PLAYER_KIT.Hair
+
+	local bootColItem = CosmeticsConfig.getItem(loadout.BootColor)
+	local bootColor = if bootColItem and bootColItem.Color then bootColItem.Color else PLAYER_KIT.Boots
+	local bootSecondary = if bootColItem and bootColItem.SecondaryColor then bootColItem.SecondaryColor else Color3.fromRGB(48, 54, 66)
+
+	local lowerTorso = rig:FindFirstChild("LowerTorso") :: BasePart?
+	local upperTorso = rig:FindFirstChild("UpperTorso") :: BasePart?
+	local head = rig:FindFirstChild("Head") :: BasePart?
+	local leftUpperArm = rig:FindFirstChild("LeftUpperArm") :: BasePart?
+	local leftLowerArm = rig:FindFirstChild("LeftLowerArm") :: BasePart?
+	local rightUpperArm = rig:FindFirstChild("RightUpperArm") :: BasePart?
+	local rightLowerArm = rig:FindFirstChild("RightLowerArm") :: BasePart?
+	local leftUpperLeg = rig:FindFirstChild("LeftUpperLeg") :: BasePart?
+	local leftLowerLeg = rig:FindFirstChild("LeftLowerLeg") :: BasePart?
+	local rightUpperLeg = rig:FindFirstChild("RightUpperLeg") :: BasePart?
+	local rightLowerLeg = rig:FindFirstChild("RightLowerLeg") :: BasePart?
+
+	-- 2. Apply skin tone to base limbs & skin joints
+	for _, p in { head, leftUpperArm, leftLowerArm, rightUpperArm, rightLowerArm, leftUpperLeg, rightUpperLeg } do
+		if p then
+			p.Color = skinColor
+		end
+	end
+	if upperTorso then
+		local neckCol = upperTorso:FindFirstChild("NeckColumn") :: BasePart?
+		if neckCol then
+			neckCol.Color = skinColor
+		end
+	end
+	if leftUpperLeg then
+		local knee = leftUpperLeg:FindFirstChild("KneeCapL") :: BasePart?
+		if knee then
+			knee.Color = skinColor
+		end
+		local sl = leftUpperLeg:FindFirstChild("ShortLegL") :: BasePart?
+		if sl then
+			sl.Color = shortsColor
+		end
+		local hc = leftUpperLeg:FindFirstChild("HipCapL") :: BasePart?
+		if hc then
+			hc.Color = shortsColor
+		end
+	end
+	if rightUpperLeg then
+		local knee = rightUpperLeg:FindFirstChild("KneeCapR") :: BasePart?
+		if knee then
+			knee.Color = skinColor
+		end
+		local sr = rightUpperLeg:FindFirstChild("ShortLegR") :: BasePart?
+		if sr then
+			sr.Color = shortsColor
+		end
+		local hc = rightUpperLeg:FindFirstChild("HipCapR") :: BasePart?
+		if hc then
+			hc.Color = shortsColor
+		end
+	end
+
+	-- 3. Apply team kit colors to torso, shorts & sockets
+	if lowerTorso then
+		lowerTorso.Color = shortsColor
+		for _, childName in { "HipSocketL", "HipSocketR" } do
+			local p = lowerTorso:FindFirstChild(childName) :: BasePart?
+			if p then
+				p.Color = shortsColor
+			end
+		end
+		local wb = lowerTorso:FindFirstChild("WaistBridge") :: BasePart?
+		if wb then
+			wb.Color = jerseyColor
+		end
+	end
+
+	if upperTorso then
+		upperTorso.Color = jerseyColor
+		for _, childName in { "ShoulderSocketL", "ShoulderSocketR" } do
+			local p = upperTorso:FindFirstChild(childName) :: BasePart?
+			if p then
+				p.Color = jerseyColor
+			end
+		end
+		local numPlate = upperTorso:FindFirstChild("NumberPlate") :: BasePart?
+		if numPlate then
+			local gui = numPlate:FindFirstChild("JerseyNumber") :: SurfaceGui?
+			local lbl = if gui then (gui:FindFirstChildOfClass("TextLabel") :: TextLabel?) else nil
+			if lbl then
+				lbl.Text = tostring(math.clamp(math.floor(loadout.JerseyNumber or 10), 1, 99))
+			end
+		end
+	end
+
+	if leftUpperArm then
+		local cap = leftUpperArm:FindFirstChild("ShoulderCapL") :: BasePart?
+		if cap then
+			cap.Color = jerseyColor
+		end
+	end
+	if rightUpperArm then
+		local cap = rightUpperArm:FindFirstChild("ShoulderCapR") :: BasePart?
+		if cap then
+			cap.Color = jerseyColor
+		end
+	end
+
+	-- 4. Sleeves & Collar Fit
+	local sleeveStyle = loadout.SleeveStyle
+	local elbowColor = skinColor
+	if sleeveStyle == "sleeve_long" then
+		elbowColor = jerseyColor
+		if leftUpperArm then
+			weldVisual(leftUpperArm, "SleeveL", Vector3.new(0.48, 1.24, 0.48), CFrame.new(0, 0, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		end
+		if rightUpperArm then
+			weldVisual(rightUpperArm, "SleeveR", Vector3.new(0.48, 1.24, 0.48), CFrame.new(0, 0, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		end
+		if leftLowerArm then
+			weldVisual(leftLowerArm, "LongSleeveL", Vector3.new(0.43, 0.90, 0.43), CFrame.new(0, 0.14, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		end
+		if rightLowerArm then
+			weldVisual(rightLowerArm, "LongSleeveR", Vector3.new(0.43, 0.90, 0.43), CFrame.new(0, 0.14, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		end
+	else
+		if leftUpperArm then
+			weldVisual(leftUpperArm, "SleeveL", Vector3.new(0.49, 0.62, 0.49), CFrame.new(0, 0.30, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		end
+		if rightUpperArm then
+			weldVisual(rightUpperArm, "SleeveR", Vector3.new(0.49, 0.62, 0.49), CFrame.new(0, 0.30, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		end
+
+		if sleeveStyle == "sleeve_comp_black" or sleeveStyle == "sleeve_comp_white" then
+			local compCol = if sleeveStyle == "sleeve_comp_white" then Color3.fromRGB(232, 236, 242) else Color3.fromRGB(30, 34, 42)
+			elbowColor = compCol
+			if leftUpperArm then
+				weldVisual(leftUpperArm, "UndersleeveUpperL", Vector3.new(0.45, 0.72, 0.45), CFrame.new(0, -0.26, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			end
+			if rightUpperArm then
+				weldVisual(rightUpperArm, "UndersleeveUpperR", Vector3.new(0.45, 0.72, 0.45), CFrame.new(0, -0.26, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			end
+			if leftLowerArm then
+				weldVisual(leftLowerArm, "UndersleeveLowerL", Vector3.new(0.41, 0.94, 0.41), CFrame.new(0, 0.12, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			end
+			if rightLowerArm then
+				weldVisual(rightLowerArm, "UndersleeveLowerR", Vector3.new(0.41, 0.94, 0.41), CFrame.new(0, 0.12, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			end
+		elseif sleeveStyle == "sleeve_retro_collar" and upperTorso then
+			weldVisual(upperTorso, "RetroCollarFlapL", Vector3.new(0.38, 0.14, 0.48), CFrame.new(-0.28, 0.76, -0.14) * CFrame.Angles(math.rad(18), 0, math.rad(16)), jerseyAccent, nil, nil, Enum.Material.Fabric, true)
+			weldVisual(upperTorso, "RetroCollarFlapR", Vector3.new(0.38, 0.14, 0.48), CFrame.new(0.28, 0.76, -0.14) * CFrame.Angles(math.rad(18), 0, math.rad(-16)), jerseyAccent, nil, nil, Enum.Material.Fabric, true)
+			weldVisual(upperTorso, "RetroPlacket", Vector3.new(0.14, 0.36, 0.08), CFrame.new(0, 0.56, -0.44), jerseyAccent, nil, nil, Enum.Material.Fabric, true)
+		end
+	end
+
+	if leftUpperArm then
+		local el = leftUpperArm:FindFirstChild("ElbowCapL") :: BasePart?
+		if el then
+			el.Color = elbowColor
+		end
+	end
+	if rightUpperArm then
+		local er = rightUpperArm:FindFirstChild("ElbowCapR") :: BasePart?
+		if er then
+			er.Color = elbowColor
+		end
+	end
+
+	-- 5. Sock Style
+	local sockStyle = loadout.SockStyle
+	local whiteSock = Color3.fromRGB(246, 248, 255)
+	for _, leg in { leftLowerLeg, rightLowerLeg } do
+		if leg then
+			if sockStyle == "sock_lowcut" then
+				leg.Color = skinColor
+				leg.Material = Enum.Material.SmoothPlastic
+				weldVisual(leg, "LowSockCuff", Vector3.new(0.48, 0.44, 0.48), CFrame.new(0, -0.38, 0), whiteSock, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+				weldVisual(leg, "LowSockRim", Vector3.new(0.49, 0.09, 0.49), CFrame.new(0, -0.18, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			elseif sockStyle == "sock_grip" then
+				leg.Color = whiteSock
+				leg.Material = Enum.Material.Fabric
+				weldVisual(leg, "GripUpperSleeve", Vector3.new(0.49, 0.88, 0.49), CFrame.new(0, 0.24, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+				weldVisual(leg, "GripSeparationTape", Vector3.new(0.50, 0.14, 0.50), CFrame.new(0, -0.22, 0), whiteSock, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			else
+				leg.Color = whiteSock
+				leg.Material = Enum.Material.Fabric
+				weldVisual(leg, "SockTrim", Vector3.new(0.49, 0.18, 0.49), CFrame.new(0, 0.62, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			end
+		end
+	end
+
+	-- 6. Boots (Color + Pattern + Legendary Sprint Trail)
+	if leftLowerLeg then
+		buildBootOnLeg(leftLowerLeg, -1, bootColor, bootSecondary, loadout.BootPattern)
+	end
+	if rightLowerLeg then
+		buildBootOnLeg(rightLowerLeg, 1, bootColor, bootSecondary, loadout.BootPattern)
+	end
+
+	-- 7. Hairstyle + Facial Hair
+	if head then
+		buildHairStyle(head, loadout.HairStyle, hairColor, skinColor, true)
+		buildFacialHair(head, loadout.FacialHair, hairColor, skinColor)
+	end
+
+	-- 8. Accessories
+	buildAccessories(rig, loadout, jerseyColor, skinColor)
+
+	rig:SetAttribute("TeamSide", teamSide)
+	rig:SetAttribute("HairStyle", loadout.HairStyle)
+	rig:SetAttribute("Celebration", loadout.Celebration)
 end
 
 local function attachMovementVFX(root: BasePart)
@@ -392,11 +1172,11 @@ function CharacterBuilder.createRig(
 	isGoalkeeper: boolean,
 	spawnCF: CFrame,
 	displayName: string?,
-	appearance: Appearance?
+	loadoutOrAppearance: any?,
+	teamSide: string?
 ): Model
 	ensureCollisionGroups()
 	local kit = if isGoalkeeper then GK_KIT else PLAYER_KIT
-	local chosenAppearance = appearance or CharacterBuilder.pickRandomAppearance()
 
 	local model = Instance.new("Model")
 	model.Name = name
@@ -457,16 +1237,6 @@ function CharacterBuilder.createRig(
 	numLabel.TextScaled = true
 	numLabel.Parent = backGui
 
-	if isGoalkeeper then
-		weldVisual(leftUpperArm, "SleeveL", Vector3.new(0.48, 1.24, 0.48), CFrame.new(0, 0, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-		weldVisual(rightUpperArm, "SleeveR", Vector3.new(0.48, 1.24, 0.48), CFrame.new(0, 0, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-		weldVisual(leftLowerArm, "LongSleeveL", Vector3.new(0.43, 0.90, 0.43), CFrame.new(0, 0.14, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-		weldVisual(rightLowerArm, "LongSleeveR", Vector3.new(0.43, 0.90, 0.43), CFrame.new(0, 0.14, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-	else
-		weldVisual(leftUpperArm, "SleeveL", Vector3.new(0.49, 0.62, 0.49), CFrame.new(0, 0.30, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-		weldVisual(rightUpperArm, "SleeveR", Vector3.new(0.49, 0.62, 0.49), CFrame.new(0, 0.30, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-	end
-
 	local handSize = if kit.Gloves then Vector3.new(0.48, 0.50, 0.50) else Vector3.new(0.35, 0.37, 0.37)
 	local handColor = kit.Gloves or kit.Skin
 	local handMat = if kit.Gloves then Enum.Material.Leather else Enum.Material.SmoothPlastic
@@ -476,15 +1246,8 @@ function CharacterBuilder.createRig(
 	weldVisual(leftUpperLeg, "ShortLegL", Vector3.new(0.62, 0.94, 0.62), CFrame.new(0, 0.34, 0), kit.Shorts, nil, Enum.MeshType.Head, Enum.Material.Fabric)
 	weldVisual(rightUpperLeg, "ShortLegR", Vector3.new(0.62, 0.94, 0.62), CFrame.new(0, 0.34, 0), kit.Shorts, nil, Enum.MeshType.Head, Enum.Material.Fabric)
 
-	weldVisual(leftLowerLeg, "SockTrimL", Vector3.new(0.49, 0.18, 0.49), CFrame.new(0, 0.62, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-	weldVisual(rightLowerLeg, "SockTrimR", Vector3.new(0.49, 0.18, 0.49), CFrame.new(0, 0.62, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-	weldVisual(leftLowerLeg, "LeftBoot", Vector3.new(0.48, 0.36, 0.92), CFrame.new(0, -0.68, -0.18), kit.Boots, nil, Enum.MeshType.Sphere, Enum.Material.Leather)
-	weldVisual(rightLowerLeg, "RightBoot", Vector3.new(0.48, 0.36, 0.92), CFrame.new(0, -0.68, -0.18), kit.Boots, nil, Enum.MeshType.Sphere, Enum.Material.Leather)
-
-	-- Eyes + sculpted per-player hairstyle
 	weldVisual(head, "LeftEye", Vector3.new(0.15, 0.19, 0.11), CFrame.new(-0.23, 0.06, -0.52), Color3.fromRGB(22, 26, 34), Enum.PartType.Ball)
 	weldVisual(head, "RightEye", Vector3.new(0.15, 0.19, 0.11), CFrame.new(0.23, 0.06, -0.52), Color3.fromRGB(22, 26, 34), Enum.PartType.Ball)
-	buildHairStyle(head, chosenAppearance.HairStyle, chosenAppearance.HairColor, kit.Skin)
 
 	createMotor("RootJoint", root, lowerTorso, CFrame.new(0, -0.22, 0), CFrame.new(0, 0, 0))
 	createMotor("Waist", lowerTorso, upperTorso, CFrame.new(0, 0.34, 0), CFrame.new(0, -0.70, 0))
@@ -524,7 +1287,25 @@ function CharacterBuilder.createRig(
 	model:SetAttribute("ChargeAlpha", 0)
 	model:SetAttribute("CurveBias", 0)
 	model:SetAttribute("MoveSpeed", 0)
-	model:SetAttribute("HairStyle", chosenAppearance.HairStyle)
+
+	if isGoalkeeper then
+		local gkAppearance = CharacterBuilder.pickRandomAppearance()
+		weldVisual(leftUpperArm, "SleeveL", Vector3.new(0.48, 1.24, 0.48), CFrame.new(0, 0, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		weldVisual(rightUpperArm, "SleeveR", Vector3.new(0.48, 1.24, 0.48), CFrame.new(0, 0, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		weldVisual(leftLowerArm, "LongSleeveL", Vector3.new(0.43, 0.90, 0.43), CFrame.new(0, 0.14, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		weldVisual(rightLowerArm, "LongSleeveR", Vector3.new(0.43, 0.90, 0.43), CFrame.new(0, 0.14, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		weldVisual(leftLowerLeg, "SockTrimL", Vector3.new(0.49, 0.18, 0.49), CFrame.new(0, 0.62, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		weldVisual(rightLowerLeg, "SockTrimR", Vector3.new(0.49, 0.18, 0.49), CFrame.new(0, 0.62, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		weldVisual(leftLowerLeg, "LeftBoot", Vector3.new(0.48, 0.36, 0.92), CFrame.new(0, -0.68, -0.18), kit.Boots, nil, Enum.MeshType.Sphere, Enum.Material.Leather)
+		weldVisual(rightLowerLeg, "RightBoot", Vector3.new(0.48, 0.36, 0.92), CFrame.new(0, -0.68, -0.18), kit.Boots, nil, Enum.MeshType.Sphere, Enum.Material.Leather)
+		buildHairStyle(head, gkAppearance.HairStyle, gkAppearance.HairColor, kit.Skin, false)
+		model:SetAttribute("HairStyle", gkAppearance.HairStyle)
+	else
+		local loadout: CosmeticsConfig.PlayerLoadout = if typeof(loadoutOrAppearance) == "table" and loadoutOrAppearance.SkinColor ~= nil
+			then (loadoutOrAppearance :: CosmeticsConfig.PlayerLoadout)
+			else CosmeticsConfig.cloneDefaultLoadout()
+		CharacterBuilder.applyLoadout(model, loadout, teamSide or "Lobby")
+	end
 
 	return model
 end
