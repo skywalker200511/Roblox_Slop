@@ -1,654 +1,175 @@
 --!strict
--- Grey & Wood Circular Center Table with Live Player Info:
--- Builds a circular centerpiece table on the dais with Slate/Concrete/Wood
--- textures, soft Red/Blue base trims, and 4 angled 360-degree console displays.
-
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-
-local Config = require(ReplicatedStorage.Shared.Config)
+-- Builds the solid center tactical table inside the circular dressing room
+-- with live match score & squad lineup SurfaceGuis and full player collision.
 
 local LobbyCenterTable = {}
 LobbyCenterTable.__index = LobbyCenterTable
 
-export type PlayerInfoEntry = {
+export type PlayerEntry = {
 	Name: string,
-	Team: string, -- "Red" | "Blue" | "Lobby"
+	Team: string,
 	Goals: number,
 	Touches: number,
 }
 
-type RowWidgets = {
-	Container: Frame,
-	NameLabel: TextLabel,
-	StatusBadge: TextLabel,
-	GoalsLabel: TextLabel,
-	TouchesLabel: TextLabel,
-}
-
-type ScreenHandle = {
-	ScoreLabel: TextLabel,
-	TimerLabel: TextLabel,
-	OnlineLabel: TextLabel,
-	RedCountLabel: TextLabel,
-	LobbyCountLabel: TextLabel,
-	BlueCountLabel: TextLabel,
-	EmptyLabel: TextLabel,
-	Rows: { RowWidgets },
-}
-
-local MAX_DISPLAY_ROWS = 7
-
-local function makePart(props: {
-	Name: string,
-	Size: Vector3,
-	CFrame: CFrame,
-	Color: Color3,
-	Material: Enum.Material?,
-	Transparency: number?,
-	CanCollide: boolean?,
-	CanQuery: boolean?,
-	Shape: Enum.PartType?,
-	Parent: Instance,
-}): Part
+local function makeSolidPart(
+	name: string,
+	size: Vector3,
+	cf: CFrame,
+	color: Color3,
+	material: Enum.Material,
+	parent: Instance,
+	shape: Enum.PartType?
+): Part
 	local p = Instance.new("Part")
-	p.Name = props.Name
-	p.Size = props.Size
+	p.Name = name
+	p.Size = size
+	p.CFrame = cf
 	p.Anchored = true
-	p.Color = props.Color
-	p.Material = props.Material or Enum.Material.SmoothPlastic
-	p.Reflectance = 0
-	p.Transparency = props.Transparency or 0
-	p.CanCollide = if props.CanCollide ~= nil then props.CanCollide else false
-	p.CanQuery = if props.CanQuery ~= nil then props.CanQuery else false
+	p.CanCollide = true
+	p.CanQuery = false
 	p.CanTouch = false
 	p.CastShadow = false
+	p.Color = color
+	p.Material = material
+	p.Reflectance = 0
 	p.TopSurface = Enum.SurfaceType.Smooth
 	p.BottomSurface = Enum.SurfaceType.Smooth
-	if props.Shape then
-		p.Shape = props.Shape
+	if shape then
+		p.Shape = shape
 	end
-	p.CFrame = props.CFrame
-	p.Parent = props.Parent
+	p.Parent = parent
 	return p
 end
 
-local function createScreenGui(screenPart: BasePart, nameSuffix: string): ScreenHandle
-	local cfg = Config.Lobby
-
-	local gui = Instance.new("SurfaceGui")
-	gui.Name = "PlayerInfoGui_" .. nameSuffix
-	gui.Face = Enum.NormalId.Front
-	gui.CanvasSize = Vector2.new(720, 420)
-	gui.LightInfluence = 0.85
-	gui.Brightness = 0.72
-	gui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
-	gui.Parent = screenPart
-
-	local root = Instance.new("Frame")
-	root.Name = "Root"
-	root.Size = UDim2.fromScale(1, 1)
-	root.BackgroundColor3 = Color3.fromRGB(68, 74, 86)
-	root.BorderSizePixel = 0
-	root.Parent = gui
-
-	local rootStroke = Instance.new("UIStroke")
-	rootStroke.Color = Color3.fromRGB(138, 146, 160)
-	rootStroke.Thickness = 3
-	rootStroke.Parent = root
-
-	local header = Instance.new("Frame")
-	header.Name = "Header"
-	header.Size = UDim2.new(1, 0, 0, 58)
-	header.BackgroundColor3 = Color3.fromRGB(56, 62, 74)
-	header.BorderSizePixel = 0
-	header.Parent = root
-
-	local title = Instance.new("TextLabel")
-	title.Size = UDim2.new(0.32, 0, 1, 0)
-	title.Position = UDim2.new(0, 18, 0, 0)
-	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
-	title.TextXAlignment = Enum.TextXAlignment.Left
-	title.Text = "PLAYER HUB"
-	title.TextColor3 = Color3.fromRGB(224, 228, 236)
-	title.TextSize = 24
-	title.Parent = header
-
-	local matchPill = Instance.new("Frame")
-	matchPill.Size = UDim2.new(0, 260, 0, 38)
-	matchPill.Position = UDim2.new(0.5, -130, 0.5, -19)
-	matchPill.BackgroundColor3 = Color3.fromRGB(46, 52, 62)
-	matchPill.BorderSizePixel = 0
-	matchPill.Parent = header
-	local mpCorner = Instance.new("UICorner")
-	mpCorner.CornerRadius = UDim.new(0, 10)
-	mpCorner.Parent = matchPill
-	local mpStroke = Instance.new("UIStroke")
-	mpStroke.Color = Color3.fromRGB(122, 130, 144)
-	mpStroke.Thickness = 2
-	mpStroke.Parent = matchPill
-
-	local scoreLabel = Instance.new("TextLabel")
-	scoreLabel.Size = UDim2.new(0.64, 0, 1, 0)
-	scoreLabel.Position = UDim2.new(0.03, 0, 0, 0)
-	scoreLabel.BackgroundTransparency = 1
-	scoreLabel.Font = Enum.Font.GothamBlack
-	scoreLabel.Text = "RED 0  -  0 BLUE"
-	scoreLabel.TextColor3 = Color3.fromRGB(228, 232, 240)
-	scoreLabel.TextSize = 17
-	scoreLabel.Parent = matchPill
-
-	local timerLabel = Instance.new("TextLabel")
-	timerLabel.Size = UDim2.new(0.30, 0, 1, 0)
-	timerLabel.Position = UDim2.new(0.68, 0, 0, 0)
-	timerLabel.BackgroundTransparency = 1
-	timerLabel.Font = Enum.Font.GothamBold
-	timerLabel.Text = "00:00"
-	timerLabel.TextColor3 = Color3.fromRGB(218, 184, 72)
-	timerLabel.TextSize = 17
-	timerLabel.Parent = matchPill
-
-	local onlineLabel = Instance.new("TextLabel")
-	onlineLabel.Size = UDim2.new(0.24, 0, 1, 0)
-	onlineLabel.Position = UDim2.new(0.76, -18, 0, 0)
-	onlineLabel.BackgroundTransparency = 1
-	onlineLabel.Font = Enum.Font.GothamBold
-	onlineLabel.TextXAlignment = Enum.TextXAlignment.Right
-	onlineLabel.Text = "0 ONLINE"
-	onlineLabel.TextColor3 = Color3.fromRGB(134, 204, 164)
-	onlineLabel.TextSize = 17
-	onlineLabel.Parent = header
-
-	local summaryRow = Instance.new("Frame")
-	summaryRow.Size = UDim2.new(1, -32, 0, 40)
-	summaryRow.Position = UDim2.new(0, 16, 0, 68)
-	summaryRow.BackgroundTransparency = 1
-	summaryRow.Parent = root
-
-	local function makeCountPill(xScale: number, bg: Color3, border: Color3, textCol: Color3, initialText: string): TextLabel
-		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.new(0.315, 0, 1, 0)
-		lbl.Position = UDim2.new(xScale, 0, 0, 0)
-		lbl.BackgroundColor3 = bg
-		lbl.BorderSizePixel = 0
-		lbl.Font = Enum.Font.GothamBlack
-		lbl.Text = initialText
-		lbl.TextColor3 = textCol
-		lbl.TextSize = 17
-		lbl.Parent = summaryRow
-
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 8)
-		c.Parent = lbl
-
-		local st = Instance.new("UIStroke")
-		st.Color = border
-		st.Thickness = 2
-		st.Parent = lbl
-
-		return lbl
-	end
-
-	local redCount = makeCountPill(0.0, Color3.fromRGB(92, 66, 70), cfg.RedAccent, Color3.fromRGB(236, 174, 178), "RED SQUAD: 0")
-	local lobbyCount = makeCountPill(0.3425, Color3.fromRGB(78, 84, 96), Color3.fromRGB(148, 156, 170), Color3.fromRGB(220, 224, 232), "IN LOBBY: 0")
-	local blueCount = makeCountPill(0.685, Color3.fromRGB(64, 78, 98), cfg.BlueAccent, Color3.fromRGB(172, 204, 238), "BLUE SQUAD: 0")
-
-	local colHeader = Instance.new("Frame")
-	colHeader.Size = UDim2.new(1, -32, 0, 30)
-	colHeader.Position = UDim2.new(0, 16, 0, 118)
-	colHeader.BackgroundColor3 = Color3.fromRGB(58, 64, 76)
-	colHeader.BorderSizePixel = 0
-	colHeader.Parent = root
-	local chCorner = Instance.new("UICorner")
-	chCorner.CornerRadius = UDim.new(0, 6)
-	chCorner.Parent = colHeader
-
-	local function makeHeaderCol(text: string, xScale: number, wScale: number, align: Enum.TextXAlignment)
-		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.new(wScale, 0, 1, 0)
-		lbl.Position = UDim2.new(xScale, if align == Enum.TextXAlignment.Left then 12 else 0, 0, 0)
-		lbl.BackgroundTransparency = 1
-		lbl.Font = Enum.Font.GothamBold
-		lbl.TextXAlignment = align
-		lbl.Text = text
-		lbl.TextColor3 = Color3.fromRGB(174, 182, 198)
-		lbl.TextSize = 14
-		lbl.Parent = colHeader
-	end
-
-	makeHeaderCol("PLAYER", 0.0, 0.44, Enum.TextXAlignment.Left)
-	makeHeaderCol("SIDE", 0.44, 0.22, Enum.TextXAlignment.Center)
-	makeHeaderCol("GOALS", 0.66, 0.16, Enum.TextXAlignment.Center)
-	makeHeaderCol("TOUCHES", 0.82, 0.18, Enum.TextXAlignment.Center)
-
-	local listFrame = Instance.new("Frame")
-	listFrame.Size = UDim2.new(1, -32, 0, 254)
-	listFrame.Position = UDim2.new(0, 16, 0, 154)
-	listFrame.BackgroundTransparency = 1
-	listFrame.Parent = root
-
-	local emptyLabel = Instance.new("TextLabel")
-	emptyLabel.Size = UDim2.fromScale(1, 0.5)
-	emptyLabel.Position = UDim2.fromScale(0, 0.2)
-	emptyLabel.BackgroundTransparency = 1
-	emptyLabel.Font = Enum.Font.GothamBold
-	emptyLabel.Text = "WAITING FOR PLAYERS..."
-	emptyLabel.TextColor3 = Color3.fromRGB(164, 172, 188)
-	emptyLabel.TextSize = 20
-	emptyLabel.Visible = true
-	emptyLabel.Parent = listFrame
-
-	local rows: { RowWidgets } = table.create(MAX_DISPLAY_ROWS)
-	local rowH = 32
-	local rowGap = 4
-
-	for i = 1, MAX_DISPLAY_ROWS do
-		local row = Instance.new("Frame")
-		row.Name = "PlayerRow_" .. tostring(i)
-		row.Size = UDim2.new(1, 0, 0, rowH)
-		row.Position = UDim2.new(0, 0, 0, (i - 1) * (rowH + rowGap))
-		row.BackgroundColor3 = if i % 2 == 1 then Color3.fromRGB(78, 84, 96) else Color3.fromRGB(72, 78, 90)
-		row.BorderSizePixel = 0
-		row.Visible = false
-		row.Parent = listFrame
-
-		local rc = Instance.new("UICorner")
-		rc.CornerRadius = UDim.new(0, 6)
-		rc.Parent = row
-
-		local nameLbl = Instance.new("TextLabel")
-		nameLbl.Size = UDim2.new(0.42, 0, 1, 0)
-		nameLbl.Position = UDim2.new(0, 12, 0, 0)
-		nameLbl.BackgroundTransparency = 1
-		nameLbl.Font = Enum.Font.GothamBold
-		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
-		nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
-		nameLbl.Text = ""
-		nameLbl.TextColor3 = Color3.fromRGB(224, 228, 236)
-		nameLbl.TextSize = 16
-		nameLbl.Parent = row
-
-		local statusBadge = Instance.new("TextLabel")
-		statusBadge.Size = UDim2.new(0.16, 0, 0, 22)
-		statusBadge.Position = UDim2.new(0.47, 0, 0.5, -11)
-		statusBadge.BackgroundColor3 = Color3.fromRGB(108, 116, 130)
-		statusBadge.BorderSizePixel = 0
-		statusBadge.Font = Enum.Font.GothamBlack
-		statusBadge.Text = "LOBBY"
-		statusBadge.TextColor3 = Color3.fromRGB(236, 240, 246)
-		statusBadge.TextSize = 13
-		statusBadge.Parent = row
-		local sbCorner = Instance.new("UICorner")
-		sbCorner.CornerRadius = UDim.new(0, 6)
-		sbCorner.Parent = statusBadge
-
-		local goalsLbl = Instance.new("TextLabel")
-		goalsLbl.Size = UDim2.new(0.16, 0, 1, 0)
-		goalsLbl.Position = UDim2.new(0.66, 0, 0, 0)
-		goalsLbl.BackgroundTransparency = 1
-		goalsLbl.Font = Enum.Font.GothamBlack
-		goalsLbl.Text = "0"
-		goalsLbl.TextColor3 = Color3.fromRGB(218, 184, 72)
-		goalsLbl.TextSize = 17
-		goalsLbl.Parent = row
-
-		local touchesLbl = Instance.new("TextLabel")
-		touchesLbl.Size = UDim2.new(0.18, 0, 1, 0)
-		touchesLbl.Position = UDim2.new(0.82, 0, 0, 0)
-		touchesLbl.BackgroundTransparency = 1
-		touchesLbl.Font = Enum.Font.GothamBold
-		touchesLbl.Text = "0"
-		touchesLbl.TextColor3 = Color3.fromRGB(194, 202, 216)
-		touchesLbl.TextSize = 16
-		touchesLbl.Parent = row
-
-		rows[i] = {
-			Container = row,
-			NameLabel = nameLbl,
-			StatusBadge = statusBadge,
-			GoalsLabel = goalsLbl,
-			TouchesLabel = touchesLbl,
-		}
-	end
-
-	return {
-		ScoreLabel = scoreLabel,
-		TimerLabel = timerLabel,
-		OnlineLabel = onlineLabel,
-		RedCountLabel = redCount,
-		LobbyCountLabel = lobbyCount,
-		BlueCountLabel = blueCount,
-		EmptyLabel = emptyLabel,
-		Rows = rows,
-	}
-end
-
-function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
+function LobbyCenterTable.build(parent: Instance, tablePos: Vector3)
 	local self = setmetatable({}, LobbyCenterTable)
-	local cfg = Config.Lobby
 
 	local model = Instance.new("Model")
-	model.Name = "CenterInfoTable"
-	model.Parent = lobbyRoot
+	model.Name = "CenterTacticalTable"
+	model.Parent = parent
 
-	local slateBase = Color3.fromRGB(96, 102, 114)
-	local silverTrim = Color3.fromRGB(148, 154, 166)
-	local woodRim = Color3.fromRGB(154, 122, 92)
-	local flutedWood = Color3.fromRGB(134, 106, 80)
-	local concreteTop = Color3.fromRGB(132, 138, 148)
+	local slateDark = Color3.fromRGB(76, 82, 94)
+	local woodWarm = Color3.fromRGB(154, 122, 92)
+	local trimLight = Color3.fromRGB(184, 190, 200)
 
-	makePart({
-		Name = "PedestalPlinth",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.32, 8.6, 8.6),
-		CFrame = CFrame.new(basePos.X, basePos.Y + 0.16, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = slateBase,
-		Material = Enum.Material.Slate,
-		CanCollide = true,
-		CanQuery = true,
-		Parent = model,
-	})
+	-- Solid pedestal base & column
+	makeSolidPart(
+		"TableBase",
+		Vector3.new(0.8, 8.6, 8.6),
+		CFrame.new(tablePos + Vector3.new(0, 0.4, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		slateDark,
+		Enum.Material.Slate,
+		model,
+		Enum.PartType.Cylinder
+	)
+	makeSolidPart(
+		"TableColumn",
+		Vector3.new(3.2, 2.2, 2.2),
+		CFrame.new(tablePos + Vector3.new(0, 2.1, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		trimLight,
+		Enum.Material.Slate,
+		model,
+		Enum.PartType.Cylinder
+	)
 
-	makePart({
-		Name = "PedestalTrimRed",
-		Size = Vector3.new(0.30, 0.16, 6.2),
-		CFrame = CFrame.new(basePos.X - 4.35, basePos.Y + 0.16, basePos.Z),
-		Color = cfg.RedColor,
-		Material = Enum.Material.SmoothPlastic,
-		Parent = model,
-	})
-	makePart({
-		Name = "PedestalTrimBlue",
-		Size = Vector3.new(0.30, 0.16, 6.2),
-		CFrame = CFrame.new(basePos.X + 4.35, basePos.Y + 0.16, basePos.Z),
-		Color = cfg.BlueColor,
-		Material = Enum.Material.SmoothPlastic,
-		Parent = model,
-	})
+	-- Solid tactical tabletop + rim
+	makeSolidPart(
+		"TableTop",
+		Vector3.new(0.5, 13.6, 13.6),
+		CFrame.new(tablePos + Vector3.new(0, 3.85, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		woodWarm,
+		Enum.Material.Wood,
+		model,
+		Enum.PartType.Cylinder
+	)
+	makeSolidPart(
+		"TableTopRim",
+		Vector3.new(0.24, 14.0, 14.0),
+		CFrame.new(tablePos + Vector3.new(0, 4.12, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		trimLight,
+		Enum.Material.SmoothPlastic,
+		model,
+		Enum.PartType.Cylinder
+	)
 
-	makePart({
-		Name = "PedestalCore",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(2.55, 6.4, 6.4),
-		CFrame = CFrame.new(basePos.X, basePos.Y + 1.56, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = slateBase,
-		Material = Enum.Material.Concrete,
-		CanCollide = true,
-		CanQuery = true,
-		Parent = model,
-	})
+	local boardHolder = makeSolidPart(
+		"TacticalBoardDisplay",
+		Vector3.new(9.6, 0.14, 6.2),
+		CFrame.new(tablePos + Vector3.new(0, 4.26, 0)),
+		Color3.fromRGB(36, 42, 54),
+		Enum.Material.Slate,
+		model,
+		nil
+	)
 
-	local slatCount = 16
-	for i = 0, slatCount - 1 do
-		local angle = (i / slatCount) * math.pi * 2
-		local radial = Vector3.new(math.sin(angle), 0, -math.cos(angle))
-		local right = Vector3.new(math.cos(angle), 0, math.sin(angle))
-		local pos = Vector3.new(basePos.X, basePos.Y + 1.56, basePos.Z) + radial * 3.32
-		makePart({
-			Name = "PedestalSlat_" .. tostring(i + 1),
-			Size = Vector3.new(0.54, 2.42, 0.34),
-			CFrame = CFrame.fromMatrix(pos, right, Vector3.yAxis, radial),
-			Color = flutedWood,
-			Material = Enum.Material.Wood,
-			Parent = model,
-		})
-	end
+	local gui = Instance.new("SurfaceGui")
+	gui.Name = "TacticalBoardGui"
+	gui.Face = Enum.NormalId.Top
+	gui.CanvasSize = Vector2.new(640, 400)
+	gui.Parent = boardHolder
 
-	local topY = basePos.Y + 3.00
-	makePart({
-		Name = "TabletopWoodRim",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.46, 14.8, 14.8),
-		CFrame = CFrame.new(basePos.X, topY, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = woodRim,
-		Material = Enum.Material.Wood,
-		CanCollide = true,
-		CanQuery = true,
-		Parent = model,
-	})
-	makePart({
-		Name = "TabletopBezel",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.50, 13.7, 13.7),
-		CFrame = CFrame.new(basePos.X, topY + 0.02, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = slateBase,
-		Material = Enum.Material.Slate,
-		Parent = model,
-	})
-	makePart({
-		Name = "TabletopSurface",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.52, 13.1, 13.1),
-		CFrame = CFrame.new(basePos.X, topY + 0.04, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = concreteTop,
-		Material = Enum.Material.Concrete,
-		Parent = model,
-	})
+	local bg = Instance.new("Frame")
+	bg.Size = UDim2.fromScale(1, 1)
+	bg.BackgroundColor3 = Color3.fromRGB(24, 29, 39)
+	bg.BorderSizePixel = 0
+	bg.Parent = gui
 
-	makePart({
-		Name = "CenterMedallionRing",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.24, 5.1, 5.1),
-		CFrame = CFrame.new(basePos.X, topY + 0.36, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = silverTrim,
-		Material = Enum.Material.Slate,
-		Parent = model,
-	})
-	makePart({
-		Name = "CenterMedallionDisc",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.28, 4.5, 4.5),
-		CFrame = CFrame.new(basePos.X, topY + 0.38, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(112, 118, 130),
-		Material = Enum.Material.Concrete,
-		Parent = model,
-	})
-	makePart({
-		Name = "CenterSplitRedArc",
-		Size = Vector3.new(0.26, 0.30, 4.1),
-		CFrame = CFrame.new(basePos.X - 0.18, topY + 0.40, basePos.Z),
-		Color = cfg.RedColor,
-		Material = Enum.Material.SmoothPlastic,
-		Parent = model,
-	})
-	makePart({
-		Name = "CenterSplitBlueArc",
-		Size = Vector3.new(0.26, 0.30, 4.1),
-		CFrame = CFrame.new(basePos.X + 0.18, topY + 0.40, basePos.Z),
-		Color = cfg.BlueColor,
-		Material = Enum.Material.SmoothPlastic,
-		Parent = model,
-	})
+	local headerLbl = Instance.new("TextLabel")
+	headerLbl.Size = UDim2.new(1, -24, 0, 56)
+	headerLbl.Position = UDim2.new(0, 12, 0, 10)
+	headerLbl.BackgroundTransparency = 1
+	headerLbl.Font = Enum.Font.GothamBlack
+	headerLbl.Text = "SQUAD BOARD  •  0 - 0  •  WAIT 2:30"
+	headerLbl.TextColor3 = Color3.fromRGB(236, 240, 248)
+	headerLbl.TextScaled = true
+	headerLbl.Parent = bg
 
-	makePart({
-		Name = "DisplayBallStand",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.32, 1.35, 1.35),
-		CFrame = CFrame.new(basePos.X, topY + 0.62, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = silverTrim,
-		Material = Enum.Material.Slate,
-		Parent = model,
-	})
-	makePart({
-		Name = "CenterDisplayBall",
-		Shape = Enum.PartType.Ball,
-		Size = Vector3.new(1.76, 1.76, 1.76),
-		CFrame = CFrame.new(basePos.X, topY + 1.56, basePos.Z),
-		Color = Color3.fromRGB(204, 208, 214),
-		Material = Enum.Material.Leather,
-		Parent = model,
-	})
-
-	local screens: { ScreenHandle } = {}
-	local consoleSpecs = {
-		{ Name = "South", Dir = Vector3.new(0, 0, 1), Accent = Color3.fromRGB(214, 178, 68) },
-		{ Name = "North", Dir = Vector3.new(0, 0, -1), Accent = Color3.fromRGB(214, 178, 68) },
-		{ Name = "Red", Dir = Vector3.new(-1, 0, 0), Accent = cfg.RedColor },
-		{ Name = "Blue", Dir = Vector3.new(1, 0, 0), Accent = cfg.BlueColor },
-	}
-
-	local rCenter = 4.65
-	local screenY = topY + 1.18
-	local tiltAngle = math.rad(52)
-
-	for _, spec in consoleSpecs do
-		local pos = Vector3.new(
-			basePos.X + spec.Dir.X * rCenter,
-			screenY,
-			basePos.Z + spec.Dir.Z * rCenter
-		)
-		local baseLookCF = CFrame.lookAt(pos, pos + spec.Dir)
-		local tiltedCF = baseLookCF * CFrame.Angles(tiltAngle, 0, 0)
-
-		makePart({
-			Name = "ConsoleStand_" .. spec.Name,
-			Size = Vector3.new(4.4, 0.92, 1.4),
-			CFrame = CFrame.lookAt(
-				Vector3.new(basePos.X + spec.Dir.X * (rCenter - 0.35), topY + 0.68, basePos.Z + spec.Dir.Z * (rCenter - 0.35)),
-				Vector3.new(basePos.X + spec.Dir.X * (rCenter + 2), topY + 0.68, basePos.Z + spec.Dir.Z * (rCenter + 2))
-			),
-			Color = slateBase,
-			Material = Enum.Material.Slate,
-			Parent = model,
-		})
-
-		makePart({
-			Name = "ConsoleFrame_" .. spec.Name,
-			Size = Vector3.new(5.55, 3.25, 0.24),
-			CFrame = tiltedCF * CFrame.new(0, 0, 0.08),
-			Color = slateBase,
-			Material = Enum.Material.Slate,
-			CanCollide = true,
-			Parent = model,
-		})
-
-		makePart({
-			Name = "ConsoleAccent_" .. spec.Name,
-			Size = Vector3.new(5.2, 0.10, 0.14),
-			CFrame = tiltedCF * CFrame.new(0, -1.60, -0.05),
-			Color = spec.Accent,
-			Material = Enum.Material.SmoothPlastic,
-			Parent = model,
-		})
-
-		local screenPart = makePart({
-			Name = "ConsoleScreen_" .. spec.Name,
-			Size = Vector3.new(5.25, 2.98, 0.08),
-			CFrame = tiltedCF * CFrame.new(0, 0, -0.05),
-			Color = Color3.fromRGB(68, 74, 86),
-			Material = Enum.Material.SmoothPlastic,
-			Parent = model,
-		})
-
-		table.insert(screens, createScreenGui(screenPart, spec.Name))
-	end
+	local rosterLbl = Instance.new("TextLabel")
+	rosterLbl.Size = UDim2.new(1, -32, 1, -84)
+	rosterLbl.Position = UDim2.new(0, 16, 0, 74)
+	rosterLbl.BackgroundTransparency = 1
+	rosterLbl.Font = Enum.Font.GothamBold
+	rosterLbl.TextYAlignment = Enum.TextYAlignment.Top
+	rosterLbl.TextXAlignment = Enum.TextXAlignment.Left
+	rosterLbl.Text = "RED: --\nBLUE: --\nLOBBY: --"
+	rosterLbl.TextColor3 = Color3.fromRGB(184, 192, 206)
+	rosterLbl.TextSize = 24
+	rosterLbl.TextWrapped = true
+	rosterLbl.Parent = bg
 
 	self.Model = model
-	self.Screens = screens
+	self.HeaderLabel = headerLbl
+	self.RosterLabel = rosterLbl
 	return self
 end
 
-local function teamSortWeight(team: string): number
-	if team == "Red" then
-		return 1
-	elseif team == "Blue" then
-		return 2
-	end
-	return 3
-end
-
-function LobbyCenterTable:update(
-	entries: { PlayerInfoEntry },
-	redScore: number,
-	blueScore: number,
-	timerText: string
-)
-	local cfg = Config.Lobby
-
-	local redCount = 0
-	local blueCount = 0
-	local lobbyCount = 0
-
-	local sorted: { PlayerInfoEntry } = table.create(#entries)
-	for i, entry in entries do
-		sorted[i] = entry
-		if entry.Team == "Red" then
-			redCount += 1
-		elseif entry.Team == "Blue" then
-			blueCount += 1
-		else
-			lobbyCount += 1
-		end
+function LobbyCenterTable:update(entries: { PlayerEntry }, redScore: number, blueScore: number, timerStr: string)
+	if self.HeaderLabel then
+		self.HeaderLabel.Text = string.format("SQUAD BOARD  •  %d - %d  •  %s", redScore, blueScore, timerStr)
 	end
 
-	table.sort(sorted, function(a: PlayerInfoEntry, b: PlayerInfoEntry): boolean
-		local wa = teamSortWeight(a.Team)
-		local wb = teamSortWeight(b.Team)
-		if wa ~= wb then
-			return wa < wb
-		end
-		if a.Goals ~= b.Goals then
-			return a.Goals > b.Goals
-		end
-		if a.Touches ~= b.Touches then
-			return a.Touches > b.Touches
-		end
-		return a.Name < b.Name
-	end)
+	if self.RosterLabel then
+		local redNames: { string } = {}
+		local blueNames: { string } = {}
+		local lobbyNames: { string } = {}
 
-	local totalOnline = #sorted
-	local scoreStr = string.format("RED %d  -  %d BLUE", redScore, blueScore)
-	local onlineStr = string.format("%d ONLINE", totalOnline)
-	local redStr = string.format("RED SQUAD: %d", redCount)
-	local lobbyStr = string.format("IN LOBBY: %d", lobbyCount)
-	local blueStr = string.format("BLUE SQUAD: %d", blueCount)
-
-	for _, screen in self.Screens do
-		screen.ScoreLabel.Text = scoreStr
-		screen.TimerLabel.Text = timerText
-		screen.OnlineLabel.Text = onlineStr
-		screen.RedCountLabel.Text = redStr
-		screen.LobbyCountLabel.Text = lobbyStr
-		screen.BlueCountLabel.Text = blueStr
-		screen.EmptyLabel.Visible = (totalOnline == 0)
-
-		for rowIdx = 1, MAX_DISPLAY_ROWS do
-			local row = screen.Rows[rowIdx]
-			if rowIdx == MAX_DISPLAY_ROWS and totalOnline > MAX_DISPLAY_ROWS then
-				local extra = totalOnline - (MAX_DISPLAY_ROWS - 1)
-				row.Container.Visible = true
-				row.NameLabel.Text = string.format("+%d MORE PLAYERS IN SERVER", extra)
-				row.NameLabel.TextColor3 = Color3.fromRGB(174, 182, 198)
-				row.StatusBadge.Text = "SERVER"
-				row.StatusBadge.BackgroundColor3 = Color3.fromRGB(108, 116, 130)
-				row.GoalsLabel.Text = "-"
-				row.TouchesLabel.Text = "-"
-			elseif rowIdx <= totalOnline then
-				local info = sorted[rowIdx]
-				row.Container.Visible = true
-				row.NameLabel.Text = info.Name
-				row.NameLabel.TextColor3 = Color3.fromRGB(224, 228, 236)
-
-				if info.Team == "Red" then
-					row.StatusBadge.Text = "RED"
-					row.StatusBadge.BackgroundColor3 = cfg.RedColor
-				elseif info.Team == "Blue" then
-					row.StatusBadge.Text = "BLUE"
-					row.StatusBadge.BackgroundColor3 = cfg.BlueColor
-				else
-					row.StatusBadge.Text = "LOBBY"
-					row.StatusBadge.BackgroundColor3 = Color3.fromRGB(108, 116, 130)
-				end
-
-				row.GoalsLabel.Text = tostring(info.Goals)
-				row.GoalsLabel.TextColor3 = if info.Goals > 0
-					then Color3.fromRGB(218, 184, 72)
-					else Color3.fromRGB(164, 172, 188)
-				row.TouchesLabel.Text = tostring(info.Touches)
+		for _, e in entries do
+			local tag = if e.Goals > 0 then string.format("%s (%dG)", e.Name, e.Goals) else e.Name
+			if e.Team == "Red" then
+				table.insert(redNames, tag)
+			elseif e.Team == "Blue" then
+				table.insert(blueNames, tag)
 			else
-				row.Container.Visible = false
+				table.insert(lobbyNames, e.Name)
 			end
 		end
+
+		local redStr = if #redNames > 0 then table.concat(redNames, ", ") else "--"
+		local blueStr = if #blueNames > 0 then table.concat(blueNames, ", ") else "--"
+		local lobbyStr = if #lobbyNames > 0 then table.concat(lobbyNames, ", ") else "--"
+
+		self.RosterLabel.Text = string.format("RED: %s\nBLUE: %s\nLOBBY: %s", redStr, blueStr, lobbyStr)
 	end
 end
 
