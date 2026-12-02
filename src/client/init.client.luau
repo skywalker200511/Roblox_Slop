@@ -3,6 +3,7 @@
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
 -- - Initializes CameraController, HUDController (wired to ExitToLobby),
 --   LockerRoomController (Lobby Locker Room / Shop UI + 3D Orbit Preview Camera),
+--   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
 --   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
 --   ReplayController (cinematic 3D goal replays + 75% skip voting),
 --   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
@@ -22,6 +23,7 @@ local StarterGui = game:GetService("StarterGui")
 local Workspace = game:GetService("Workspace")
 
 local CameraController = require(script.CameraController)
+local CelebrationVFXController = require(script.CelebrationVFXController)
 local HUDController = require(script.HUDController)
 local LobbyDoorController = require(script.LobbyDoorController)
 local LobbyTVController = require(script.LobbyTVController)
@@ -79,6 +81,7 @@ local netSimulator = NetSimulator.new()
 local lobbyTVController = LobbyTVController.new()
 local lobbyDoorController = LobbyDoorController.new(remotes.LobbyAction, cameraController)
 local lockerRoomController = LockerRoomController.new(remotes.ShopAction, remotes.PlayerDataSync, cameraController)
+local celebrationVFXController = CelebrationVFXController.new(cameraController)
 local matchSummaryController = MatchSummaryController.new(remotes.MatchState, remotes.LobbyAction, cameraController)
 local replayController = ReplayController.new(remotes.ReplayEvent, cameraController)
 local playerController = PlayerController.new({
@@ -306,6 +309,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	replayController:update(clampedDt, timeNow)
 	cameraController:update(clampedDt, localPlayer.Character)
 	lockerRoomController:update(clampedDt)
+	celebrationVFXController:update(clampedDt, timeNow)
 	netSimulator:update(clampedDt, activeNetBall)
 	hudController:updateFrame(realBall, localPlayer.Character)
 	lobbyTVController:update(clampedDt)
