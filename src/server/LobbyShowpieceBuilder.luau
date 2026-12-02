@@ -1,6 +1,6 @@
 --!strict
--- Builds the 3D Lobby Showpiece Pedestals in the open rear showcase arc (+Z)
--- of the circular dressing room (15B-1: Common Pedestal, Placard & Trigger Pad).
+-- Builds the 3D Lobby Showpiece Pedestals and dressed 3D footballer mannequins
+-- in the open rear showcase arc (+Z) of the circular dressing room (15B-2).
 -- Slot layout along the rear arc (R = 44.5, facing center):
 --   Common    = 196 deg (rear-left)
 --   Legendary = 180 deg (rear-center, reserved for Task 17)
@@ -8,6 +8,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local CharacterBuilder = require(script.Parent.CharacterBuilder)
 local CosmeticsConfig = require(ReplicatedStorage.Shared.CosmeticsConfig)
 
 local LobbyShowpieceBuilder = {}
@@ -24,6 +25,8 @@ local RARITY_ACCENTS: { [string]: Color3 } = {
 	Epic = Color3.fromRGB(255, 92, 178),
 	Legendary = Color3.fromRGB(255, 212, 58),
 }
+
+local STANDING_ROOT_OFFSET_Y = 3.625
 
 local function makePart(props: {
 	Name: string,
@@ -59,6 +62,52 @@ local function makePart(props: {
 	return p
 end
 
+local function spawnMannequinOnStage(
+	parent: Instance,
+	bundle: CosmeticsConfig.ShowpieceBundle,
+	stageTopY: number,
+	standPos: Vector3,
+	center: Vector3
+): Model
+	local lookTarget = Vector3.new(center.X, stageTopY + STANDING_ROOT_OFFSET_Y, center.Z)
+	local standCF = CFrame.lookAt(Vector3.new(standPos.X, stageTopY + STANDING_ROOT_OFFSET_Y, standPos.Z), lookTarget)
+
+	local rig = CharacterBuilder.createRig(
+		"ShowpieceMannequin_" .. bundle.Rarity,
+		false,
+		standCF,
+		bundle.Name,
+		bundle.DisplayLoadout,
+		bundle.TeamPreview
+	)
+
+	local hum = rig:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	end
+
+	for _, desc in rig:GetDescendants() do
+		if desc:IsA("BasePart") then
+			desc.Anchored = true
+			desc.CanCollide = false
+			desc.CanQuery = false
+			desc.CanTouch = false
+			desc.CastShadow = false
+		end
+	end
+
+	rig:SetAttribute("IsShowpieceMannequin", true)
+	rig:SetAttribute("BundleId", bundle.Id)
+	rig:SetAttribute("BundleRarity", bundle.Rarity)
+	rig:SetAttribute("AnimState", "Idle")
+	rig:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
+	rig:SetAttribute("MoveSpeed", 0)
+	rig:SetAttribute("IsSprinting", false)
+	rig:SetAttribute("ChargeAlpha", 0)
+	rig.Parent = parent
+	return rig
+end
+
 local function buildPodiumForBundle(
 	parent: Instance,
 	center: Vector3,
@@ -89,6 +138,7 @@ local function buildPodiumForBundle(
 	local lowerH = 0.70
 	local upperH = 0.65
 	local totalStageH = lowerH + upperH -- Top of stage sits at floorY + 1.35
+	local stageTopY = floorY + totalStageH
 
 	makePart({
 		Name = "PedestalLower",
@@ -123,7 +173,10 @@ local function buildPodiumForBundle(
 		CanQuery = true,
 		Parent = model,
 	})
-	stageTop:SetAttribute("MannequinStandY", floorY + totalStageH)
+	stageTop:SetAttribute("MannequinStandY", stageTopY)
+
+	-- 2. Dressed 3D Showpiece Mannequin standing on the stage
+	spawnMannequinOnStage(model, bundle, stageTopY, basePos, center)
 
 	-- Soft accent spotlight illuminating the pedestal
 	local spotHolder = makePart({
@@ -143,7 +196,7 @@ local function buildPodiumForBundle(
 	spot.Shadows = false
 	spot.Parent = spotHolder
 
-	-- 2. Overhead Showpiece Tier Placard (floating cleanly above the mannequin's head)
+	-- 3. Overhead Showpiece Tier Placard (floating cleanly above the mannequin's head)
 	local signPart = makePart({
 		Name = "ShowpiecePlacard",
 		Size = Vector3.new(6.8, 2.1, 0.24),
@@ -203,7 +256,7 @@ local function buildPodiumForBundle(
 	priceLbl.TextScaled = true
 	priceLbl.Parent = bg
 
-	-- 3. Walk-Up Floor Trigger Pad directly in front of the pedestal (ready for 15C UI)
+	-- 4. Walk-Up Floor Trigger Pad directly in front of the pedestal (ready for 15C UI)
 	local padCF = podiumCF * CFrame.new(0, 0.06, -5.2)
 	local triggerPad = makePart({
 		Name = "ShowpieceTrigger",
