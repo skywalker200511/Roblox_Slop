@@ -6,9 +6,9 @@
 -- toggles, LMB+RMB Power Shot (20s reuse cooldown) with heavy follow-through &
 -- camera shake, loose-ball shot/volley pre-loading with W ball-homing, off-ball
 -- tackles (3s Slide Tackle cooldown, 1.5s Standing Poke cooldown), speed-scaled
--- Flick-Up (Space on-ball) / vertical Jump (Space off-ball), directional kickoff
--- facing for both halves, and clean freeze during Halftime, Fulltime, Goal
--- Replays, and the Lobby Locker Room preview.
+-- Flick-Up (Space on-ball) / vertical Jump (Space off-ball & in the Lobby),
+-- directional kickoff facing for both halves, and clean freeze during Halftime,
+-- Fulltime, Goal Replays, and the Lobby Locker Room preview.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -984,7 +984,29 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		if self:_isInLobby() or self:_isPitchFrozen() then
+		if self:_isPitchFrozen() then
+			return
+		end
+
+		-- Allow jumping in both the Lobby (when Locker Room is closed) and off-ball on the pitch
+		if InputConfig.matchesInput("Jump", input) then
+			if self.Root and self.Humanoid and self.State == "Free" then
+				local now = os.clock()
+				if self:_isInLobby() then
+					self:_tryJump(now)
+				else
+					local ball = Workspace:FindFirstChild("Football") :: BasePart?
+					if self:_hasPossession(ball) then
+						self:_tryFlickUp(now, ball)
+					else
+						self:_tryJump(now)
+					end
+				end
+			end
+			return
+		end
+
+		if self:_isInLobby() then
 			return
 		end
 
@@ -1005,18 +1027,6 @@ function PlayerController:_bindInputs()
 		end
 
 		local now = os.clock()
-
-		if InputConfig.matchesInput("Jump", input) then
-			if self.State == "Free" then
-				local ball = Workspace:FindFirstChild("Football") :: BasePart?
-				if self:_hasPossession(ball) then
-					self:_tryFlickUp(now, ball)
-				else
-					self:_tryJump(now)
-				end
-			end
-			return
-		end
 
 		if InputConfig.matchesInput("PowerShotMod", input) then
 			self.RmbDown = true
@@ -1300,6 +1310,17 @@ function PlayerController:update(dt: number)
 		self.CurrentVel = Vector3.zero
 		self.VerticalVel = 0
 		self.JumpHeightOffset = 0
+		if inLobby and self:_isLockerOpen() and root.Position.Y > (baseGroundY + 0.05) then
+			local groundedPos = Vector3.new(root.Position.X, baseGroundY, root.Position.Z)
+			root.CFrame = CFrame.lookAt(groundedPos, groundedPos + self.FacingDir)
+			if self.ActiveJumpAnim ~= nil then
+				self.ActiveJumpAnim = nil
+				local curAnim = char:GetAttribute("AnimState")
+				if curAnim == "JumpRun" or curAnim == "JumpStand" then
+					self:_setAnim("Idle", 0)
+				end
+			end
+		end
 		root.AssemblyLinearVelocity = Vector3.zero
 		char:SetAttribute("MoveSpeed", 0)
 		char:SetAttribute("IsSprinting", false)
