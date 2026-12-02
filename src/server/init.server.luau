@@ -4,10 +4,10 @@
 -- 2. Spawns TWO Goalkeepers (GoalkeeperNorth at -Z, GoalkeeperSouth at +Z),
 --    each synced to its defending team and launching catches to the farthest
 --    teammate strictly capped at the halfway line (Z = 0)
--- 3. Assigns each joining player a randomized hairstyle & hair color persisted
---    across their session (Mohawk, Fade, Braids, Bald, CurlyTop, BuzzCut, Spiky, Afro)
+-- 3. Loads/saves per-player Coins, Owned cosmetics, and Equipped Loadout via
+--    PlayerDataManager, wiring ShopAction & PlayerDataSync remotes
 -- 4. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
---    5s halftime stats/ratings screen, fulltime stats/ratings + Exit to Lobby)
+--    5s halftime stats/ratings screen, fulltime stats/ratings + Coin payouts)
 -- 5. Runs the 20Hz Goal Replay recorder + strike yardage + 3-phase speed curve
 --    + 75% player skip voting system
 -- 6. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
@@ -25,6 +25,7 @@ local GoalkeeperController = require(script.GoalkeeperController)
 local LobbyBuilder = require(script.LobbyBuilder)
 local MatchManager = require(script.MatchManager)
 local PitchBuilder = require(script.PitchBuilder)
+local PlayerDataManager = require(script.PlayerDataManager)
 local ReplayManager = require(script.ReplayManager)
 
 Players.CharacterAutoLoads = false
@@ -55,11 +56,16 @@ local ResetCameraRemote = makeRemote("ResetCamera")
 local LobbyActionRemote = makeRemote("LobbyAction")
 local MatchStateRemote = makeRemote("MatchState")
 local ReplayRemote = makeRemote("ReplayEvent")
+local ShopActionRemote = makeRemote("ShopAction")
+local PlayerDataSyncRemote = makeRemote("PlayerDataSync")
 
 local pitchRefs = PitchBuilder.build()
 local lobbyRefs = LobbyBuilder.build()
 
-local matchManager = MatchManager.new(MatchStateRemote)
+local playerDataManager = PlayerDataManager.new(PlayerDataSyncRemote)
+local matchManager = MatchManager.new(MatchStateRemote, function(player: Player, amount: number, reason: string)
+	playerDataManager:awardCoins(player, amount, reason)
+end)
 local replayManager = ReplayManager.new(ReplayRemote)
 
 type PlayerCooldowns = {
@@ -374,6 +380,7 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 		player.Character:Destroy()
 	end
 
+	playerDataManager:loadPlayer(player)
 	local st = matchManager:ensurePlayer(player)
 	resetPlayerCooldowns(player)
 	local appearance = getOrRollAppearance(player)
@@ -466,6 +473,22 @@ LobbyActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any
 	end
 end)
 
+ShopActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, payload: any)
+	if typeof(actionName) ~= "string" then
+		return
+	end
+
+	if actionName == "RequestSync" then
+		playerDataManager:syncToClient(player)
+	elseif actionName == "BuyItem" and typeof(payload) == "string" then
+		playerDataManager:buyItem(player, payload)
+	elseif actionName == "EquipItem" and typeof(payload) == "string" then
+		playerDataManager:equipItem(player, payload)
+	elseif actionName == "SetJerseyNumber" and typeof(payload) == "number" then
+		playerDataManager:setJerseyNumber(player, payload)
+	end
+end)
+
 ReplayRemote.OnServerEvent:Connect(function(player: Player, actionName: any)
 	if actionName == "VoteSkip" then
 		replayManager:registerSkipVote(player, getActivePitchPlayers())
@@ -489,11 +512,16 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	activeSlides[player] = nil
 	playerCooldowns[player] = nil
 	playerAppearances[player] = nil
+	playerDataManager:unloadPlayer(player)
 	matchManager:removePlayer(player)
 	task.defer(function()
 		replayManager:handleVoterPoolChange(getActivePitchPlayers())
 		broadcastScoreAndLobbyDisplays()
 	end)
+end)
+
+game:BindToClose(function()
+	playerDataManager:saveAll()
 end)
 
 for idx, player in Players:GetPlayers() do

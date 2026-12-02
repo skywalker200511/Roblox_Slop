@@ -4,12 +4,14 @@
 --   SecondHalf (2:30, swapped sides & GK teams) -> Fulltime (final stats/ratings
 --   + MVP + Go to Lobby option -> auto-reset for next match)
 -- - Tracks per-player Goals, Assists, Shots, Tackles, Touches, Goal Events log
---   (including shot distance in yards), and computes 1.0–10.0 Player Ratings + MVP.
+--   (including shot distance in yards), computes 1.0–10.0 Player Ratings + MVP,
+--   and awards Coins (+5 Goal, +5 Assist, +1 Tackle, +20 Match Completed, +10 MVP).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local CosmeticsConfig = require(ReplicatedStorage.Shared.CosmeticsConfig)
 
 local MatchManager = {}
 MatchManager.__index = MatchManager
@@ -45,10 +47,14 @@ export type RatingRow = {
 	Rating: number,
 }
 
-function MatchManager.new(matchStateRemote: RemoteEvent)
+function MatchManager.new(
+	matchStateRemote: RemoteEvent,
+	onAwardCoins: ((player: Player, amount: number, reason: string) -> ())?
+)
 	local self = setmetatable({}, MatchManager)
 
 	self.MatchStateRemote = matchStateRemote
+	self.OnAwardCoins = onAwardCoins
 	self.Phase = "Waiting" -- "Waiting" | "FirstHalf" | "Halftime" | "SecondHalf" | "Fulltime"
 	self.Half = 1
 	self.TimeRemaining = Config.Match.HalfDuration or 150
@@ -63,6 +69,12 @@ function MatchManager.new(matchStateRemote: RemoteEvent)
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", false)
 	return self
+end
+
+function MatchManager:_awardCoins(player: Player?, amount: number, reason: string)
+	if player and player.Parent and amount > 0 and self.OnAwardCoins then
+		self.OnAwardCoins(player, amount, reason)
+	end
 end
 
 function MatchManager:ensurePlayer(player: Player): PlayerMatchStats
@@ -118,11 +130,9 @@ function MatchManager:recordTackle(player: Player)
 	local st = self:ensurePlayer(player)
 	st.Tackles += 1
 	st.Participated = true
+	self:_awardCoins(player, CosmeticsConfig.CoinRewards.Tackle, "Tackle")
 end
 
--- Returns which team attacks the given goal end (-1 = AwayGoal/-Z, +1 = HomeGoal/+Z).
--- 1st Half: Red attacks -Z (defends +Z), Blue attacks +Z (defends -Z).
--- 2nd Half: Swapped! Blue attacks -Z (defends +Z), Red attacks +Z (defends -Z).
 function MatchManager:getAttackingTeamForGoal(goalEndSign: number): string
 	if self.Half == 1 then
 		return if goalEndSign < 0 then "Red" else "Blue"
@@ -131,7 +141,6 @@ function MatchManager:getAttackingTeamForGoal(goalEndSign: number): string
 	end
 end
 
--- Returns which team defends the given goal end (-1 = North/-Z, +1 = South/+Z).
 function MatchManager:getDefendingTeamForGoal(goalEndSign: number): string
 	if self.Half == 1 then
 		return if goalEndSign < 0 then "Blue" else "Red"
@@ -140,7 +149,6 @@ function MatchManager:getDefendingTeamForGoal(goalEndSign: number): string
 	end
 end
 
--- Returns the spawn side Z sign (+1 or -1) for a team in the current half.
 function MatchManager:getTeamDefendEndSign(teamSide: string): number
 	if self.Half == 1 then
 		return if teamSide == "Red" then 1 else -1
@@ -208,6 +216,7 @@ function MatchManager:recordGoal(
 		if st.Team == scoringTeam then
 			st.Goals += 1
 			lastTouchPlayer:SetAttribute("Goals", st.Goals)
+			self:_awardCoins(lastTouchPlayer, CosmeticsConfig.CoinRewards.Goal, "Goal")
 
 			if prevTouchPlayer and prevTouchPlayer ~= lastTouchPlayer and prevTouchPlayer.Parent and prevTouchAge <= 8.0 then
 				local pSt = self:ensurePlayer(prevTouchPlayer)
@@ -215,6 +224,7 @@ function MatchManager:recordGoal(
 					pSt.Assists += 1
 					prevTouchPlayer:SetAttribute("Assists", pSt.Assists)
 					assistName = if prevTouchPlayer.DisplayName ~= "" then prevTouchPlayer.DisplayName else prevTouchPlayer.Name
+					self:_awardCoins(prevTouchPlayer, CosmeticsConfig.CoinRewards.Assist, "Assist")
 				end
 			end
 		else
@@ -235,8 +245,8 @@ function MatchManager:recordGoal(
 	return entry
 end
 
-function MatchManager:computePlayerRatings(includeResultBonus: boolean): ({ RatingRow }, RatingRow?)
-	local rows: { RatingRow } = {}
+function MatchManager:computePlayerRatings(includeResultBonus: boolean): ({ RatingRow }, RatingRow?, Player?)
+	local entries: { { row: RatingRow, player: Player } } = {}
 
 	local winner = "Draw"
 	if self.RedScore > self.BlueScore then
@@ -264,31 +274,40 @@ function MatchManager:computePlayerRatings(includeResultBonus: boolean): ({ Rati
 			end
 
 			local rating = math.clamp(math.floor(raw * 10 + 0.5) / 10, 4.5, 10.0)
-			table.insert(rows, {
-				Name = if player.DisplayName ~= "" then player.DisplayName else player.Name,
-				Team = st.Team,
-				Goals = st.Goals,
-				Assists = st.Assists,
-				Shots = st.Shots,
-				Tackles = st.Tackles,
-				Touches = st.Touches,
-				Rating = rating,
+			table.insert(entries, {
+				player = player,
+				row = {
+					Name = if player.DisplayName ~= "" then player.DisplayName else player.Name,
+					Team = st.Team,
+					Goals = st.Goals,
+					Assists = st.Assists,
+					Shots = st.Shots,
+					Tackles = st.Tackles,
+					Touches = st.Touches,
+					Rating = rating,
+				},
 			})
 		end
 	end
 
-	table.sort(rows, function(a: RatingRow, b: RatingRow): boolean
-		if a.Rating ~= b.Rating then
-			return a.Rating > b.Rating
+	table.sort(entries, function(a, b): boolean
+		if a.row.Rating ~= b.row.Rating then
+			return a.row.Rating > b.row.Rating
 		end
-		if a.Goals ~= b.Goals then
-			return a.Goals > b.Goals
+		if a.row.Goals ~= b.row.Goals then
+			return a.row.Goals > b.row.Goals
 		end
-		return a.Name < b.Name
+		return a.row.Name < b.row.Name
 	end)
 
-	local mvp = if #rows > 0 then rows[1] else nil
-	return rows, mvp
+	local rows: { RatingRow } = table.create(#entries)
+	for i, e in entries do
+		rows[i] = e.row
+	end
+
+	local mvpRow = if #entries > 0 then entries[1].row else nil
+	local mvpPlayer = if #entries > 0 then entries[1].player else nil
+	return rows, mvpRow, mvpPlayer
 end
 
 function MatchManager:buildSummaryPayload(): { [string]: any }
@@ -412,6 +431,19 @@ function MatchManager:enterFulltime(onFreeze: () -> ())
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", true)
 	onFreeze()
+
+	-- Award Match Completed (+20) to all participating players and MVP Bonus (+10) to top rating
+	local _, _, mvpPlayer = self:computePlayerRatings(true)
+	for _, player in Players:GetPlayers() do
+		local st = self.PlayerStats[player]
+		if st and (st.Participated or st.Team == "Red" or st.Team == "Blue") then
+			self:_awardCoins(player, CosmeticsConfig.CoinRewards.MatchCompleted, "Match Completed")
+		end
+	end
+	if mvpPlayer then
+		self:_awardCoins(mvpPlayer, CosmeticsConfig.CoinRewards.MVPBonus, "Match MVP")
+	end
+
 	self:broadcastOverlay()
 end
 
@@ -434,7 +466,6 @@ function MatchManager:step(
 		return
 	end
 
-	-- If everyone left the pitch to the lobby, cleanly pause & reset back to Waiting
 	if activePitchCount == 0 and self.Phase ~= "Waiting" then
 		self.Phase = "Waiting"
 		self:resetMatchStats(false)
