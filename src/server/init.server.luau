@@ -9,8 +9,8 @@
 --    applying live zero-respawn 3D cosmetics via CharacterBuilder
 -- 4. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
 --    5s halftime stats/ratings screen, fulltime stats/ratings + Coin payouts)
--- 5. Runs the 20Hz Goal Replay recorder + strike yardage + 3-phase speed curve
---    + 75% player skip voting system (keeping replays free of celebration emotes)
+-- 5. Drives the Post-Goal Scorer Celebration focus window (Task 20) followed by
+--    the 20Hz Goal Replay recorder + strike yardage + 3-phase speed curve + 75% skip
 -- 6. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
 --    1.5s Standing Tackle / Poke)
 
@@ -62,6 +62,10 @@ local PlayerDataSyncRemote = makeRemote("PlayerDataSync")
 
 local pitchRefs = PitchBuilder.build()
 local lobbyRefs = LobbyBuilder.build()
+
+workspace:SetAttribute("GoalCelebrationActive", false)
+workspace:SetAttribute("GoalScorerUserId", 0)
+workspace:SetAttribute("GoalScoringTeam", "")
 
 local playerDataManager = PlayerDataManager.new(PlayerDataSyncRemote)
 local matchManager = MatchManager.new(MatchStateRemote, function(player: Player, amount: number, reason: string)
@@ -133,6 +137,26 @@ local function getActivePitchPlayers(): { Player }
 		end
 	end
 	return list
+end
+
+local function clearGoalCelebrationState()
+	workspace:SetAttribute("GoalCelebrationActive", false)
+	workspace:SetAttribute("GoalScorerUserId", 0)
+	workspace:SetAttribute("GoalScoringTeam", "")
+
+	local nowServer = workspace:GetServerTimeNow()
+	for _, player in getActivePitchPlayers() do
+		local char = player.Character
+		if char and char.Parent then
+			if char:GetAttribute("AnimState") == "Celebrate" then
+				char:SetAttribute("AnimState", "Idle")
+				char:SetAttribute("AnimStartTime", nowServer)
+			end
+			if (char:GetAttribute("SyncedCelebration") :: string?) ~= "" then
+				char:SetAttribute("SyncedCelebration", "")
+			end
+		end
+	end
 end
 
 local function getLobbySpawnCF(playerIndex: number): CFrame
@@ -257,6 +281,7 @@ local function broadcastScoreAndLobbyDisplays()
 end
 
 local function resetPitchForKickoff(resetCameraForLobbyToo: boolean?)
+	clearGoalCelebrationState()
 	table.clear(activeSlides)
 	syncGoalkeeperTeams()
 	ballController:setFrozen(false)
@@ -299,10 +324,11 @@ goalManager = GoalManager.new(
 		local goalBallPos = if ballController.Ball then ballController.Ball.Position else Vector3.zero
 		local shotYards = replayManager:computeCurrentShotYards(goalEndSign, goalBallPos)
 
+		local lastTouch = ballController.LastTouchPlayer
 		local prevAge = os.clock() - (ballController.PrevTouchTime or 0)
 		local goalEntry = matchManager:recordGoal(
 			goalEndSign,
-			ballController.LastTouchPlayer,
+			lastTouch,
 			ballController.PrevTouchPlayer,
 			prevAge,
 			shotYards
@@ -319,8 +345,26 @@ goalManager = GoalManager.new(
 		end
 		broadcastScoreAndLobbyDisplays()
 
-		-- Keep players in their authentic in-game animations during the 1.1s
-		-- post-goal capture so the replay matches live match action (Task 19).
+		-- Task 20: Open post-goal celebration focus window on the goal scorer
+		-- before launching the clean (non-celebrating) Goal Replay.
+		local scorerPlayer: Player? = nil
+		if not goalEntry.IsOwnGoal and lastTouch and lastTouch.Parent and not isPlayerInLobby(lastTouch) then
+			local st = matchManager:ensurePlayer(lastTouch)
+			if st.Team == goalEntry.ScoringTeam then
+				scorerPlayer = lastTouch
+			end
+		end
+
+		local celebrationDelay = 0
+		if scorerPlayer then
+			celebrationDelay = Config.Match.GoalCelebrationDuration or 4.5
+			workspace:SetAttribute("GoalScorerUserId", scorerPlayer.UserId)
+			workspace:SetAttribute("GoalScoringTeam", goalEntry.ScoringTeam)
+			workspace:SetAttribute("GoalCelebrationActive", true)
+		else
+			clearGoalCelebrationState()
+		end
+
 		replayManager:beginGoalCapture({
 			scoringTeam = goalEntry.ScoringTeam,
 			scorerName = goalEntry.ScorerName,
@@ -337,7 +381,7 @@ goalManager = GoalManager.new(
 			if matchManager:isPlaying() then
 				resetPitchForKickoff(false)
 			end
-		end)
+		end, celebrationDelay, clearGoalCelebrationState)
 	end
 )
 
@@ -551,16 +595,17 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		return
 	end
 	local data = if typeof(payload) == "table" then payload else {}
+	local celebrationActive = workspace:GetAttribute("GoalCelebrationActive") == true
 
 	if actionName == "ResetPlay" then
-		if isPlayerInLobby(player) or replayManager.IsPlayingReplay or matchManager:isFrozenPhase() then
+		if isPlayerInLobby(player) or replayManager:isBusy() or matchManager:isFrozenPhase() or celebrationActive then
 			return
 		end
 		resetPitchForKickoff(false)
 		return
 	end
 
-	if isPlayerInLobby(player) or replayManager.IsPlayingReplay or matchManager:isFrozenPhase() then
+	if isPlayerInLobby(player) or replayManager:isBusy() or matchManager:isFrozenPhase() or celebrationActive then
 		return
 	end
 
@@ -651,9 +696,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local now = os.clock()
 	local activePitchPlayers = getActivePitchPlayers()
 
-	local isReplayBusy = replayManager.IsPlayingReplay or replayManager.IsCapturingPostGoal
+	local isReplayBusy = replayManager:isBusy()
 	matchManager:step(clampedDt, #activePitchPlayers, isReplayBusy, {
 		onFreeze = function()
+			clearGoalCelebrationState()
 			replayManager:stopReplay()
 			ballController:setFrozen(true)
 			table.clear(activeSlides)
@@ -672,7 +718,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end,
 	})
 
-	local shouldFreezeBall = matchManager:isFrozenPhase() or replayManager.IsPlayingReplay
+	local shouldFreezeBall = matchManager:isFrozenPhase()
+		or replayManager.IsPlayingReplay
+		or replayManager.IsWaitingToStartPlayback
 	if ballController.Frozen ~= shouldFreezeBall then
 		ballController:setFrozen(shouldFreezeBall)
 	end

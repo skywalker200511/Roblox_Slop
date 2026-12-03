@@ -8,7 +8,7 @@
 -- tackles (3s Slide Tackle cooldown, 1.5s Standing Poke cooldown), speed-scaled
 -- Flick-Up (Space on-ball) / vertical Jump (Space off-ball & in the Lobby),
 -- directional kickoff facing for both halves, and clean freeze during Halftime,
--- Fulltime, Goal Replays, and the Lobby Locker Room preview.
+-- Fulltime, Goal Celebrations, Goal Replays, and the Lobby Locker Room preview.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -225,7 +225,9 @@ function PlayerController:_isPitchFrozen(): boolean
 	if self:_isInLobby() then
 		return false
 	end
-	return workspace:GetAttribute("MatchFrozen") == true or workspace:GetAttribute("ReplayPlaying") == true
+	return workspace:GetAttribute("MatchFrozen") == true
+		or workspace:GetAttribute("ReplayPlaying") == true
+		or workspace:GetAttribute("GoalCelebrationActive") == true
 end
 
 function PlayerController:resetAbilityCooldowns()

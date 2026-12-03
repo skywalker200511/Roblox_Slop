@@ -4,6 +4,7 @@
 -- - Initializes CameraController, HUDController (wired to ExitToLobby),
 --   LockerRoomController (Lobby Locker Room / Shop UI + 3D Orbit Preview Camera),
 --   ShowpieceController (Lobby Showpiece walk-up bundle inspect & buy modal),
+--   GoalCelebrationController (Post-goal scorer camera focus & celebration UI),
 --   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
 --   LobbyAtmosphereController (Brainrot floating props/ticker + pulsating rainbow lights),
 --   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
@@ -25,6 +26,7 @@ local Workspace = game:GetService("Workspace")
 
 local CameraController = require(script.CameraController)
 local CelebrationVFXController = require(script.CelebrationVFXController)
+local GoalCelebrationController = require(script.GoalCelebrationController)
 local HUDController = require(script.HUDController)
 local LobbyAtmosphereController = require(script.LobbyAtmosphereController)
 local LobbyDoorController = require(script.LobbyDoorController)
@@ -86,6 +88,7 @@ local lobbyDoorController = LobbyDoorController.new(remotes.LobbyAction, cameraC
 local lobbyAtmosphereController = LobbyAtmosphereController.new()
 local lockerRoomController = LockerRoomController.new(remotes.ShopAction, remotes.PlayerDataSync, cameraController)
 local showpieceController = ShowpieceController.new(remotes.ShopAction, remotes.PlayerDataSync, cameraController)
+local goalCelebrationController = GoalCelebrationController.new(cameraController)
 local celebrationVFXController = CelebrationVFXController.new(cameraController)
 local matchSummaryController = MatchSummaryController.new(remotes.MatchState, remotes.LobbyAction, cameraController)
 local replayController = ReplayController.new(remotes.ReplayEvent, cameraController)
@@ -334,6 +337,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local activeNetBall = replayController:getReplayBall() or realBall
 
 	playerController:update(clampedDt)
+	goalCelebrationController:update(clampedDt)
 	replayController:update(clampedDt, timeNow)
 	cameraController:update(clampedDt, localPlayer.Character)
 	lockerRoomController:update(clampedDt)

@@ -1,11 +1,11 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
--- Includes pitch/stadium geometry, grey-textured circular domed dressing room
--- lobby with soft light Red & Blue palette, 5-minute 2-half match & skippable
--- goal replay rules, calmer movement & dribbling, time-scaled ball physics,
--- speed-scaled flick-ups, quick-tap knock-on push touches, loose-ball shot/volley
--- pre-loading with W ball-homing, balanced action cooldowns, and angle-covering
--- dual Goalkeeper AI with capped box rush and wide spread stance.
+-- Includes pitch/stadium geometry, circular domed dressing room lobby geometry,
+-- 5-minute 2-half match, post-goal celebration focus window, skippable goal
+-- replay rules (yards + 3-phase slow/0.75x/slow), calmer movement & dribbling,
+-- time-scaled ball physics, speed-scaled flick-ups, quick-tap knock-on push
+-- touches, loose-ball shot/volley pre-loading with W ball-homing, balanced
+-- action cooldowns (20s Power Shot, 3s Slide Tackle, 1.5s Poke), and dual GK AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -16,80 +16,78 @@ local Config = {
 		Width = 248, -- X runs from -124 to +124
 		ApronPadding = 42,
 		LineWidth = 1.1,
-		CenterCircleRadius = 34,
-		PenaltyBoxWidth = 126,
-		PenaltyBoxDepth = 56,
-		GoalBoxWidth = 64,
-		GoalBoxDepth = 22,
-		PenaltySpotDistance = 38,
-		PenaltyArcRadius = 28,
-		CornerArcRadius = 7.0,
-	},
-
-	-- Grey-textured circular domed dressing room lobby + soft light Red & Blue palette
-	Lobby = {
-		Center = Vector3.new(0, 120, 700), -- Floor top sits at Y = 120.0
-		Radius = 56, -- 112-stud diameter circular room
-		WallHeight = 26,
-		DomeHeight = 20,
-		Segments = 32,
-		CenterDaisRadius = 11.5,
-		SpawnPos = Vector3.new(0, 123.65, 722),
-		RedColor = Color3.fromRGB(214, 104, 110), -- Soft light coral-red
-		RedAccent = Color3.fromRGB(228, 138, 142), -- Soft rose trim
-		RedFloorTint = Color3.fromRGB(138, 108, 112), -- Muted dusty-rose grey track
-		BlueColor = Color3.fromRGB(98, 158, 224), -- Soft light sky-blue
-		BlueAccent = Color3.fromRGB(138, 184, 236), -- Soft powder-blue trim
-		BlueFloorTint = Color3.fromRGB(106, 122, 142), -- Muted slate-blue grey track
+		CenterCircleRadius = 26,
+		PenaltyBoxWidth = 114,
+		PenaltyBoxDepth = 50,
+		GoalBoxWidth = 54,
+		GoalBoxDepth = 18,
+		PenaltySpotOffset = 34,
+		CornerArcRadius = 5.5,
 	},
 
 	Goal = {
 		Width = 38,
 		Height = 14.5,
 		Depth = 12.5,
-		PostThickness = 0.96,
+		PostThickness = 0.65,
 		AwayGoalZ = -190,
 		HomeGoalZ = 190,
 	},
 
-	-- Close third-person & first-person camera framed for ~6.8-stud footballers
-	Camera = {
-		DefaultDistance = 12.6,
-		MinThirdPersonDistance = 7.5,
-		MaxThirdPersonDistance = 19.0,
-		FirstPersonThreshold = 2.0,
-		FocusHeight = 2.05,
-		ShoulderOffset = 0.0,
-		FirstPersonEyeHeight = 2.38,
-		DefaultPitchDeg = -8,
-		MinPitchDeg = -28,
-		MaxPitchDeg = 46,
-		MouseSensitivity = 0.24,
-		FollowSmoothness = 20,
-		FieldOfView = 72,
+	-- Circular Domed Dressing Room Lobby (elevated cleanly above the stadium at Y = 120)
+	-- Uses a soft, lighter Red & Blue team palette paired with clean white dressing room walls
+	Lobby = {
+		Center = Vector3.new(0, 120, 0),
+		Radius = 56,
+		WallHeight = 26,
+		DomeHeight = 20,
+		Segments = 32,
+		CenterDaisRadius = 11.5,
+		SpawnPos = Vector3.new(0, 123.65, 22),
+		RedColor = Color3.fromRGB(224, 96, 102), -- Soft light coral-crimson red
+		RedAccent = Color3.fromRGB(246, 152, 156),
+		RedFloorTint = Color3.fromRGB(248, 226, 228),
+		BlueColor = Color3.fromRGB(88, 156, 232), -- Soft light sky-cerulean blue
+		BlueAccent = Color3.fromRGB(148, 198, 248),
+		BlueFloorTint = Color3.fromRGB(222, 236, 250),
+	},
 
+	Camera = {
+		DefaultDistance = 12.5,
+		MinThirdPersonDistance = 6.5,
+		MaxThirdPersonDistance = 18.0,
+		FirstPersonThreshold = 3.2,
+		FocusHeight = 2.55,
+		FirstPersonEyeHeight = 2.80,
+		ShoulderOffset = 0,
+		DefaultPitchDeg = -13,
+		MinPitchDeg = -46,
+		MaxPitchDeg = 32,
+		MouseSensitivity = 0.24,
+		FollowSmoothness = 26,
+		FieldOfView = 70,
 		ShotZoomIn = 2.6,
-		PowerShotZoomIn = 3.8,
+		PowerShotZoomIn = 3.6,
 		ShotFovDelta = -5.5,
-		PowerShotFovDelta = -9.5,
-		CurveIdleShift = 1.65,
-		CurveShootShift = 3.1,
-		CurveIdleRollDeg = 2.2,
+		PowerShotFovDelta = -8.5,
+		CurveIdleShift = 2.0,
+		CurveShootShift = 2.8,
+		CurveIdleRollDeg = 3.0,
 		CurveShootRollDeg = 5.0,
 	},
 
-	-- Calmer, weightier overall pace: lower walk/sprint, gentler turning, slightly slower on-ball dribble
+	-- Deliberate, calmer footballer movement + crisp vertical jump (one-footed in motion, two-footed standing)
 	Movement = {
-		WalkSpeed = 12.2,
-		SprintSpeed = 17.2,
-		DribbleSpeedMultiplier = 0.89,
-		Acceleration = 64,
-		Deceleration = 64,
-		TurnResponsiveness = 11.5,
+		WalkSpeed = 12.6,
+		SprintSpeed = 19.6,
+		DribbleSpeedMultiplier = 0.94,
+		Acceleration = 78,
+		Deceleration = 74,
+		TurnResponsiveness = 15,
 		MaxStamina = 100,
-		StaminaDrainPerSec = 18,
-		StaminaRegenPerSec = 20,
-		StaminaExhaustCooldown = 1.0,
+		StaminaDrainPerSec = 20,
+		StaminaRegenPerSec = 22,
+		StaminaExhaustCooldown = 1.6,
 		JumpVelocity = 19.0,
 		StandingJumpVelocity = 20.0,
 		JumpGravity = 58,
@@ -100,91 +98,80 @@ local Config = {
 		JumpAirControlAccel = 11,
 	},
 
-	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay)
-	-- + height-aware Foot / Knee / Chest control up to a realistic speed cap.
+	-- Time-scaled gliding football (~0.84x speed + 0.706x effective gravity preserves exact range & arc height)
 	Ball = {
-		Radius = 0.88,
-		SpawnPos = Vector3.new(0, 0.90, 0),
+		Radius = 1.05,
+		SpawnPos = Vector3.new(0, 1.05, 0),
 		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
-		GravityScale = 0.08,
+
+		GravityScale = 0.438,
+		MagnusStrength = 0.48,
 		AirDrag = 0.044,
-		GroundDrag = 0.48,
-		MagnusStrength = 0.50,
-		GroundMagnusMultiplier = 1.75,
-		SpinDecayAir = 0.16,
-		SpinDecayGround = 0.25,
+		GroundDrag = 1.24,
+		SpinDecayAir = 0.22,
+		SpinDecayGround = 2.1,
 
-		ClaimRange = 6.0,
-		AerialClaimRange = 5.4,
-		ClaimMaxHeight = 6.4,
-		KneeControlMinHeight = 2.05,
-		ChestControlMinHeight = 3.75,
-		ClaimMaxSpeed = 80,
-		FootLeadForward = 2.08,
-		FootSideOffset = 0.45,
-		PossessionDribbleTapInterval = 0.22,
+		ClaimRange = 3.85,
+		ClaimMaxHeight = 2.35,
+		ClaimMaxSpeed = 115,
 		BodyDeflectRadius = 2.3,
+
+		TrapMinHeight = 1.35,
+		TrapChestMinHeight = 3.65,
+		TrapMaxHeight = 6.20,
+		TrapRange = 4.3,
+		TrapMaxSpeed = 118,
+
+		FootLeadForward = 2.35,
+		FootSideOffset = 0.28,
+		DribbleTapInterval = 0.25,
 	},
 
-	-- Power-scaled shot accuracy error settings (degrees of max half-angle spread).
-	ShotError = {
-		Enabled = true,
-		NormalMinDeg = 0.4,
-		NormalMaxDeg = 4.6,
-		CurveMinDeg = 0.65,
-		CurveMaxDeg = 5.4,
-		PowerMinDeg = 2.4,
-		PowerMaxDeg = 8.4,
-		AerialDeg = 3.0,
-		VerticalRatio = 0.42,
-		UpwardBias = 0.48,
-		SprintPenaltyDeg = 1.25,
-		ChargeExponent = 1.25,
-	},
-
-	-- Shooting, quick-tap knock-on push touches, loose-ball pre-loading,
-	-- speed-scaled flick-up (Space in possession), dribble move, volley, and tackle tuning.
 	Actions = {
 		ChargeFillTime = 1.15,
-		GroundAimPitchDeg = -6,
-		MaxAimPitchDeg = 28,
-		MinElevation = 0.0,
-		MaxElevation = 0.46,
-
-		-- Quick LMB tap while in possession pushes the ball ahead in stride (knock-on)
-		KnockOnMaxCharge = 0.16,
-		KnockOnCarryMultiplier = 0.58,
-		KnockOnSelfLock = 0.45,
-		KnockOnCooldown = 0.30,
-		KnockOnServerLeadBuffer = 0.055,
-
-		PreloadMaxDistance = 26,
+		PreloadMaxDistance = 26.0,
 		PreloadLookDot = 0.68,
 		FirstTimeQueueWindow = 1.15,
 
+		-- Quick LMB tap (short hold <= 0.16s) while possessing pushes the ball ahead in full stride
+		KnockOnMaxCharge = 0.16,
+		KnockOnMinSpeed = 24.0,
+		KnockOnSpeedBonus = 13.5,
+		KnockOnCarryScale = 1.20,
+		KnockOnLift = 0.02,
+		KnockOnSelfLock = 0.45,
+		KnockOnCooldown = 0.30,
+
 		NormalShot = {
-			Range = 8.4,
-			MinPower = 22,
-			MaxPower = 86,
-			BaseLift = 0.14,
+			Range = 6.5,
+			MinPower = 49,
+			MaxPower = 85,
+			BaseLift = 0.17,
+			ChargeLiftBonus = 0.14,
+			PitchLiftScale = 0.90,
+			SpinAmount = 9,
 			Cooldown = 0.36,
 		},
 
 		CurveShot = {
-			Range = 8.6,
-			MinPower = 26,
-			MaxPower = 78,
-			BaseLift = 0.15,
-			SpinAmount = 19,
-			CounterAimOffset = 0.12,
+			Range = 6.5,
+			MinPower = 48,
+			MaxPower = 81,
+			BaseLift = 0.19,
+			ChargeLiftBonus = 0.14,
+			PitchLiftScale = 0.88,
+			SpinAmount = 42,
+			CounterAimOffset = 0.25,
 			Cooldown = 0.42,
 		},
 
 		PowerShot = {
-			Range = 8.8,
-			MinPower = 82,
-			MaxPower = 112,
-			BaseLift = 0.10,
+			Range = 6.8,
+			MinPower = 79,
+			MaxPower = 119,
+			BaseLift = 0.16,
+			ChargeLiftBonus = 0.12,
+			PitchLiftScale = 0.86,
 			SpinAmount = 12,
 			CounterAimOffset = 0.06,
 			Cooldown = 0.50,
@@ -193,52 +180,53 @@ local Config = {
 
 		-- Speed-scaled flick-up with stronger horizontal speed so the ball stays well ahead of the player
 		FlickUp = {
-			Range = 7.4,
-			MaxGroundBallY = 3.4,
-			StandingUpwardVelocity = 13.8,
-			RunningUpwardBonus = 1.8,
-			StandingForwardVelocity = 4.8,
-			MovingForwardMultiplier = 1.42,
-			MovingForwardBonus = 5.8,
-			MaxForwardVelocity = 30.0,
-			ServerLeadBuffer = 0.065,
-			Backspin = 6,
+			Range = 6.2,
+			MaxGroundBallY = 2.6,
+			StandingForwardSpeed = 7.6,
+			ForwardCarryScale = 1.15,
+			ForwardExtraBoost = 5.2,
+			StandingUpwardSpeed = 24.5,
+			SpeedUpwardBonus = 0.24,
+			MaxUpwardSpeed = 30.0,
+			Backspin = 11.0,
 			Cooldown = 0.50,
 		},
 
 		DribbleMove = {
-			SideBurstSpeed = 20,
-			ForwardBurstSpeed = 14,
-			Duration = 0.24,
-			Cooldown = 0.38,
-			BallSideSnap = 1.15,
-			BallForwardSnap = 2.35,
+			Range = 6.2,
+			SidePush = 17.5,
+			ForwardPush = 22.0,
+			Lift = 0.05,
+			Cooldown = 0.42,
 		},
 
 		Volley = {
-			Range = 12.5,
-			MinBallY = 1.6,
-			MaxBallY = 13.5,
-			MinPower = 62,
-			MaxPower = 92,
-			Lift = 0.14,
-			RecoveryTime = 0.38,
+			Range = 7.2,
+			MinBallY = 2.35,
+			MaxBallY = 7.8,
+			MinPower = 69,
+			MaxPower = 97,
+			BaseLift = 0.11,
+			PitchLiftScale = 0.78,
+			SpinAmount = 18,
+			RecoveryTime = 0.42,
 		},
 
 		BicycleKick = {
-			Range = 13.5,
-			MinBallY = 2.5,
-			MaxBallY = 14.5,
-			Power = 98,
-			Lift = 0.16,
-			RecoveryTime = 0.68,
+			Range = 7.2,
+			MinBallY = 3.2,
+			MaxBallY = 8.4,
+			Power = 94,
+			BaseLift = 0.15,
+			PitchLiftScale = 0.82,
+			SpinAmount = 22,
+			RecoveryTime = 0.65,
 		},
 
 		StandingTackle = {
-			Range = 8.8,
-			OpponentHitRange = 9.5,
-			PokePower = 14,
-			Lift = 0.04,
+			Range = 6.5,
+			PokePower = 26,
+			Lift = 0.16,
 			LungeSpeed = 18.5,
 			ActiveTime = 0.20,
 			RecoveryTime = 0.32,
@@ -246,11 +234,10 @@ local Config = {
 		},
 
 		SlideTackle = {
-			Range = 9.2,
-			OpponentHitRange = 10.2,
-			DeflectPower = 20,
-			Lift = 0.06,
-			SlideSpeed = 31,
+			Range = 7.5,
+			DeflectPower = 35,
+			Lift = 0.20,
+			SlideSpeed = 24.5,
 			SlideDuration = 0.46,
 			FallDuration = 0.30,
 			StandUpDuration = 0.42,
@@ -258,34 +245,21 @@ local Config = {
 		},
 
 		Launch = {
-			HorizontalSpeed = 32,
-			UpwardSpeed = 26,
-			LandRollDuration = 0.34,
-			StandUpDuration = 0.44,
-			HighImpactBallSpeed = 66,
+			HorizontalSpeed = 24,
+			UpwardSpeed = 14,
+			HighImpactBallSpeed = 88,
+			LandRollDuration = 0.58,
+			StandUpDuration = 0.48,
 		},
 	},
 
 	Opponent = {
-		HomePosition = Vector3.new(26, 3.65, -48),
-		ClaimRange = 5.6,
-		FootLeadForward = 2.1,
-		HoldDuration = 4.0,
-		StandingKnockDistance = 6.5,
-		SlideLaunchDistance = 16.0,
-		SlideLaunchHeight = 6.2,
-		FallDuration = 1.05,
-		LaunchDuration = 1.55,
-		LandRollDuration = 0.36,
-		StandUpDuration = 0.45,
-		ReturnDelay = 0.45,
-		ReturnSpeed = 12,
+		HomePosition = Vector3.new(0, 3.65, -72),
+		DribbleSpeed = 10.5,
+		ReturnSpeed = 11.0,
 	},
 
-	-- Dual Goalkeeper AI (one guarding each goal):
-	-- Steps out along the goal-to-ball shooting line up to a tight central limit
-	-- (MaxRushFromGoal / MaxRushX) while holding a wide "make yourself big" spread
-	-- stance so the keeper covers the goal and near post without getting dragged wide.
+	-- Dual Goalkeeper AI (one guarding each goal; launches to farthest teammate capped at halfway line Z = 0)
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		HomeOffsetFromGoal = 7.0,
@@ -295,36 +269,25 @@ local Config = {
 		SlowGatherMaxZ = -168.0,
 		SlowGatherMaxSpeed = 42,
 		SlowGatherSpeed = 12.2,
-		BoxRushTriggerDepth = 56.0, -- Watches attackers entering the penalty box
-		BoxRushTriggerHalfW = 63.0, -- Full penalty box half-width
-		MaxRushFromGoal = 24.0, -- Steps out just past the 6-yard box centrally, never chases to edge of 18
-		WideMaxAdvanceFromGoal = 11.5, -- Pulls back toward near post when attacker drifts wide
-		MaxRushX = 16.0, -- Stays strictly inside the ±19 goal posts to protect the net
-		LooseBoxGatherDepth = 30.0, -- Only rushes out for loose balls within 30 studs centrally
-		LooseBoxGatherHalfW = 24.0,
-		RushSpeed = 14.5, -- Briskly claims the angle & closes down central threats
-		BoxReturnSpeed = 13.0, -- Hustles back to goal line when threat clears
-		RushDiveDist = 7.2, -- Smother dive only when attacker closes right into the goal-mouth zone
-		MaxPatrolX = 8.5,
-		MaxDiveX = 14.5,
-		ShuffleSpeed = 7.4,
-		DiveDistance = 8.5,
-		MaxAutoDiveDistance = 5.5,
-		DiveDuration = 0.68,
-		JumpDuration = 0.62,
-		LandDuration = 0.40,
-		StandUpDuration = 0.52,
-		ReturnSpeed = 12.0,
-		BodyBlockRadius = 3.2,
-		SpreadBlockRadius = 3.85, -- Wider close-range block hitbox when in "make yourself big" spread stance
-		SaveReachRadius = 3.4,
 		SlowGatherReachRadius = 4.2,
-		DiveSaveReachRadius = 3.9,
+		MaxPatrolX = 8.5,
+		MaxDiveX = 11.0,
+		MaxAutoDiveDistance = 5.5,
+		ShuffleSpeed = 6.8,
+		DiveDistance = 7.5,
+		DiveDuration = 0.42,
+		JumpDuration = 0.44,
+		LandDuration = 0.38,
+		StandUpDuration = 0.44,
+		ReturnSpeed = 9.0,
+		SaveReachRadius = 3.2,
+		BodyBlockRadius = 3.2,
+		DiveSaveReachRadius = 4.0,
 		JumpSaveReachRadius = 3.9,
-		PowerShotReachScale = 0.78,
 		PowerShotSpeedThreshold = 82,
-		StealRadius = 4.2,
-		DiveStealRadius = 4.8,
+		PowerShotReachScale = 0.78,
+		StealRadius = 3.6,
+		DiveStealRadius = 4.5,
 		CatchMaxSpeed = 46,
 		HoldDuration = 1.35,
 		ReactionDelay = 0.36,
@@ -341,12 +304,13 @@ local Config = {
 	},
 
 	-- 5-minute playable match (2:30 per half), 5s halftime stats/ratings screen,
-	-- fulltime summary screen, and skippable cinematic goal replays (75% vote threshold)
+	-- fulltime summary screen, post-goal celebration window, and skippable cinematic goal replays
 	Match = {
 		HalfDuration = 150, -- 2:30 per half (5:00 total)
 		HalftimeDuration = 5.0, -- 5s halftime stats & ratings break before swapping sides
 		FulltimeDuration = 15.0, -- Auto-starts next match after 15s (players can Go To Lobby anytime)
 		GoalResetDelay = 3.0,
+		GoalCelebrationDuration = 4.5, -- Post-goal scorer camera focus & celebration window before Goal Replay
 		ReplayBufferSeconds = 4.2,
 		ReplayPostGoalSeconds = 1.1,
 		ReplayPreStrikeLead = 1.05, -- Trim clip start to ~1.05s before the strike for tight pacing
@@ -357,11 +321,11 @@ local Config = {
 	},
 
 	Tracer = {
-		PreviewDuration = 0.76,
-		SegmentCount = 20,
-		Thickness = 0.22,
-		StartTransparency = 0,
-		EndTransparency = 0.85,
+		SegmentCount = 26,
+		PreviewDuration = 0.88,
+		Thickness = 0.26,
+		StartTransparency = 0.14,
+		EndTransparency = 0.82,
 	},
 }
 

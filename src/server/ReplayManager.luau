@@ -4,8 +4,9 @@
 -- on-pitch players, and both Goalkeepers, tracks the exact shot strike point/time
 -- and net impact frame to calculate football yardage (yds) and exact 3-phase
 -- slow/0.75x/slow playback duration, sanitizes out any Celebrate animation so
--- replays strictly mirror actual match action (Task 19), and skips immediately
--- when >= 75% of active pitch players vote to skip.
+-- replays strictly mirror actual match action (Task 19), supports holding the
+-- finalized clip during the post-goal scorer celebration window (Task 20), and
+-- skips immediately when >= 75% of active pitch players vote to skip.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -74,9 +75,12 @@ function ReplayManager.new(replayRemote: RemoteEvent)
 	self.GoalLinePos = nil :: Vector3?
 
 	self.IsCapturingPostGoal = false
+	self.IsWaitingToStartPlayback = false
 	self.PostGoalRemaining = 0
+	self.ReplayStartNotBefore = 0
 	self.PendingMeta = nil :: GoalReplayMeta?
 	self.PendingOnComplete = nil :: (() -> ())?
+	self.PendingOnCelebrationEnd = nil :: (() -> ())?
 
 	self.IsPlayingReplay = false
 	self.ReplayEndTime = 0
@@ -86,6 +90,10 @@ function ReplayManager.new(replayRemote: RemoteEvent)
 
 	workspace:SetAttribute("ReplayPlaying", false)
 	return self
+end
+
+function ReplayManager:isBusy(): boolean
+	return self.IsPlayingReplay or self.IsCapturingPostGoal or self.IsWaitingToStartPlayback
 end
 
 function ReplayManager:clearBuffer()
@@ -99,7 +107,7 @@ function ReplayManager:clearBuffer()
 end
 
 function ReplayManager:markStrike(strikePos: Vector3)
-	if self.IsPlayingReplay or self.IsCapturingPostGoal then
+	if self:isBusy() then
 		return
 	end
 	self.LastStrikeRecordTime = self.RecordClock
@@ -226,17 +234,29 @@ function ReplayManager:_captureFrame(ball: BasePart?, activePitchPlayers: { Play
 	end
 end
 
-function ReplayManager:beginGoalCapture(meta: GoalReplayMeta, goalBallPos: Vector3, onComplete: () -> ())
-	if self.IsPlayingReplay or self.IsCapturingPostGoal then
+function ReplayManager:beginGoalCapture(
+	meta: GoalReplayMeta,
+	goalBallPos: Vector3,
+	onComplete: () -> (),
+	minPlaybackDelay: number?,
+	onCelebrationEnd: (() -> ())?
+)
+	if self:isBusy() then
+		if onCelebrationEnd then
+			onCelebrationEnd()
+		end
 		onComplete()
 		return
 	end
 	self.IsCapturingPostGoal = true
+	self.IsWaitingToStartPlayback = false
 	self.PostGoalRemaining = Config.Match.ReplayPostGoalSeconds or 1.1
+	self.ReplayStartNotBefore = os.clock() + math.max(0, minPlaybackDelay or 0)
 	self.GoalLineRecordTime = self.RecordClock
 	self.GoalLinePos = goalBallPos
 	self.PendingMeta = meta
 	self.PendingOnComplete = onComplete
+	self.PendingOnCelebrationEnd = onCelebrationEnd
 end
 
 function ReplayManager:_countSkipVotes(activePitchPlayers: { Player }): (number, number)
@@ -300,12 +320,19 @@ end
 function ReplayManager:_startPlayback(activePitchPlayers: { Player })
 	local meta = self.PendingMeta
 	local onComplete = self.PendingOnComplete
+	local onCelebEnd = self.PendingOnCelebrationEnd
 	local goalLineRecordT = self.GoalLineRecordTime
 	local goalLinePos = self.GoalLinePos
 
 	self.IsCapturingPostGoal = false
+	self.IsWaitingToStartPlayback = false
 	self.PendingMeta = nil
 	self.PendingOnComplete = nil
+	self.PendingOnCelebrationEnd = nil
+
+	if onCelebEnd then
+		onCelebEnd()
+	end
 
 	if not meta or #self.Buffer < 8 or #activePitchPlayers == 0 then
 		self:clearBuffer()
@@ -386,18 +413,24 @@ function ReplayManager:_startPlayback(activePitchPlayers: { Player })
 end
 
 function ReplayManager:stopReplay()
-	if not self.IsPlayingReplay and not self.IsCapturingPostGoal then
+	if not self:isBusy() then
 		return
 	end
 	local cb = self.OnReplayComplete or self.PendingOnComplete
+	local onCelebEnd = self.PendingOnCelebrationEnd
 	self.IsPlayingReplay = false
 	self.IsCapturingPostGoal = false
+	self.IsWaitingToStartPlayback = false
 	self.OnReplayComplete = nil
 	self.PendingOnComplete = nil
+	self.PendingOnCelebrationEnd = nil
 	self.PendingMeta = nil
 	table.clear(self.SkipVotes)
 	self:clearBuffer()
 	workspace:SetAttribute("ReplayPlaying", false)
+	if onCelebEnd then
+		onCelebEnd()
+	end
 	self.ReplayRemote:FireAllClients("Stop", {})
 	if cb then
 		cb()
@@ -460,6 +493,13 @@ function ReplayManager:step(
 		return
 	end
 
+	if self.IsWaitingToStartPlayback then
+		if os.clock() >= self.ReplayStartNotBefore then
+			self:_startPlayback(activePitchPlayers)
+		end
+		return
+	end
+
 	local sampleInterval = Config.Match.ReplaySampleInterval or 0.05
 
 	if self.IsCapturingPostGoal then
@@ -472,7 +512,13 @@ function ReplayManager:step(
 
 		self.PostGoalRemaining -= dt
 		if self.PostGoalRemaining <= 0 then
-			self:_startPlayback(activePitchPlayers)
+			self.IsCapturingPostGoal = false
+			if os.clock() >= self.ReplayStartNotBefore then
+				self:_startPlayback(activePitchPlayers)
+			else
+				-- Hold finalized replay clip until the post-goal celebration window ends
+				self.IsWaitingToStartPlayback = true
+			end
 		end
 		return
 	end
