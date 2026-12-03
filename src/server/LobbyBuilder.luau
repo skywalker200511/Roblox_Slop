@@ -3,8 +3,8 @@
 -- - Medium-grey architectural dressing room (smooth 64-segment solid curved Concrete
 --   walls & dome, Slate floor, Fabric floor tracks) with soft light Red (-X) &
 --   Blue (+X) team accents, staggered Z-fight-free circular floor/dais elevations,
---   flush curved wall headers (zero clipping), clean flush even indoor lighting,
---   and rear Showpiece pedestals.
+--   flush curved wall headers (zero clipping), balanced low-overlap matte indoor
+--   lighting, and rear Showpiece pedestals.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -617,7 +617,8 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 	})
 end
 
--- Task 1: Even, clean neutral-white indoor room illumination with zero hanging fixtures
+-- Balanced, low-overlap neutral-white flush ceiling illumination so the dressing
+-- room reads cleanly without additive hotspots making the player character glow.
 local function buildInteriorLighting(parent: Instance, center: Vector3, radius: number, wallH: number, domeH: number)
 	local lightFolder = Instance.new("Folder")
 	lightFolder.Name = "Lighting"
@@ -625,7 +626,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 
 	local phiMax = math.rad(78)
 	local oculusY = center.Y + wallH + domeH * math.sin(phiMax)
-	local neutralLight = Color3.fromRGB(252, 250, 244)
+	local neutralLight = Color3.fromRGB(246, 244, 238)
 
 	local function domeRoofYAtRadius(r: number): number
 		local cosPhi = math.clamp(r / radius, 0, 1)
@@ -670,18 +671,18 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 		end
 	end
 
-	-- 1. Central apex skylight downlight + soft dome fill
+	-- 1. Central apex skylight downlight + gentle dome fill
 	addCeilingEmitter(
 		"CenterApexLight",
 		Vector3.new(center.X, oculusY - 1.2, center.Z),
-		1.35,
-		60,
-		130,
-		0.55,
-		58
+		0.70,
+		56,
+		112,
+		0.22,
+		50
 	)
 
-	-- 2. Inner ring: 6 flush ceiling downlights evenly lighting the walkway & center table
+	-- 2. Inner ring: 6 flush downlights (no stacked PointLights) evenly lighting walkway & table
 	local innerR = 23.0
 	local innerY = domeRoofYAtRadius(innerR) - 1.6
 	for i = 0, 5 do
@@ -691,29 +692,29 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 		addCeilingEmitter(
 			"InnerRoomLight_" .. tostring(i + 1),
 			Vector3.new(px, innerY, pz),
-			1.05,
-			58,
-			120,
-			0.38,
-			46
+			0.42,
+			50,
+			96,
+			0,
+			0
 		)
 	end
 
-	-- 3. Outer perimeter ring: 10 flush ceiling downlights lighting lockers, TV wall & rear showpieces
+	-- 3. Outer perimeter ring: 8 flush downlights illuminating lockers, TV wall & rear showpieces
 	local outerR = 42.5
 	local outerY = domeRoofYAtRadius(outerR) - 1.6
-	for i = 0, 9 do
-		local angle = (i + 0.5) * (math.pi * 2 / 10)
+	for i = 0, 7 do
+		local angle = (i + 0.5) * (math.pi * 2 / 8)
 		local px = center.X + math.sin(angle) * outerR
 		local pz = center.Z - math.cos(angle) * outerR
 		addCeilingEmitter(
 			"OuterRoomLight_" .. tostring(i + 1),
 			Vector3.new(px, outerY, pz),
-			1.0,
-			54,
-			120,
-			0.32,
-			40
+			0.45,
+			46,
+			98,
+			0,
+			0
 		)
 	end
 end
