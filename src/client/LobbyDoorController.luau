@@ -1,8 +1,8 @@
 --!strict
--- Walk-On "ENTER" Door Trigger & Colorful Arcade Side Picker UI (Tasks 7–9):
+-- Walk-On "ENTER" Door Trigger & Colorful Arcade Side Picker UI:
 -- Watches the local player's position relative to LobbyDressingRoom.EnterDoor.EnterDoorTrigger.
 -- Stepping onto the pad opens a vibrant bordered Red / Blue team selection modal
--- with subtle outer glow, playful arcade styling, live squad counts, and kit switching.
+-- with bright active buttons, live squad counts, and kit switching.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -127,7 +127,8 @@ function LobbyDoorController:_buildUI()
 	local function makeTeamCard(
 		teamSide: string,
 		xPos: number,
-		primaryColor: Color3,
+		btnTop: Color3,
+		btnBottom: Color3,
 		borderColor: Color3,
 		bgTop: Color3,
 		bgBottom: Color3,
@@ -146,12 +147,12 @@ function LobbyDoorController:_buildUI()
 		UIStyle.addCorner(panel, 14)
 		UIStyle.addGradient(panel, bgTop, bgBottom, 90)
 		UIStyle.addBorder(panel, borderColor, 2.4)
-		UIStyle.addSoftGlow(panel, primaryColor, 14, 4, 0.82)
+		UIStyle.addSoftGlow(panel, btnTop, 14, 4, 0.82)
 		UIStyle.addSlopShadow(panel, 14, 4)
 
 		local topBar = Instance.new("Frame")
 		topBar.Size = UDim2.new(1, 0, 0, 10)
-		topBar.BackgroundColor3 = primaryColor
+		topBar.BackgroundColor3 = btnTop
 		topBar.BorderSizePixel = 0
 		topBar.ZIndex = 6
 		topBar.Parent = panel
@@ -200,7 +201,7 @@ function LobbyDoorController:_buildUI()
 		btn.Name = "Join" .. teamSide .. "Button"
 		btn.Size = UDim2.new(1, -28, 0, 46)
 		btn.Position = UDim2.new(0, 14, 1, -58)
-		btn.BackgroundColor3 = primaryColor
+		btn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 		btn.BorderSizePixel = 0
 		btn.AutoButtonColor = true
 		btn.Font = Enum.Font.GothamBlack
@@ -211,7 +212,8 @@ function LobbyDoorController:_buildUI()
 		btn.Parent = panel
 
 		UIStyle.addCorner(btn, 11)
-		UIStyle.addBorder(btn, Color3.fromRGB(255, 255, 255), 1.8, 0.28)
+		UIStyle.addGradient(btn, btnTop, btnBottom, 90)
+		UIStyle.addBorder(btn, Color3.fromRGB(255, 255, 255), 2.0, 0.15)
 		UIStyle.addSlopShadow(btn, 11, 3)
 		UIStyle.addTextOutline(btn, P.InkDark, 1.8)
 
@@ -225,21 +227,23 @@ function LobbyDoorController:_buildUI()
 	local redCountLbl = makeTeamCard(
 		"Red",
 		24,
-		Color3.fromRGB(244, 78, 102),
-		Color3.fromRGB(255, 162, 178),
-		Color3.fromRGB(82, 26, 48),
-		Color3.fromRGB(46, 18, 34),
-		"HOME KIT  •  SOFT RED",
+		Color3.fromRGB(246, 62, 74),
+		Color3.fromRGB(194, 28, 38),
+		Color3.fromRGB(255, 162, 172),
+		Color3.fromRGB(98, 24, 38),
+		Color3.fromRGB(52, 16, 26),
+		"HOME KIT  •  CRIMSON RED",
 		-1.2
 	)
 	local blueCountLbl = makeTeamCard(
 		"Blue",
 		300,
-		Color3.fromRGB(68, 162, 255),
+		Color3.fromRGB(56, 152, 255),
+		Color3.fromRGB(22, 92, 212),
 		Color3.fromRGB(146, 214, 255),
-		Color3.fromRGB(24, 48, 96),
-		Color3.fromRGB(16, 28, 60),
-		"AWAY KIT  •  SOFT BLUE",
+		Color3.fromRGB(22, 54, 118),
+		Color3.fromRGB(16, 30, 68),
+		"AWAY KIT  •  ROYAL BLUE",
 		1.2
 	)
 
@@ -259,18 +263,21 @@ function LobbyDoorController:_buildUI()
 	closeBtn.Name = "ClosePickerButton"
 	closeBtn.Size = UDim2.new(0, 200, 0, 38)
 	closeBtn.Position = UDim2.new(1, -224, 1, -52)
-	closeBtn.BackgroundColor3 = P.Panel
+	closeBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 	closeBtn.BorderSizePixel = 0
+	closeBtn.AutoButtonColor = true
 	closeBtn.Font = Enum.Font.GothamBlack
 	closeBtn.Text = "STAY IN LOBBY [ESC]"
-	closeBtn.TextColor3 = P.Text
+	closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 	closeBtn.TextSize = 13
 	closeBtn.ZIndex = 6
 	closeBtn.Parent = card
 
 	UIStyle.addCorner(closeBtn, 10)
-	UIStyle.addBorder(closeBtn, P.Purple, 1.8)
+	UIStyle.addGradient(closeBtn, Color3.fromRGB(92, 74, 156), Color3.fromRGB(58, 44, 108), 90)
+	UIStyle.addBorder(closeBtn, P.Cyan, 1.8, 0.15)
 	UIStyle.addSlopShadow(closeBtn, 10, 3)
+	UIStyle.addTextOutline(closeBtn, P.InkDark, 1.4)
 
 	closeBtn.MouseButton1Click:Connect(function()
 		self:close(true)

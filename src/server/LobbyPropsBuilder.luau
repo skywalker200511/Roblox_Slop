@@ -1,7 +1,7 @@
 --!strict
 -- Textured Grey & Wood Numbered Lockers (1–11 per side), Hanging Numbered Jerseys,
 -- Football Boots, Folded Kits/Towels, and Sideline Dressing Room Props
--- using Concrete, Slate, Wood, Fabric & Leather textures + soft Red & Blue,
+-- using Concrete, Slate, Wood, Fabric & Leather textures + vibrant Red & Blue,
 -- with solid collisions on locker frames, benches, and sideline stands.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -28,8 +28,8 @@ local BOOT_PALETTES: { { Upper: Color3, Accent: Color3, Sole: Color3 } } = {
 	{ Upper = Color3.fromRGB(204, 208, 214), Accent = Color3.fromRGB(214, 178, 68), Sole = Color3.fromRGB(68, 74, 86) },
 	{ Upper = Color3.fromRGB(76, 82, 94), Accent = Color3.fromRGB(206, 210, 218), Sole = Color3.fromRGB(54, 60, 70) },
 	{ Upper = Color3.fromRGB(182, 204, 92), Accent = Color3.fromRGB(64, 70, 82), Sole = Color3.fromRGB(54, 60, 70) },
-	{ Upper = Color3.fromRGB(214, 104, 110), Accent = Color3.fromRGB(214, 218, 224), Sole = Color3.fromRGB(64, 70, 80) },
-	{ Upper = Color3.fromRGB(98, 158, 224), Accent = Color3.fromRGB(214, 218, 224), Sole = Color3.fromRGB(60, 66, 78) },
+	{ Upper = Color3.fromRGB(224, 46, 56), Accent = Color3.fromRGB(236, 240, 246), Sole = Color3.fromRGB(54, 60, 70) },
+	{ Upper = Color3.fromRGB(32, 118, 242), Accent = Color3.fromRGB(236, 240, 246), Sole = Color3.fromRGB(54, 60, 70) },
 	{ Upper = Color3.fromRGB(214, 146, 86), Accent = Color3.fromRGB(64, 70, 82), Sole = Color3.fromRGB(54, 60, 70) },
 }
 
@@ -87,8 +87,8 @@ local function addNumberPlateGui(
 	gui.Name = "LockerNumberPlate"
 	gui.Face = Enum.NormalId.Front
 	gui.CanvasSize = Vector2.new(420, 110)
-	gui.LightInfluence = 0.85
-	gui.Brightness = 0.68
+	gui.LightInfluence = 0.72
+	gui.Brightness = 0.80
 	gui.Parent = parent
 
 	local bg = Instance.new("Frame")
@@ -110,7 +110,7 @@ local function addNumberPlateGui(
 	numBadge.BackgroundColor3 = accentColor
 	numBadge.Font = Enum.Font.GothamBlack
 	numBadge.Text = tostring(squadNum)
-	numBadge.TextColor3 = Color3.fromRGB(242, 245, 250)
+	numBadge.TextColor3 = Color3.fromRGB(252, 254, 255)
 	numBadge.TextScaled = true
 	numBadge.Parent = bg
 
@@ -125,7 +125,7 @@ local function addNumberPlateGui(
 	roleLabel.Font = Enum.Font.GothamBlack
 	roleLabel.TextXAlignment = Enum.TextXAlignment.Left
 	roleLabel.Text = roleText
-	roleLabel.TextColor3 = Color3.fromRGB(224, 228, 236)
+	roleLabel.TextColor3 = Color3.fromRGB(244, 248, 255)
 	roleLabel.TextScaled = true
 	roleLabel.Parent = bg
 
@@ -136,7 +136,7 @@ local function addNumberPlateGui(
 	subLabel.Font = Enum.Font.GothamBold
 	subLabel.TextXAlignment = Enum.TextXAlignment.Left
 	subLabel.Text = string.format("NO. %02d  •  MATCHDAY KIT", squadNum)
-	subLabel.TextColor3 = Color3.fromRGB(154, 164, 180)
+	subLabel.TextColor3 = Color3.fromRGB(204, 214, 232)
 	subLabel.TextScaled = true
 	subLabel.Parent = bg
 end
@@ -303,7 +303,7 @@ local function buildLockerBay(
 	local woodBack = Color3.fromRGB(134, 106, 80)
 	local woodBench = Color3.fromRGB(154, 122, 92)
 	local greyFrame = Color3.fromRGB(122, 128, 138)
-	local cushionTint = if isBlue then Color3.fromRGB(108, 134, 164) else Color3.fromRGB(164, 114, 118)
+	local cushionTint = if isBlue then Color3.fromRGB(36, 106, 214) else Color3.fromRGB(198, 44, 52)
 	local railGrey = Color3.fromRGB(152, 158, 170)
 
 	makePart({
@@ -350,13 +350,13 @@ local function buildLockerBay(
 		headerPlate,
 		squadNum,
 		roleText,
-		if isBlue then Color3.fromRGB(66, 78, 96) else Color3.fromRGB(92, 66, 70),
+		if isBlue then Color3.fromRGB(22, 64, 136) else Color3.fromRGB(132, 26, 34),
 		teamColor
 	)
 
 	makePart({
 		Name = "CubbyTrimStrip",
-		Size = Vector3.new(7.4, 0.14, 0.22),
+		Size = Vector3.new(7.4, 0.16, 0.22),
 		CFrame = bayCF * CFrame.new(0, 9.22, -3.45),
 		Color = teamAccent,
 		Material = Enum.Material.SmoothPlastic,
@@ -366,7 +366,7 @@ local function buildLockerBay(
 	for _, side in { -1, 1 } do
 		makePart({
 			Name = "BackTeamStripe",
-			Size = Vector3.new(0.18, 6.8, 0.08),
+			Size = Vector3.new(0.24, 6.8, 0.08),
 			CFrame = bayCF * CFrame.new(side * 3.45, 5.8, -0.38),
 			Color = teamColor,
 			Material = Enum.Material.SmoothPlastic,
@@ -440,10 +440,10 @@ local function buildLockerBay(
 		else teamColor
 	local trimColor = if isGK
 		then (if isBlue then Color3.fromRGB(54, 60, 70) else Color3.fromRGB(214, 178, 68))
-		else Color3.fromRGB(216, 220, 226)
+		else Color3.fromRGB(232, 236, 242)
 	local numColor = if isGK and isBlue
 		then Color3.fromRGB(42, 48, 58)
-		else Color3.fromRGB(224, 228, 234)
+		else Color3.fromRGB(240, 244, 250)
 
 	buildHangingJersey(model, bayCF, squadNum, jerseyColor, trimColor, numColor, isGK)
 
@@ -634,7 +634,7 @@ local function buildSidelineFlankProps(
 		dot.BackgroundColor3 = teamAccent
 		dot.Font = Enum.Font.GothamBlack
 		dot.Text = tostring(idx)
-		dot.TextColor3 = Color3.fromRGB(36, 42, 54)
+		dot.TextColor3 = Color3.fromRGB(24, 28, 38)
 		dot.TextSize = 13
 		dot.Parent = pitchBg
 		local dc = Instance.new("UICorner")

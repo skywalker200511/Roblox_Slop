@@ -1,8 +1,8 @@
 --!strict
 -- Grey-Textured Circular Domed Dressing Room Lobby Builder:
 -- - Medium-grey architectural dressing room (smooth 64-segment solid curved Concrete
---   walls & dome, Slate floor, Fabric floor tracks) with soft light Red (-X) &
---   Blue (+X) team accents, staggered Z-fight-free circular floor/dais elevations,
+--   walls & dome, Slate floor, Fabric floor tracks) with distinct vibrant Red (-X) &
+--   Blue (+X) team halves, staggered Z-fight-free circular floor/dais elevations,
 --   flush curved wall headers (zero clipping), balanced low-overlap matte indoor
 --   lighting, and rear Showpiece pedestals.
 
@@ -155,7 +155,7 @@ local function addCurvedWallSign(
 		local topTrim = Instance.new("Frame")
 		topTrim.Size = UDim2.new(1, 0, 0, 5)
 		topTrim.Position = UDim2.new(0, 0, 0, 0)
-		topTrim.BackgroundColor3 = Color3.fromRGB(142, 150, 166)
+		topTrim.BackgroundColor3 = Color3.fromRGB(220, 226, 238)
 		topTrim.BorderSizePixel = 0
 		topTrim.Parent = frame
 
@@ -181,7 +181,7 @@ local function addCurvedWallSign(
 		title.BackgroundTransparency = 1
 		title.Font = Enum.Font.GothamBlack
 		title.Text = titleText
-		title.TextColor3 = Color3.fromRGB(240, 244, 250)
+		title.TextColor3 = Color3.fromRGB(250, 252, 255)
 		title.TextSize = 54
 		title.Parent = frame
 
@@ -274,7 +274,7 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 		local trimPos = center + radial * (outerInnerR - 0.30) + Vector3.new(0, trimHeight * 0.5, 0)
 		makePart({
 			Name = (if isBlue then "Blue" else "Red") .. "FloorRingLine_" .. tostring(i + 1),
-			Size = Vector3.new(trimWidth, trimHeight, 0.60),
+			Size = Vector3.new(trimWidth, trimHeight, 0.72),
 			CFrame = CFrame.fromMatrix(trimPos, right, Vector3.yAxis, -radial),
 			Color = if isBlue then cfg.BlueColor else cfg.RedColor,
 			Material = Enum.Material.SmoothPlastic,
@@ -292,7 +292,7 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 			Name = if zSign < 0 then "CenterDividerNorth" else "CenterDividerSouth",
 			Size = Vector3.new(0.70, divHeight, halfSpan),
 			Position = center + Vector3.new(0, divHeight * 0.5, zSign * divCenterOffset),
-			Color = Color3.fromRGB(184, 190, 200),
+			Color = Color3.fromRGB(224, 230, 240),
 			Material = Enum.Material.SmoothPlastic,
 			Parent = floorFolder,
 		})
@@ -326,16 +326,16 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 	local stripCenterY = center.Y + padHeight + stripHeight * 0.5
 	makePart({
 		Name = "CenterDaisRedHalf",
-		Size = Vector3.new(0.45, stripHeight, daisR * 1.92),
-		Position = Vector3.new(center.X - 0.35, stripCenterY, center.Z),
+		Size = Vector3.new(0.55, stripHeight, daisR * 1.92),
+		Position = Vector3.new(center.X - 0.38, stripCenterY, center.Z),
 		Color = cfg.RedColor,
 		Material = Enum.Material.SmoothPlastic,
 		Parent = floorFolder,
 	})
 	makePart({
 		Name = "CenterDaisBlueHalf",
-		Size = Vector3.new(0.45, stripHeight, daisR * 1.92),
-		Position = Vector3.new(center.X + 0.35, stripCenterY, center.Z),
+		Size = Vector3.new(0.55, stripHeight, daisR * 1.92),
+		Position = Vector3.new(center.X + 0.38, stripCenterY, center.Z),
 		Color = cfg.BlueColor,
 		Material = Enum.Material.SmoothPlastic,
 		Parent = floorFolder,
@@ -397,38 +397,38 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 			Parent = wallFolder,
 		})
 
-		-- 3. Continuous curved upper cornice & team accent trim
+		-- 3. Continuous curved upper cornice & vibrant team accent trim
 		local teamCol = if isBlue then cfg.BlueColor else cfg.RedColor
 		local teamAccent = if isBlue then cfg.BlueAccent else cfg.RedAccent
 
 		local cornicePos = center + radial * (radius - 0.34 + parityOffset) + Vector3.new(0, wallH - 1.3, 0)
 		makePart({
 			Name = "WallCornice_" .. tostring(i + 1),
-			Size = Vector3.new(trimPanelW, 1.8, 0.78),
+			Size = Vector3.new(trimPanelW, 1.9, 0.78),
 			CFrame = CFrame.fromMatrix(cornicePos, right, Vector3.yAxis, -radial),
 			Color = if isTVDoorBay then slateTrim else teamCol,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = wallFolder,
 		})
 
-		local covePos = center + radial * (radius - 0.62 + parityOffset) + Vector3.new(0, wallH - 2.35, 0)
+		local covePos = center + radial * (radius - 0.62 + parityOffset) + Vector3.new(0, wallH - 2.38, 0)
 		makePart({
 			Name = "WallCoveTrim_" .. tostring(i + 1),
-			Size = Vector3.new(trimPanelW, 0.24, 0.22),
+			Size = Vector3.new(trimPanelW, 0.30, 0.24),
 			CFrame = CFrame.fromMatrix(covePos, right, Vector3.yAxis, -radial),
 			Color = if isTVDoorBay then Color3.fromRGB(168, 174, 184) else teamAccent,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = wallFolder,
 		})
 
-		-- 4. Continuous curved upper accent band above locker height (no gaps or pillars)
+		-- 4. Continuous curved upper accent band above locker height (distinct rich Red / Blue)
 		if not isTVDoorBay and not isRearBay then
 			local upperPos = center + radial * (radius - 0.10 + parityOffset) + Vector3.new(0, 17.5, 0)
 			makePart({
 				Name = "LockerZoneUpperBand_" .. tostring(i + 1),
 				Size = Vector3.new(trimPanelW, 8.2, 0.22),
 				CFrame = CFrame.fromMatrix(upperPos, right, Vector3.yAxis, -radial),
-				Color = if isBlue then Color3.fromRGB(116, 134, 156) else Color3.fromRGB(154, 118, 122),
+				Color = if isBlue then Color3.fromRGB(36, 98, 192) else Color3.fromRGB(178, 42, 50),
 				Material = Enum.Material.Slate,
 				Parent = wallFolder,
 			})
@@ -448,7 +448,7 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		Parent = wallFolder,
 	})
 
-	-- Task 3: Curved wall headers hugging the perimeter wall cleanly with zero clipping
+	-- Task 3: Curved wall headers hugging the perimeter wall cleanly with distinct Red / Blue colors
 	local bannerFrontR = radius - 0.58
 	addCurvedWallSign(
 		wallFolder,
@@ -460,8 +460,8 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		18.5,
 		4.4,
 		6,
-		Color3.fromRGB(92, 62, 66),
-		cfg.RedAccent,
+		Color3.fromRGB(154, 26, 36),
+		Color3.fromRGB(255, 168, 174),
 		"RED DRESSING ROOM",
 		"HOME SQUAD  •  1 – 11"
 	)
@@ -476,8 +476,8 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		18.5,
 		4.4,
 		6,
-		Color3.fromRGB(60, 74, 96),
-		cfg.BlueAccent,
+		Color3.fromRGB(20, 76, 166),
+		Color3.fromRGB(152, 214, 255),
 		"BLUE DRESSING ROOM",
 		"AWAY SQUAD  •  1 – 11"
 	)
@@ -547,7 +547,7 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 		end
 	end
 
-	-- Clean matte structural dome ribs (no Neon rainbow strips)
+	-- Clean matte structural dome ribs with vibrant Red/Blue accent trim
 	for ribIdx = 0, segments - 1, 2 do
 		local seamTheta = ribIdx * dTheta
 		local rightVec = Vector3.new(math.cos(seamTheta), 0, math.sin(seamTheta))
@@ -582,9 +582,9 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 			if band <= 4 and not isCenterSeam then
 				makePart({
 					Name = "DomeRibTrim",
-					Size = Vector3.new(0.16, segLen - 0.25, 0.14),
+					Size = Vector3.new(0.22, segLen - 0.25, 0.16),
 					CFrame = CFrame.fromMatrix(midPos + inwardNormal * 0.94, rightVec, upVec, inwardNormal),
-					Color = if isBlueHalf then cfg.BlueAccent elseif isRedHalf then cfg.RedAccent else Color3.fromRGB(168, 174, 184),
+					Color = if isBlueHalf then cfg.BlueColor elseif isRedHalf then cfg.RedColor else Color3.fromRGB(168, 174, 184),
 					Material = Enum.Material.SmoothPlastic,
 					Parent = domeFolder,
 				})

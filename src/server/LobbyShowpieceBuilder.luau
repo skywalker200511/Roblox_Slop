@@ -1,10 +1,12 @@
 --!strict
--- Builds the 3D Lobby Showpiece Pedestals and dressed 3D footballer mannequins
--- in the open rear showcase arc (+Z) of the circular dressing room (Tasks 15–17
--- + Lobby Polish Task 7):
+-- Builds the 3D Lobby Showpiece Pedestals and larger, hovering 3D footballer
+-- mannequins in the open rear showcase arc (+Z) of the circular dressing room:
 --   Common    = 196 deg (rear-left, STREET BALLER)
 --   Legendary = 180 deg (elevated rear-center centerpiece, BALLON D'OR GOAT)
 --   Epic      = 164 deg (rear-right, NIGHT PHANTOM)
+-- Pedestal cylinders are stacked strictly sequentially with zero coplanar top
+-- faces (fixing material Z-fighting), and mannequins scale up (1.35x / 1.42x)
+-- and hover cleanly above the pedestal so boots/shoes are clearly visible.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -19,6 +21,12 @@ local SLOT_ANGLES_DEG: { [string]: number } = {
 	Epic = 164,
 }
 
+local SLOT_PHASE: { [string]: number } = {
+	Common = 0.0,
+	Legendary = 2.1,
+	Epic = 4.2,
+}
+
 local RARITY_ACCENTS: { [string]: Color3 } = {
 	Common = Color3.fromRGB(92, 242, 142),
 	Rare = Color3.fromRGB(64, 224, 255),
@@ -26,7 +34,8 @@ local RARITY_ACCENTS: { [string]: Color3 } = {
 	Legendary = Color3.fromRGB(255, 212, 58),
 }
 
-local STANDING_ROOT_OFFSET_Y = 3.60
+-- Distance from HumanoidRootPart center to boot sole bottom at 1.0x rig scale
+local ROOT_TO_SOLE_Y = 3.45
 
 local function makePart(props: {
 	Name: string,
@@ -62,20 +71,18 @@ local function makePart(props: {
 	return p
 end
 
--- Task 7: Spawn and fully dress the 3D bundle mannequin on its pedestal stage.
--- Anchors ONLY HumanoidRootPart while keeping limbs and welded cosmetics unanchored
--- (Massless = true) so Roblox's Motor6D + WeldConstraint solver immediately assembles
--- the rig onto the pedestal and ProceduralAnimator drives live idle poses at 60 FPS.
--- Calls CharacterBuilder.applyLoadout() AFTER parenting into Workspace so hair, facial
--- hair, sleeves, socks, boots, accessories, jersey number, and VFX all render properly.
+-- Spawns, dresses, scales up, and hovers the 3D bundle mannequin cleanly above
+-- the pedestal stage so boots, socks, kit, and accessories read clearly.
 local function spawnMannequinOnStage(
 	parent: Instance,
 	bundle: CosmeticsConfig.ShowpieceBundle,
 	stageTopY: number,
 	standPos: Vector3,
-	center: Vector3
+	center: Vector3,
+	mannequinScale: number,
+	hoverClearance: number
 ): Model
-	local rootY = stageTopY + STANDING_ROOT_OFFSET_Y
+	local rootY = stageTopY + (ROOT_TO_SOLE_Y * mannequinScale) + hoverClearance
 	local lookTarget = Vector3.new(center.X, rootY, center.Z)
 	local standCF = CFrame.lookAt(Vector3.new(standPos.X, rootY, standPos.Z), lookTarget)
 
@@ -106,11 +113,19 @@ local function spawnMannequinOnStage(
 	rig:SetAttribute("MoveSpeed", 0)
 	rig:SetAttribute("IsSprinting", false)
 	rig:SetAttribute("ChargeAlpha", 0)
+	rig:SetAttribute("ShowpieceBaseY", rootY)
+	rig:SetAttribute("ShowpieceHoverAmp", 0.26)
+	rig:SetAttribute("ShowpiecePhase", SLOT_PHASE[bundle.Rarity] or 0)
 
-	-- Parent into Workspace first so CharacterBuilder.applyLoadout() runs cleanly
-	-- and Motor6D/WeldConstraints resolve directly at the pedestal position.
+	-- Parent into Workspace first so CharacterBuilder.applyLoadout() dresses the
+	-- entire rig cleanly, then scale up and pivot onto the hovering showcase CFrame.
 	rig.Parent = parent
 	CharacterBuilder.applyLoadout(rig, bundle.DisplayLoadout, bundle.TeamPreview)
+
+	pcall(function()
+		rig:ScaleTo(mannequinScale)
+	end)
+	rig:PivotTo(standCF)
 
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if root then
@@ -145,14 +160,14 @@ local function buildPodiumForBundle(
 	local theta = math.rad(angleDeg)
 	local radius = 44.5
 	local radial = Vector3.new(math.sin(theta), 0, -math.cos(theta))
-	local floorY = center.Y + 0.064 -- Cleans above FloorTrack (+0.062)
+	-- Clears both FloorTrack (+0.062) and CenterDividerSouth (+0.114) cleanly
+	local floorY = center.Y + 0.12
 
 	local basePos = Vector3.new(
 		center.X + radial.X * radius,
 		floorY,
 		center.Z + radial.Z * radius
 	)
-	-- Look inward toward the center of the dressing room
 	local podiumCF = CFrame.lookAt(basePos, Vector3.new(center.X, floorY, center.Z))
 	local accent = RARITY_ACCENTS[bundle.Rarity] or Color3.fromRGB(92, 242, 142)
 
@@ -165,14 +180,17 @@ local function buildPodiumForBundle(
 	end)
 	model.Parent = parent
 
-	-- 1. Solid stepped circular pedestal (Legendary center sits slightly higher as the centerpiece)
-	local lowerH = if isLegendary then 0.90 else 0.70
-	local upperH = if isLegendary then 0.80 elseif isEpic then 0.70 else 0.65
-	local totalStageH = lowerH + upperH
+	-- 1. Strictly non-overlapping stepped pedestal layers (ZERO coplanar faces / Z-fighting)
+	local lowerH = if isLegendary then 0.80 else 0.64
+	local glowRingH = 0.16
+	local upperH = if isLegendary then 0.72 elseif isEpic then 0.64 else 0.58
+	local totalStageH = lowerH + glowRingH + upperH
 	local stageTopY = floorY + totalStageH
-	local baseDiam = if isLegendary then 7.8 else 7.2
-	local topDiam = if isLegendary then 6.2 else 5.8
+	local baseDiam = if isLegendary then 8.2 else 7.4
+	local glowDiam = baseDiam - 0.55
+	local topDiam = if isLegendary then 6.5 else 6.0
 
+	-- Layer 1: Solid lower plinth
 	makePart({
 		Name = "PedestalLower",
 		Shape = Enum.PartType.Cylinder,
@@ -185,21 +203,25 @@ local function buildPodiumForBundle(
 		Parent = model,
 	})
 
+	-- Layer 2: Mid glowing neon ring sitting strictly between PedestalLower and PedestalStage
+	local glowCenterY = floorY + lowerH + glowRingH * 0.5
 	makePart({
 		Name = "PedestalGlowRing",
 		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.18, baseDiam - 0.65, baseDiam - 0.65),
-		CFrame = CFrame.new(basePos.X, floorY + lowerH + 0.09, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+		Size = Vector3.new(glowRingH, glowDiam, glowDiam),
+		CFrame = CFrame.new(basePos.X, glowCenterY, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = accent,
 		Material = Enum.Material.Neon,
 		Parent = model,
 	})
 
+	-- Layer 3: Upper stage cylinder sitting strictly on top of PedestalGlowRing
+	local stageCenterY = floorY + lowerH + glowRingH + upperH * 0.5
 	local stageTop = makePart({
 		Name = "PedestalStage",
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(upperH, topDiam, topDiam),
-		CFrame = CFrame.new(basePos.X, floorY + lowerH + upperH * 0.5, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+		CFrame = CFrame.new(basePos.X, stageCenterY, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = if isLegendary then Color3.fromRGB(46, 32, 26) elseif isEpic then Color3.fromRGB(42, 24, 68) else Color3.fromRGB(34, 30, 58),
 		Material = Enum.Material.SmoothPlastic,
 		CanCollide = true,
@@ -208,13 +230,15 @@ local function buildPodiumForBundle(
 	})
 	stageTop:SetAttribute("MannequinStandY", stageTopY)
 
-	-- Extra top halo rim + rising sparkle aura on Epic & Legendary pedestals
+	-- Side collar trim ring positioned strictly BELOW stageTopY (-0.08 clearance) so
+	-- the top of PedestalStage is 100% pure SmoothPlastic with zero Z-fighting.
 	if isLegendary or isEpic then
+		local trimH = 0.12
 		makePart({
 			Name = "PedestalTopTrimRing",
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(0.10, topDiam + 0.22, topDiam + 0.22),
-			CFrame = CFrame.new(basePos.X, stageTopY - 0.05, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+			Size = Vector3.new(trimH, topDiam + 0.24, topDiam + 0.24),
+			CFrame = CFrame.new(basePos.X, stageTopY - 0.14, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
 			Color = accent,
 			Material = Enum.Material.Neon,
 			Parent = model,
@@ -251,32 +275,35 @@ local function buildPodiumForBundle(
 		pe.Parent = auraPart
 	end
 
-	-- 2. Dressed 3D Showpiece Mannequin standing upright on the stage
-	spawnMannequinOnStage(model, bundle, stageTopY, basePos, center)
+	-- 2. Bigger, hovering dressed 3D Showpiece Mannequin above the pedestal
+	local mannequinScale = if isLegendary then 1.42 else 1.35
+	local hoverClearance = if isLegendary then 1.35 else 1.25
+	spawnMannequinOnStage(model, bundle, stageTopY, basePos, center, mannequinScale, hoverClearance)
 
-	-- Soft accent spotlight illuminating the mannequin & pedestal
+	-- Soft accent spotlight illuminating the hovering mannequin & boots
 	local spotHolder = makePart({
 		Name = "ShowpieceSpotAnchor",
 		Size = Vector3.new(0.4, 0.4, 0.4),
-		CFrame = CFrame.new(basePos.X, floorY + 13.0, basePos.Z),
+		CFrame = CFrame.new(basePos.X, stageTopY + 15.5, basePos.Z),
 		Color = accent,
 		Transparency = 1,
 		Parent = model,
 	})
 	local spot = Instance.new("SpotLight")
 	spot.Face = Enum.NormalId.Bottom
-	spot.Color = accent:Lerp(Color3.fromRGB(255, 255, 255), 0.55)
-	spot.Brightness = if isLegendary then 2.1 else 1.6
-	spot.Range = 20
-	spot.Angle = 55
+	spot.Color = accent:Lerp(Color3.fromRGB(255, 255, 255), 0.60)
+	spot.Brightness = if isLegendary then 1.35 else 1.05
+	spot.Range = 24
+	spot.Angle = 58
 	spot.Shadows = false
 	spot.Parent = spotHolder
 
-	-- 3. Overhead Showpiece Tier Placard (floating cleanly above the mannequin's head)
+	-- 3. Overhead Showpiece Tier Placard (positioned cleanly above the taller hovering mannequin)
+	local placardHeightAboveStage = if isLegendary then 12.6 else 12.0
 	local signPart = makePart({
 		Name = "ShowpiecePlacard",
-		Size = Vector3.new(if isLegendary then 7.4 else 6.8, 2.15, 0.24),
-		CFrame = podiumCF * CFrame.new(0, totalStageH + 8.6, 0.35),
+		Size = Vector3.new(if isLegendary then 7.6 else 7.0, 2.15, 0.24),
+		CFrame = podiumCF * CFrame.new(0, totalStageH + placardHeightAboveStage, 0.35),
 		Color = Color3.fromRGB(28, 22, 56),
 		Material = Enum.Material.SmoothPlastic,
 		Parent = model,
@@ -332,8 +359,8 @@ local function buildPodiumForBundle(
 	priceLbl.TextScaled = true
 	priceLbl.Parent = bg
 
-	-- 4. Walk-Up Floor Trigger Pad directly in front of the pedestal
-	local padCF = podiumCF * CFrame.new(0, 0.06, -5.2)
+	-- 4. Walk-Up Floor Trigger Pad directly in front of the pedestal (clear of CenterDividerSouth)
+	local padCF = podiumCF * CFrame.new(0, 0.06, -5.4)
 	local triggerPad = makePart({
 		Name = "ShowpieceTrigger",
 		Size = Vector3.new(5.4, 0.12, 3.2),
@@ -350,7 +377,7 @@ local function buildPodiumForBundle(
 	makePart({
 		Name = "TriggerPadTrim",
 		Size = Vector3.new(5.55, 0.14, 0.18),
-		CFrame = padCF * CFrame.new(0, 0.01, -1.52),
+		CFrame = padCF * CFrame.new(0, 0.02, -1.52),
 		Color = accent,
 		Material = Enum.Material.Neon,
 		Parent = model,

@@ -6,16 +6,16 @@
 --   ShowpieceController (Lobby Showpiece walk-up bundle inspect & buy modal),
 --   GoalCelebrationController (Post-goal scorer camera focus, G tap & Hold-G Emote Wheel),
 --   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
---   LobbyAtmosphereController, MatchSummaryController, ReplayController,
---   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
+--   LobbyAtmosphereController (hovering Showpiece mannequins), MatchSummaryController,
+--   ReplayController, PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
 -- - Resolves solid kinematic collision against the lobby CenterInfoTable so
 --   players glide smoothly around it and cannot walk through it (Lobby Polish Task 6)
 -- - Provides balanced matte indoor lighting in the lobby (preventing player glow)
 --   and restores full stadium daylight on the pitch
 -- - Toggles Legendary Boot Trails/Particles cleanly while sprinting (and previews
 --   Legendary boot particles in the Locker Room Boots tab & on Legendary Showpieces)
--- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote),
---   showpiece mannequins, and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
+-- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
+--   and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
 
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
@@ -314,16 +314,6 @@ local function syncTrackedRigs()
 		local npc = Workspace:FindFirstChild(npcName)
 		if npc and npc:IsA("Model") then
 			ensureAnimator(npc)
-		end
-	end
-
-	local lobbyFolder = Workspace:FindFirstChild("LobbyDressingRoom")
-	local showpiecesFolder = if lobbyFolder then lobbyFolder:FindFirstChild("Showpieces") else nil
-	if showpiecesFolder then
-		for _, desc in showpiecesFolder:GetDescendants() do
-			if desc:IsA("Model") and desc:GetAttribute("IsShowpieceMannequin") == true then
-				ensureAnimator(desc)
-			end
 		end
 	end
 end
