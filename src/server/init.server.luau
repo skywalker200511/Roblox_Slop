@@ -756,11 +756,8 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local now = os.clock()
 	local activePitchPlayers = getActivePitchPlayers()
 
-	-- Start FirstHalf only after the player has finished spawning & initial sync
-	-- so joining does not immediately auto-launch a solo match onto the pitch.
 	local isReplayBusy = replayManager:isBusy()
-	local stepPitchCount = if matchManager.Phase == "Waiting" then 0 else #activePitchPlayers
-	matchManager:step(clampedDt, stepPitchCount, isReplayBusy, {
+	matchManager:step(clampedDt, #activePitchPlayers, isReplayBusy, {
 		onFreeze = function()
 			clearGoalCelebrationState()
 			replayManager:stopReplay()
