@@ -9,8 +9,9 @@
 --    applying live zero-respawn 3D cosmetics via CharacterBuilder
 -- 4. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
 --    5s halftime stats/ratings screen, fulltime stats/ratings + Coin payouts)
--- 5. Drives the Post-Goal Scorer Celebration focus window (Task 20) followed by
---    the 20Hz Goal Replay recorder + strike yardage + 3-phase speed curve + 75% skip
+-- 5. Drives the Post-Goal Scorer Celebration focus window (Tasks 20, 21, 23:
+--    scorer presses G to trigger celebration & syncs all teammates even if locked)
+--    followed by the 20Hz Goal Replay recorder + strike yardage + 3-phase speed
 -- 6. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
 --    1.5s Standing Tackle / Poke)
 
@@ -21,6 +22,7 @@ local RunService = game:GetService("RunService")
 local BallController = require(script.BallController)
 local CharacterBuilder = require(script.CharacterBuilder)
 local Config = require(ReplicatedStorage.Shared.Config)
+local CosmeticsConfig = require(ReplicatedStorage.Shared.CosmeticsConfig)
 local GoalManager = require(script.GoalManager)
 local GoalkeeperController = require(script.GoalkeeperController)
 local LobbyBuilder = require(script.LobbyBuilder)
@@ -66,6 +68,7 @@ local lobbyRefs = LobbyBuilder.build()
 workspace:SetAttribute("GoalCelebrationActive", false)
 workspace:SetAttribute("GoalScorerUserId", 0)
 workspace:SetAttribute("GoalScoringTeam", "")
+workspace:SetAttribute("GoalCelebrationId", "")
 
 local playerDataManager = PlayerDataManager.new(PlayerDataSyncRemote)
 local matchManager = MatchManager.new(MatchStateRemote, function(player: Player, amount: number, reason: string)
@@ -143,6 +146,7 @@ local function clearGoalCelebrationState()
 	workspace:SetAttribute("GoalCelebrationActive", false)
 	workspace:SetAttribute("GoalScorerUserId", 0)
 	workspace:SetAttribute("GoalScoringTeam", "")
+	workspace:SetAttribute("GoalCelebrationId", "")
 
 	local nowServer = workspace:GetServerTimeNow()
 	for _, player in getActivePitchPlayers() do
@@ -152,8 +156,53 @@ local function clearGoalCelebrationState()
 				char:SetAttribute("AnimState", "Idle")
 				char:SetAttribute("AnimStartTime", nowServer)
 			end
-			if (char:GetAttribute("SyncedCelebration") :: string?) ~= "" then
-				char:SetAttribute("SyncedCelebration", "")
+			if (char:GetAttribute("PreviewCelebration") :: string?) ~= "" then
+				char:SetAttribute("PreviewCelebration", "")
+			end
+		end
+	end
+end
+
+-- Tasks 21 & 23: Trigger the scorer's chosen (or equipped) celebration and sync
+-- every active teammate on the scoring team to perform it even if not unlocked.
+local function triggerTeamGoalCelebration(scorer: Player, requestedCelId: string?)
+	if workspace:GetAttribute("GoalCelebrationActive") ~= true then
+		return
+	end
+	local scorerUserId = (workspace:GetAttribute("GoalScorerUserId") :: number?) or 0
+	if scorer.UserId ~= scorerUserId then
+		return
+	end
+	local scoringTeam = (workspace:GetAttribute("GoalScoringTeam") :: string?) or ""
+	if scoringTeam ~= "Red" and scoringTeam ~= "Blue" then
+		return
+	end
+
+	local profile = playerDataManager:getProfile(scorer)
+	local chosenCel = profile.Loadout.Celebration or "cel_default_hop"
+
+	if typeof(requestedCelId) == "string" and requestedCelId ~= "" then
+		local item = CosmeticsConfig.getItem(requestedCelId)
+		if
+			item
+			and item.Slot == "Celebration"
+			and (profile.Owned[requestedCelId] == true or CosmeticsConfig.isFreeItem(requestedCelId))
+		then
+			chosenCel = requestedCelId
+		end
+	end
+
+	local nowServer = workspace:GetServerTimeNow()
+	workspace:SetAttribute("GoalCelebrationId", chosenCel)
+
+	for _, player in getActivePitchPlayers() do
+		local st = matchManager:ensurePlayer(player)
+		if st.Team == scoringTeam then
+			local char = player.Character
+			if char and char.Parent then
+				char:SetAttribute("PreviewCelebration", chosenCel)
+				char:SetAttribute("AnimState", "Celebrate")
+				char:SetAttribute("AnimStartTime", nowServer)
 			end
 		end
 	end
@@ -223,6 +272,7 @@ local function pivotRigTo(rig: Model, targetCF: CFrame, teamSide: string)
 	end
 	rig:SetAttribute("AnimState", "Idle")
 	rig:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
+	rig:SetAttribute("PreviewCelebration", "")
 	rig:SetAttribute("MoveSpeed", 0)
 	rig:SetAttribute("IsSprinting", false)
 	rig:SetAttribute("ChargeAlpha", 0)
@@ -358,6 +408,7 @@ goalManager = GoalManager.new(
 		local celebrationDelay = 0
 		if scorerPlayer then
 			celebrationDelay = Config.Match.GoalCelebrationDuration or 4.5
+			workspace:SetAttribute("GoalCelebrationId", "")
 			workspace:SetAttribute("GoalScorerUserId", scorerPlayer.UserId)
 			workspace:SetAttribute("GoalScoringTeam", goalEntry.ScoringTeam)
 			workspace:SetAttribute("GoalCelebrationActive", true)
@@ -595,6 +646,15 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		return
 	end
 	local data = if typeof(payload) == "table" then payload else {}
+
+	-- Tasks 21 & 23: Scorer triggers goal celebration (G tap or G wheel selection)
+	-- and syncs every teammate on the scoring team to perform it live
+	if actionName == "TriggerCelebration" then
+		local requestedId = if typeof(data.celebrationId) == "string" then data.celebrationId else nil
+		triggerTeamGoalCelebration(player, requestedId)
+		return
+	end
+
 	local celebrationActive = workspace:GetAttribute("GoalCelebrationActive") == true
 
 	if actionName == "ResetPlay" then

@@ -1,17 +1,21 @@
 --!strict
--- Task 20A (Client): Post-Goal Scorer Camera Focus Controller.
--- Watches workspace.GoalCelebrationActive and GoalScorerUserId:
+-- Tasks 20 & 21 (Client): Post-Goal Scorer Camera Focus & 'G' Key Celebration Trigger.
+-- Watches workspace.GoalCelebrationActive, GoalScorerUserId, and GoalCelebrationId:
 -- - Smoothly sweeps all on-pitch players' cameras into a hero front-angle
 --   celebration framing locked onto the goal scorer
--- - Shows a vibrant UIStyle celebration prompt banner at the bottom of the screen
--- - Yields cleanly back to ReplayController when the Goal Replay begins (or back
---   to CameraController if the player exits to the lobby)
+-- - Allows the goal scorer to press G to trigger their celebration live,
+--   syncing every teammate on the scoring team to perform that exact celebration
+--   (even if those teammates haven't unlocked it)
+-- - Displays a vibrant UIStyle celebration prompt & active emote banner
+-- - Yields cleanly back to ReplayController when the Goal Replay begins
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local CosmeticsConfig = require(ReplicatedStorage.Shared.CosmeticsConfig)
 local UIStyle = require(script.Parent.UIStyle)
 
 local GoalCelebrationController = {}
@@ -19,9 +23,10 @@ GoalCelebrationController.__index = GoalCelebrationController
 
 local P = UIStyle.Palette
 
-function GoalCelebrationController.new(cameraController: any)
+function GoalCelebrationController.new(cameraController: any, actionRemote: RemoteEvent)
 	local self = setmetatable({}, GoalCelebrationController)
 	self.CameraController = cameraController
+	self.ActionRemote = actionRemote
 	self.LocalPlayer = Players.LocalPlayer
 
 	self.IsActive = false
@@ -30,8 +35,12 @@ function GoalCelebrationController.new(cameraController: any)
 	self.CamLook = Vector3.zero
 	self.FocusStartedAt = 0
 	self.ScorerUserId = 0
+	self.ScoringTeam = ""
+	self.LastShownCelebrationId = ""
+	self.LastTriggerAt = 0
 
 	self:_buildUI()
+	self:_bindInputs()
 	return self
 end
 
@@ -52,8 +61,8 @@ function GoalCelebrationController:_buildUI()
 
 	local promptCard = Instance.new("Frame")
 	promptCard.Name = "ScorerBanner"
-	promptCard.Size = UDim2.new(0, 420, 0, 56)
-	promptCard.Position = UDim2.new(0.5, -210, 1, -86)
+	promptCard.Size = UDim2.new(0, 446, 0, 60)
+	promptCard.Position = UDim2.new(0.5, -223, 1, -88)
 	promptCard.BackgroundColor3 = P.BgDark
 	promptCard.BackgroundTransparency = 0.05
 	promptCard.BorderSizePixel = 0
@@ -74,22 +83,22 @@ function GoalCelebrationController:_buildUI()
 	headline.Position = UDim2.new(0, 12, 0, 6)
 	headline.BackgroundTransparency = 1
 	headline.Font = Enum.Font.GothamBlack
-	headline.Text = "★  GOAL SCORER  ★"
+	headline.Text = "★  YOU SCORED!  ★"
 	headline.TextColor3 = P.Gold
-	headline.TextSize = 18
+	headline.TextSize = 19
 	headline.ZIndex = 8
 	headline.Parent = promptCard
 	UIStyle.addTextOutline(headline, P.InkDark, 2.0)
 
 	local subLabel = Instance.new("TextLabel")
 	subLabel.Name = "SubLabel"
-	subLabel.Size = UDim2.new(1, -24, 0, 18)
-	subLabel.Position = UDim2.new(0, 12, 0, 32)
+	subLabel.Size = UDim2.new(1, -24, 0, 20)
+	subLabel.Position = UDim2.new(0, 12, 0, 34)
 	subLabel.BackgroundTransparency = 1
 	subLabel.Font = Enum.Font.GothamBlack
-	subLabel.Text = "CELEBRATION FOCUS"
+	subLabel.Text = "PRESS [G] TO CELEBRATE!  •  TEAMMATES SYNC"
 	subLabel.TextColor3 = P.Cyan
-	subLabel.TextSize = 11
+	subLabel.TextSize = 12
 	subLabel.ZIndex = 8
 	subLabel.Parent = promptCard
 
@@ -101,6 +110,33 @@ function GoalCelebrationController:_buildUI()
 	self.SubLabel = subLabel
 end
 
+function GoalCelebrationController:_bindInputs()
+	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+		if gameProcessed then
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.G then
+			if self.IsActive and self.ScorerUserId == self.LocalPlayer.UserId then
+				self:triggerCelebration(nil)
+			end
+		end
+	end)
+end
+
+function GoalCelebrationController:triggerCelebration(celebrationId: string?)
+	if not self.IsActive or self.ScorerUserId ~= self.LocalPlayer.UserId then
+		return
+	end
+	local now = os.clock()
+	if (now - self.LastTriggerAt) < 0.25 then
+		return
+	end
+	self.LastTriggerAt = now
+	self.ActionRemote:FireServer("TriggerCelebration", {
+		celebrationId = celebrationId,
+	})
+end
+
 function GoalCelebrationController:_isInLobby(): boolean
 	if self.LocalPlayer:GetAttribute("InLobby") == true then
 		return true
@@ -110,11 +146,42 @@ function GoalCelebrationController:_isInLobby(): boolean
 	return (root ~= nil) and (root.Position.Y >= 60)
 end
 
+function GoalCelebrationController:_refreshBannerText(activeCelId: string)
+	self.LastShownCelebrationId = activeCelId
+	local isLocalScorer = (self.ScorerUserId == self.LocalPlayer.UserId)
+	local accent = if self.ScoringTeam == "Red"
+		then Color3.fromRGB(255, 102, 124)
+		elseif self.ScoringTeam == "Blue" then P.Cyan
+		else P.Gold
+
+	local celItem = if activeCelId ~= "" then CosmeticsConfig.getItem(activeCelId) else nil
+	if celItem then
+		local celName = string.upper(celItem.Name)
+		if isLocalScorer then
+			self.SubLabel.Text = string.format("⚡ %s  •  PRESS [G] TO REPLAY", celName)
+			self.SubLabel.TextColor3 = P.Lime
+		else
+			self.SubLabel.Text = string.format("⚡ %s  •  SQUAD SYNCED!", celName)
+			self.SubLabel.TextColor3 = P.Gold
+		end
+	else
+		if isLocalScorer then
+			self.SubLabel.Text = "PRESS [G] TO CELEBRATE!  •  TEAMMATES SYNC"
+			self.SubLabel.TextColor3 = P.Cyan
+		else
+			self.SubLabel.Text = string.upper(self.ScoringTeam) .. " SQUAD CELEBRATION"
+			self.SubLabel.TextColor3 = accent
+		end
+	end
+end
+
 function GoalCelebrationController:_enterFocus(scorerUserId: number, scoringTeam: string)
 	self.IsActive = true
 	self.ScorerUserId = scorerUserId
+	self.ScoringTeam = scoringTeam
 	self.FocusStartedAt = os.clock()
 	self.CamInitialized = false
+	self.LastShownCelebrationId = "__unset__"
 
 	local scorer = Players:GetPlayerByUserId(scorerUserId)
 	local scorerName = if scorer
@@ -137,14 +204,13 @@ function GoalCelebrationController:_enterFocus(scorerUserId: number, scoringTeam
 	if isLocalScorer then
 		self.Headline.Text = "★  YOU SCORED!  ★"
 		self.Headline.TextColor3 = P.Gold
-		self.SubLabel.Text = "ALL CAMERAS LOCKED ON YOU"
-		self.SubLabel.TextColor3 = P.Cyan
 	else
 		self.Headline.Text = string.format("★  %s SCORED!  ★", string.upper(scorerName))
 		self.Headline.TextColor3 = P.Text
-		self.SubLabel.Text = string.upper(scoringTeam) .. " SQUAD CELEBRATION"
-		self.SubLabel.TextColor3 = accent
 	end
+
+	local activeCelId = (workspace:GetAttribute("GoalCelebrationId") :: string?) or ""
+	self:_refreshBannerText(activeCelId)
 
 	self.PromptCard.Visible = true
 	if self.CameraController then
@@ -158,7 +224,9 @@ function GoalCelebrationController:_exitFocus()
 	end
 	self.IsActive = false
 	self.ScorerUserId = 0
+	self.ScoringTeam = ""
 	self.CamInitialized = false
+	self.LastShownCelebrationId = ""
 	self.PromptCard.Visible = false
 
 	-- Only restore gameplay camera if Replay and Locker Room are not taking over
@@ -205,6 +273,11 @@ function GoalCelebrationController:update(dt: number)
 
 	if not self.IsActive or self.ScorerUserId ~= scorerUserId then
 		self:_enterFocus(scorerUserId, scoringTeam)
+	end
+
+	local activeCelId = (workspace:GetAttribute("GoalCelebrationId") :: string?) or ""
+	if activeCelId ~= self.LastShownCelebrationId then
+		self:_refreshBannerText(activeCelId)
 	end
 
 	local scorer = Players:GetPlayerByUserId(scorerUserId)
