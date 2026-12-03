@@ -3,7 +3,7 @@
 -- - Medium-grey architectural dressing room (smooth 64-segment solid curved Concrete
 --   walls & dome, Slate floor, Fabric floor tracks) with soft light Red (-X) &
 --   Blue (+X) team accents, staggered Z-fight-free circular floor/dais elevations,
---   clean flush even indoor lighting (no hanging/colorful light clutter),
+--   flush curved wall headers (zero clipping), clean flush even indoor lighting,
 --   and rear Showpiece pedestals.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -76,65 +76,125 @@ local function makePart(props: {
 	return p
 end
 
-local function addWallSign(
+-- Task 3: Builds a multi-segment curved wall banner that follows the circular
+-- dressing room wall radius flush with zero clipping, slicing one continuous
+-- pixel-exact SurfaceGui seamlessly across all arc segments.
+local function addCurvedWallSign(
 	parent: Instance,
 	name: string,
-	cf: CFrame,
-	size: Vector3,
+	center: Vector3,
+	centerTheta: number,
+	frontRadius: number,
+	heightY: number,
+	arcWidth: number,
+	bannerHeight: number,
+	segCount: number,
 	bgColor: Color3,
 	accentColor: Color3,
 	titleText: string,
 	subtitleText: string
 )
-	local backing = makePart({
-		Name = name,
-		Size = size,
-		CFrame = cf,
-		Color = Color3.fromRGB(92, 98, 110),
-		Material = Enum.Material.Slate,
-		Parent = parent,
-	})
+	local model = Instance.new("Model")
+	model.Name = name
+	model.Parent = parent
 
-	local gui = Instance.new("SurfaceGui")
-	gui.Name = name .. "Gui"
-	gui.Face = Enum.NormalId.Front
-	gui.CanvasSize = Vector2.new(640, 180)
-	gui.LightInfluence = 0.85
-	gui.Brightness = 0.65
-	gui.Parent = backing
+	local thickness = 0.24
+	local totalAngle = arcWidth / frontRadius
+	local dA = totalAngle / segCount
+	local segW = 2 * frontRadius * math.tan(dA * 0.5) + 0.012
+	local centerR = frontRadius + thickness * 0.5
 
-	local frame = Instance.new("Frame")
-	frame.Size = UDim2.fromScale(1, 1)
-	frame.BackgroundColor3 = bgColor
-	frame.BorderSizePixel = 0
-	frame.Parent = gui
+	local totalCanvasW = 720
+	local segCanvasW = math.floor(totalCanvasW / segCount)
+	local canvasH = 192
 
-	local bar = Instance.new("Frame")
-	bar.Size = UDim2.new(1, 0, 0, 12)
-	bar.Position = UDim2.new(0, 0, 1, -12)
-	bar.BackgroundColor3 = accentColor
-	bar.BorderSizePixel = 0
-	bar.Parent = frame
+	for k = 0, segCount - 1 do
+		local theta = centerTheta - totalAngle * 0.5 + (k + 0.5) * dA
+		local radial = Vector3.new(math.sin(theta), 0, -math.cos(theta))
+		local segPos = Vector3.new(
+			center.X + radial.X * centerR,
+			center.Y + heightY,
+			center.Z + radial.Z * centerR
+		)
+		local segCF = CFrame.lookAt(segPos, Vector3.new(center.X, center.Y + heightY, center.Z))
 
-	local title = Instance.new("TextLabel")
-	title.Size = UDim2.new(0.92, 0, 0.56, 0)
-	title.Position = UDim2.new(0.04, 0, 0.08, 0)
-	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
-	title.Text = titleText
-	title.TextColor3 = Color3.fromRGB(220, 224, 232)
-	title.TextScaled = true
-	title.Parent = frame
+		local segPart = makePart({
+			Name = name .. "_Seg_" .. tostring(k + 1),
+			Size = Vector3.new(segW, bannerHeight, thickness),
+			CFrame = segCF,
+			Color = Color3.fromRGB(82, 88, 100),
+			Material = Enum.Material.Slate,
+			Parent = model,
+		})
 
-	local sub = Instance.new("TextLabel")
-	sub.Size = UDim2.new(0.92, 0, 0.24, 0)
-	sub.Position = UDim2.new(0.04, 0, 0.64, 0)
-	sub.BackgroundTransparency = 1
-	sub.Font = Enum.Font.GothamBold
-	sub.Text = subtitleText
-	sub.TextColor3 = accentColor
-	sub.TextScaled = true
-	sub.Parent = frame
+		local gui = Instance.new("SurfaceGui")
+		gui.Name = name .. "Gui_" .. tostring(k + 1)
+		gui.Face = Enum.NormalId.Front
+		gui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+		gui.CanvasSize = Vector2.new(segCanvasW, canvasH)
+		gui.LightInfluence = 0.65
+		gui.Brightness = 0.85
+		gui.ClipsDescendants = true
+		gui.Parent = segPart
+
+		local clipRoot = Instance.new("Frame")
+		clipRoot.Size = UDim2.fromScale(1, 1)
+		clipRoot.BackgroundTransparency = 1
+		clipRoot.BorderSizePixel = 0
+		clipRoot.ClipsDescendants = true
+		clipRoot.Parent = gui
+
+		local frame = Instance.new("Frame")
+		frame.Size = UDim2.new(0, totalCanvasW, 0, canvasH)
+		frame.Position = UDim2.new(0, -k * segCanvasW, 0, 0)
+		frame.BackgroundColor3 = bgColor
+		frame.BorderSizePixel = 0
+		frame.Parent = clipRoot
+
+		-- Crisp matte top, bottom, and side frame trims (clipped cleanly per slice)
+		local topTrim = Instance.new("Frame")
+		topTrim.Size = UDim2.new(1, 0, 0, 5)
+		topTrim.Position = UDim2.new(0, 0, 0, 0)
+		topTrim.BackgroundColor3 = Color3.fromRGB(142, 150, 166)
+		topTrim.BorderSizePixel = 0
+		topTrim.Parent = frame
+
+		local bar = Instance.new("Frame")
+		bar.Size = UDim2.new(1, 0, 0, 14)
+		bar.Position = UDim2.new(0, 0, 1, -14)
+		bar.BackgroundColor3 = accentColor
+		bar.BorderSizePixel = 0
+		bar.Parent = frame
+
+		for _, xPos in { 0, totalCanvasW - 6 } do
+			local sideTrim = Instance.new("Frame")
+			sideTrim.Size = UDim2.new(0, 6, 1, 0)
+			sideTrim.Position = UDim2.new(0, xPos, 0, 0)
+			sideTrim.BackgroundColor3 = accentColor
+			sideTrim.BorderSizePixel = 0
+			sideTrim.Parent = frame
+		end
+
+		local title = Instance.new("TextLabel")
+		title.Size = UDim2.new(1, -48, 0, 96)
+		title.Position = UDim2.new(0, 24, 0, 18)
+		title.BackgroundTransparency = 1
+		title.Font = Enum.Font.GothamBlack
+		title.Text = titleText
+		title.TextColor3 = Color3.fromRGB(240, 244, 250)
+		title.TextSize = 54
+		title.Parent = frame
+
+		local sub = Instance.new("TextLabel")
+		sub.Size = UDim2.new(1, -48, 0, 40)
+		sub.Position = UDim2.new(0, 24, 0, 120)
+		sub.BackgroundTransparency = 1
+		sub.Font = Enum.Font.GothamBold
+		sub.Text = subtitleText
+		sub.TextColor3 = accentColor
+		sub.TextSize = 26
+		sub.Parent = frame
+	end
 end
 
 -- Strictly layered floor elevations (relative to center.Y) to eliminate all Z-fighting:
@@ -388,38 +448,52 @@ local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: nu
 		Parent = wallFolder,
 	})
 
-	local redSignPos = center + Vector3.new(-(radius - 1.1), 19.6, 0)
-	addWallSign(
+	-- Task 3: Curved wall headers hugging the perimeter wall cleanly with zero clipping
+	local bannerFrontR = radius - 0.58
+	addCurvedWallSign(
 		wallFolder,
 		"RedSideHeader",
-		CFrame.lookAt(redSignPos, Vector3.new(center.X, redSignPos.Y, center.Z)),
-		Vector3.new(18, 4.4, 0.4),
-		Color3.fromRGB(92, 66, 70),
+		center,
+		math.pi * 1.5, -- -X Red side wall
+		bannerFrontR,
+		19.4,
+		18.5,
+		4.4,
+		6,
+		Color3.fromRGB(92, 62, 66),
 		cfg.RedAccent,
 		"RED DRESSING ROOM",
 		"HOME SQUAD  •  1 – 11"
 	)
 
-	local blueSignPos = center + Vector3.new(radius - 1.1, 19.6, 0)
-	addWallSign(
+	addCurvedWallSign(
 		wallFolder,
 		"BlueSideHeader",
-		CFrame.lookAt(blueSignPos, Vector3.new(center.X, blueSignPos.Y, center.Z)),
-		Vector3.new(18, 4.4, 0.4),
-		Color3.fromRGB(66, 78, 96),
+		center,
+		math.pi * 0.5, -- +X Blue side wall
+		bannerFrontR,
+		19.4,
+		18.5,
+		4.4,
+		6,
+		Color3.fromRGB(60, 74, 96),
 		cfg.BlueAccent,
 		"BLUE DRESSING ROOM",
 		"AWAY SQUAD  •  1 – 11"
 	)
 
-	local rearSignPos = center + Vector3.new(0, 17.5, radius - 1.6)
-	addWallSign(
+	addCurvedWallSign(
 		wallFolder,
 		"LockerRoomCrestSign",
-		CFrame.lookAt(rearSignPos, Vector3.new(center.X, rearSignPos.Y, center.Z)),
-		Vector3.new(20, 5.2, 0.45),
-		Color3.fromRGB(76, 82, 94),
-		Color3.fromRGB(218, 184, 72),
+		center,
+		math.pi, -- +Z Rear showcase wall
+		bannerFrontR,
+		19.2,
+		20.5,
+		4.8,
+		6,
+		Color3.fromRGB(70, 76, 90),
+		Color3.fromRGB(228, 192, 76),
 		"SLOP FC LOCKER ROOM",
 		"PICK YOUR SIDE AT THE TUNNEL"
 	)
