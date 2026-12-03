@@ -10,7 +10,7 @@
 --   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
 -- - Resolves solid kinematic collision against the lobby CenterInfoTable so
 --   players glide smoothly around it and cannot walk through it (Lobby Polish Task 6)
--- - Provides balanced matte indoor lighting in the lobby and restores full
+-- - Provides bright, even matte indoor lighting in the lobby and restores full
 --   stadium daylight on the pitch
 -- - Toggles Legendary Boot Trails/Particles cleanly while sprinting (and previews
 --   Legendary boot particles in the Locker Room Boots tab & on Legendary Showpieces)
@@ -160,8 +160,8 @@ local function resolveLobbyCenterTableCollision()
 	end
 end
 
--- Balanced matte indoor lobby lighting (slightly toned down so the player character
--- doesn't look overly bright/glowing), restoring full stadium daylight on the pitch.
+-- Bright, even matte indoor lighting inside the dressing room (no dark mood tint
+-- or specular washout), restoring full daylight stadium lighting on the pitch.
 local lastLightingLobbyMode: boolean? = nil
 local function syncEnvironmentLighting()
 	local char = localPlayer.Character
@@ -175,12 +175,12 @@ local function syncEnvironmentLighting()
 	lastLightingLobbyMode = inLobby
 
 	if inLobby then
-		Lighting.Brightness = 0.72
-		Lighting.Ambient = Color3.fromRGB(118, 122, 130)
-		Lighting.OutdoorAmbient = Color3.fromRGB(102, 106, 114)
-		Lighting.EnvironmentDiffuseScale = 0.18
+		Lighting.Brightness = 0.95
+		Lighting.Ambient = Color3.fromRGB(142, 146, 154)
+		Lighting.OutdoorAmbient = Color3.fromRGB(122, 126, 134)
+		Lighting.EnvironmentDiffuseScale = 0.24
 		Lighting.EnvironmentSpecularScale = 0
-		Lighting.ExposureCompensation = 0.0
+		Lighting.ExposureCompensation = 0.08
 	else
 		Lighting.Brightness = 2.4
 		Lighting.Ambient = Color3.fromRGB(118, 134, 152)

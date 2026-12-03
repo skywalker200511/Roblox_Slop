@@ -294,16 +294,9 @@ function CameraController:_setCharacterTransparency(character: Model?, transpare
 	if not character then
 		return
 	end
-	local isFirstPerson = (transparency >= 0.99)
 	for _, obj in character:GetDescendants() do
 		if obj:IsA("BasePart") and obj.Name ~= "HumanoidRootPart" then
-			if isFirstPerson then
-				-- Hide every character limb, joint, hair, facial hair, and accessory in
-				-- first-person so eyebrows, hair, sleeves, and arms never block the view.
-				obj.LocalTransparencyModifier = 1
-			else
-				obj.LocalTransparencyModifier = transparency
-			end
+			obj.LocalTransparencyModifier = transparency
 		end
 	end
 end
