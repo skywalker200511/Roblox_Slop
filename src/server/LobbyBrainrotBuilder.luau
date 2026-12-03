@@ -1,7 +1,7 @@
 --!strict
 -- Lobby Decor Builder (Server):
 -- Builds curved wall posters hugging the circular perimeter wall flush with
--- zero clipping (Task 3), plus floor stickers (scheduled for Task 4 cleanup).
+-- zero clipping (Task 3). Floor stickers/posters removed in Task 4.
 
 local LobbyBrainrotBuilder = {}
 
@@ -253,73 +253,6 @@ local function buildBrainrotPosters(parent: Instance, center: Vector3, radius: n
 	end
 end
 
-local function buildFloorStickers(parent: Instance, center: Vector3)
-	local folder = Instance.new("Folder")
-	folder.Name = "BrainrotFloorStickers"
-	folder.Parent = parent
-
-	local stickers = {
-		{ AngleDeg = 35, Radius = 24.5, Text = "+1000 AURA", Sub = "KEEP WALKING", Color = Color3.fromRGB(255, 212, 58) },
-		{ AngleDeg = 128, Radius = 24.5, Text = "LOCK IN BRO", Sub = "MATCHDAY", Color = Color3.fromRGB(64, 224, 255) },
-		{ AngleDeg = 232, Radius = 24.5, Text = "SLOP FC", Sub = "PRIME ERA", Color = Color3.fromRGB(255, 92, 178) },
-		{ AngleDeg = 325, Radius = 24.5, Text = "TOP BINS ONLY", Sub = "NO SKIES", Color = Color3.fromRGB(92, 242, 142) },
-	}
-
-	local stickerY = center.Y + 0.046
-	for idx, st in stickers do
-		local rad = math.rad(st.AngleDeg)
-		local pos = Vector3.new(center.X + math.sin(rad) * st.Radius, stickerY, center.Z - math.cos(rad) * st.Radius)
-		local cf = CFrame.lookAt(pos, Vector3.new(center.X, stickerY, center.Z))
-
-		local plate = makePart({
-			Name = "FloorSticker_" .. tostring(idx),
-			Size = Vector3.new(6.8, 0.014, 3.2),
-			CFrame = cf,
-			Color = Color3.fromRGB(30, 22, 60),
-			Material = Enum.Material.SmoothPlastic,
-			Parent = folder,
-		})
-
-		local gui = Instance.new("SurfaceGui")
-		gui.Face = Enum.NormalId.Top
-		gui.CanvasSize = Vector2.new(440, 200)
-		gui.LightInfluence = 0.60
-		gui.Brightness = 0.90
-		gui.Parent = plate
-
-		local frame = Instance.new("Frame")
-		frame.Size = UDim2.fromScale(1, 1)
-		frame.BackgroundColor3 = Color3.fromRGB(32, 22, 66)
-		frame.BorderSizePixel = 0
-		frame.Parent = gui
-		Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 24)
-		local stroke = Instance.new("UIStroke")
-		stroke.Color = st.Color
-		stroke.Thickness = 8
-		stroke.Parent = frame
-
-		local mainLbl = Instance.new("TextLabel")
-		mainLbl.Size = UDim2.new(0.92, 0, 0.56, 0)
-		mainLbl.Position = UDim2.new(0.04, 0, 0.10, 0)
-		mainLbl.BackgroundTransparency = 1
-		mainLbl.Font = Enum.Font.GothamBlack
-		mainLbl.Text = "★ " .. st.Text .. " ★"
-		mainLbl.TextColor3 = st.Color
-		mainLbl.TextScaled = true
-		mainLbl.Parent = frame
-
-		local subLbl = Instance.new("TextLabel")
-		subLbl.Size = UDim2.new(0.88, 0, 0.26, 0)
-		subLbl.Position = UDim2.new(0.06, 0, 0.66, 0)
-		subLbl.BackgroundTransparency = 1
-		subLbl.Font = Enum.Font.GothamBold
-		subLbl.Text = st.Sub
-		subLbl.TextColor3 = Color3.fromRGB(236, 242, 255)
-		subLbl.TextScaled = true
-		subLbl.Parent = frame
-	end
-end
-
 function LobbyBrainrotBuilder.build(
 	lobbyRoot: Folder,
 	center: Vector3,
@@ -333,7 +266,6 @@ function LobbyBrainrotBuilder.build(
 	brainrotRoot.Parent = lobbyRoot
 
 	buildBrainrotPosters(brainrotRoot, center, radius, segments)
-	buildFloorStickers(brainrotRoot, center)
 end
 
 return LobbyBrainrotBuilder
