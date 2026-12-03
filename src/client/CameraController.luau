@@ -1,10 +1,11 @@
 --!strict
 -- Responsive Roblox close third-person + first-person action camera.
 -- Locks cursor cleanly onto the viewport on click/focus when MouseLocked is
--- enabled, supports directional yaw resets (for side swaps & team spawns),
--- deterministic cursor lock control for UI modals, camera override yield during
--- cinematic Goal Replays, impact shake on Power Shots, dual-GK raycast filter,
--- and cached character transparency updates.
+-- enabled, supports right-click drag look when unlocked with Alt (Task 18),
+-- directional yaw resets (for side swaps & team spawns), deterministic cursor
+-- lock control for UI modals, camera override yield during cinematic Goal
+-- Replays & Locker Room preview, impact shake on Power Shots, dual-GK raycast
+-- filter, and cached character transparency updates.
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -58,25 +59,65 @@ function CameraController.new()
 	self.Initialized = false
 	self.MouseLocked = true
 	self.MenuOpen = false
+	self.RightClickLooking = false
+	self.LastRightDragPos = nil :: Vector2?
 
 	self:_bindInputs()
 	return self
 end
 
+function CameraController:_stopRightClickLook(restoreDefaultBehavior: boolean?)
+	if not self.RightClickLooking then
+		return
+	end
+	self.RightClickLooking = false
+	self.LastRightDragPos = nil
+	if restoreDefaultBehavior and not self.MouseLocked then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		UserInputService.MouseIconEnabled = true
+	end
+end
+
 function CameraController:_enforceCursorLock()
-	if self.MouseLocked and not self.MenuOpen then
+	if self.MenuOpen or self.OverrideActive then
+		return
+	end
+
+	if self.MouseLocked then
 		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
 			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
 		end
 		if UserInputService.MouseIconEnabled then
 			UserInputService.MouseIconEnabled = false
 		end
+	elseif self.RightClickLooking then
+		if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+			if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCurrentPosition then
+				UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+			end
+		else
+			self:_stopRightClickLook(true)
+		end
 	end
+end
+
+function CameraController:_applyLookDelta(dx: number, dy: number)
+	if dx == 0 and dy == 0 then
+		return
+	end
+	local sens = math.rad(Config.Camera.MouseSensitivity)
+	self.Yaw -= dx * sens
+	self.Pitch = math.clamp(
+		self.Pitch - dy * sens,
+		math.rad(Config.Camera.MinPitchDeg),
+		math.rad(Config.Camera.MaxPitchDeg)
+	)
 end
 
 function CameraController:_bindInputs()
 	GuiService.MenuOpened:Connect(function()
 		self.MenuOpen = true
+		self:_stopRightClickLook(false)
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = true
 	end)
@@ -90,12 +131,31 @@ function CameraController:_bindInputs()
 		self:_enforceCursorLock()
 	end)
 
+	UserInputService.WindowFocusReleased:Connect(function()
+		self:_stopRightClickLook(true)
+	end)
+
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		if gameProcessed or self.MenuOpen then
+		if gameProcessed or self.MenuOpen or self.OverrideActive then
 			return
 		end
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.MouseButton2 then
-			self:_enforceCursorLock()
+
+		if self.MouseLocked then
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.MouseButton2 then
+				self:_enforceCursorLock()
+			end
+		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+			-- Alt-unlocked right-click drag look: anchor cursor at current position so
+			-- MouseMovement delivers smooth infinite look deltas just like native Roblox
+			self.RightClickLooking = true
+			self.LastRightDragPos = Vector2.new(input.Position.X, input.Position.Y)
+			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			self:_stopRightClickLook(not self.OverrideActive)
 		end
 	end)
 
@@ -104,17 +164,30 @@ function CameraController:_bindInputs()
 			return
 		end
 
-		if input.UserInputType == Enum.UserInputType.MouseMovement and self.MouseLocked then
-			if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
-				UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			if self.MouseLocked then
+				if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+					UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+				end
+				self:_applyLookDelta(input.Delta.X, input.Delta.Y)
+			elseif self.RightClickLooking then
+				if not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+					self:_stopRightClickLook(true)
+					return
+				end
+				if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCurrentPosition then
+					UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+				end
+				local dx = input.Delta.X
+				local dy = input.Delta.Y
+				local curPos = Vector2.new(input.Position.X, input.Position.Y)
+				if dx == 0 and dy == 0 and self.LastRightDragPos then
+					dx = curPos.X - self.LastRightDragPos.X
+					dy = curPos.Y - self.LastRightDragPos.Y
+				end
+				self.LastRightDragPos = curPos
+				self:_applyLookDelta(dx, dy)
 			end
-			local sens = math.rad(Config.Camera.MouseSensitivity)
-			self.Yaw -= input.Delta.X * sens
-			self.Pitch = math.clamp(
-				self.Pitch - input.Delta.Y * sens,
-				math.rad(Config.Camera.MinPitchDeg),
-				math.rad(Config.Camera.MaxPitchDeg)
-			)
 		elseif input.UserInputType == Enum.UserInputType.MouseWheel and not gameProcessed then
 			local cfg = Config.Camera
 			local nextDist = self.TargetDistance - input.Position.Z * 1.6
@@ -140,7 +213,9 @@ end
 
 function CameraController:setOverrideActive(active: boolean)
 	self.OverrideActive = active
-	if not active then
+	if active then
+		self:_stopRightClickLook(false)
+	else
 		self.LastAppliedTransparency = -1
 		self.Initialized = false
 	end
@@ -175,6 +250,7 @@ end
 
 function CameraController:setMouseLocked(locked: boolean)
 	self.MouseLocked = locked
+	self:_stopRightClickLook(false)
 	if locked then
 		self:_enforceCursorLock()
 	else
@@ -203,6 +279,7 @@ function CameraController:resetView(targetYaw: number?)
 	self.ShakeIntensity = 0
 	self.LastAppliedTransparency = -1
 	self.Initialized = false
+	self:_stopRightClickLook(false)
 	self:_enforceCursorLock()
 end
 

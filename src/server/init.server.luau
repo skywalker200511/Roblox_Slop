@@ -10,7 +10,7 @@
 -- 4. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
 --    5s halftime stats/ratings screen, fulltime stats/ratings + Coin payouts)
 -- 5. Runs the 20Hz Goal Replay recorder + strike yardage + 3-phase speed curve
---    + 75% player skip voting system
+--    + 75% player skip voting system (keeping replays free of celebration emotes)
 -- 6. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
 --    1.5s Standing Tackle / Poke)
 
@@ -319,14 +319,8 @@ goalManager = GoalManager.new(
 		end
 		broadcastScoreAndLobbyDisplays()
 
-		for _, player in getActivePitchPlayers() do
-			local char = player.Character
-			if char then
-				char:SetAttribute("AnimState", "Celebrate")
-				char:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
-			end
-		end
-
+		-- Keep players in their authentic in-game animations during the 1.1s
+		-- post-goal capture so the replay matches live match action (Task 19).
 		replayManager:beginGoalCapture({
 			scoringTeam = goalEntry.ScoringTeam,
 			scorerName = goalEntry.ScorerName,

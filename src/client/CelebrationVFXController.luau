@@ -1,7 +1,8 @@
 --!strict
 -- Section 4B: Client-side Celebration VFX Controller.
 -- Watches all player characters (on pitch and during Locker Room previews)
--- whenever AnimState == "Celebrate" and drives synchronized visual effects:
+-- whenever AnimState == "Celebrate" and drives synchronized visual effects,
+-- while suppressing pitch celebration VFX during Goal Replays (Task 19):
 -- - cel_knee_slide (Common): Turf grass flecks & dust spray along the slide
 -- - cel_shockwave_siuu (Legendary): Expanding ground shockwave ring + radial dust/gold pulse on landing (t = 0.78s)
 -- - cel_firework_backflip (Legendary): Flip spark trail + golden firework starburst at apex (t = 0.52s)
@@ -192,7 +193,6 @@ function CelebrationVFXController:_triggerShockwaveSiuu(char: Model, rootPos: Ve
 	local groundPos = Vector3.new(rootPos.X, floorY + 0.14, rootPos.Z)
 	local flatRingCF = CFrame.new(groundPos) * CFrame.Angles(0, 0, math.rad(90))
 
-	-- Outer dust ring + inner golden pulse ring (matte, no blown-out neon)
 	self:_spawnExpandingRing(flatRingCF, Color3.fromRGB(224, 218, 202), 2.6, 17.0, 0.24, 0.06, 0.56, 0.28)
 	self:_spawnExpandingRing(
 		CFrame.new(rootPos.X, floorY + 0.22, rootPos.Z) * CFrame.Angles(0, 0, math.rad(90)),
@@ -205,7 +205,6 @@ function CelebrationVFXController:_triggerShockwaveSiuu(char: Model, rootPos: Ve
 		0.22
 	)
 
-	-- Radial turf/dust shockwave burst
 	local isLobby = floorY >= 60
 	local dustColor = if isLobby
 		then ColorSequence.new(Color3.fromRGB(214, 218, 226), Color3.fromRGB(168, 174, 186))
@@ -229,7 +228,6 @@ function CelebrationVFXController:_triggerShockwaveSiuu(char: Model, rootPos: Ve
 		Enum.NormalId.Top
 	)
 
-	-- Golden ground sparks kicking upward
 	self:_emitOneShotBurst(
 		Vector3.new(rootPos.X, floorY + 0.40, rootPos.Z),
 		20,
@@ -247,7 +245,6 @@ function CelebrationVFXController:_triggerShockwaveSiuu(char: Model, rootPos: Ve
 		Enum.NormalId.Top
 	)
 
-	-- Subtle landing impact camera shake when local player lands the Siuu on the pitch
 	if char == self.LocalPlayer.Character and self.CameraController and not isLobby then
 		self.CameraController:triggerShake(0.24, 0.22)
 	end
@@ -324,7 +321,6 @@ function CelebrationVFXController:_ensureFlipTrail(st: CharacterVFXState, rootPo
 end
 
 function CelebrationVFXController:_ensureCrownAndAura(st: CharacterVFXState, char: Model, rootPos: Vector3, elapsed: number)
-	-- 1. Floating gold confetti & shimmer aura around the kneeling player
 	if not st.AuraHolder then
 		local holder = makeVFXPart("CrownAuraAnchor", Vector3.new(3.4, 0.2, 3.4), CFrame.new(rootPos + Vector3.new(0, 2.2, 0)), Color3.fromRGB(255, 255, 255), Enum.Material.SmoothPlastic, self.Container)
 		holder.Transparency = 1
@@ -363,7 +359,6 @@ function CelebrationVFXController:_ensureCrownAndAura(st: CharacterVFXState, cha
 		st.AuraHolder.CFrame = CFrame.new(rootPos + Vector3.new(0, 2.2, 0))
 	end
 
-	-- 2. Materializing 3D metallic gold crown floating gently above the head at t >= 0.56s
 	if elapsed >= 0.56 then
 		local head = char:FindFirstChild("Head") :: BasePart?
 		local headPos = if head then head.Position else (rootPos + Vector3.new(0, 1.4, 0))
@@ -381,7 +376,6 @@ function CelebrationVFXController:_ensureCrownAndAura(st: CharacterVFXState, cha
 			basePivot.Shape = Enum.PartType.Cylinder
 			crownModel.PrimaryPart = basePivot
 
-			-- 6 sculpted regal crown points around the band
 			local pointCount = 6
 			local radius = 0.52
 			for i = 0, pointCount - 1 do
@@ -417,7 +411,6 @@ function CelebrationVFXController:_ensureCrownAndAura(st: CharacterVFXState, cha
 
 			st.CrownModel = crownModel
 
-			-- Subtle golden burst when the crown sets into place
 			self:_emitOneShotBurst(
 				headPos + Vector3.new(0, 0.9, 0),
 				18,
@@ -468,6 +461,7 @@ function CelebrationVFXController:update(_dt: number, timeNow: number)
 	local now = os.clock()
 	self:_updateRings(now)
 
+	local replayPlaying = workspace:GetAttribute("ReplayPlaying") == true
 	local seen: { [Model]: boolean } = {}
 
 	for _, player in Players:GetPlayers() do
@@ -476,16 +470,24 @@ function CelebrationVFXController:update(_dt: number, timeNow: number)
 			continue
 		end
 
-		local animState = (char:GetAttribute("AnimState") :: string?) or "Idle"
-		if animState ~= "Celebrate" then
+		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not root then
+			continue
+		end
+
+		-- Never render pitch celebration VFX during a goal replay (keep Lobby previews working)
+		if replayPlaying and root.Position.Y < 60 then
 			if self.CharStates[char] then
 				self:_cleanupCharacter(char)
 			end
 			continue
 		end
 
-		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if not root then
+		local animState = (char:GetAttribute("AnimState") :: string?) or "Idle"
+		if animState ~= "Celebrate" then
+			if self.CharStates[char] then
+				self:_cleanupCharacter(char)
+			end
 			continue
 		end
 

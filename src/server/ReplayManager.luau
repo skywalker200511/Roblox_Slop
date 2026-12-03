@@ -3,8 +3,9 @@
 -- Continuously captures a lightweight 20Hz rolling buffer of the ball, all
 -- on-pitch players, and both Goalkeepers, tracks the exact shot strike point/time
 -- and net impact frame to calculate football yardage (yds) and exact 3-phase
--- slow/0.75x/slow playback duration, and skips immediately when >= 75% of active
--- pitch players vote to skip.
+-- slow/0.75x/slow playback duration, sanitizes out any Celebrate animation so
+-- replays strictly mirror actual match action (Task 19), and skips immediately
+-- when >= 75% of active pitch players vote to skip.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -19,6 +20,8 @@ export type ActorSnapshot = {
 	pos: Vector3,
 	yaw: number,
 	anim: string,
+	animDir: number,
+	isSprinting: boolean,
 	team: string,
 	isGK: boolean,
 	speed: number,
@@ -48,6 +51,13 @@ export type GoalReplayMeta = {
 local function extractFlatYaw(cf: CFrame): number
 	local look = cf.LookVector
 	return math.atan2(look.X, look.Z)
+end
+
+local function sanitizeReplayAnim(rawAnim: string?): string
+	if typeof(rawAnim) ~= "string" or rawAnim == "" or rawAnim == "Celebrate" then
+		return "Idle"
+	end
+	return rawAnim
 end
 
 function ReplayManager.new(replayRemote: RemoteEvent)
@@ -174,7 +184,9 @@ function ReplayManager:_captureFrame(ball: BasePart?, activePitchPlayers: { Play
 				id = char.Name,
 				pos = root.Position,
 				yaw = extractFlatYaw(root.CFrame),
-				anim = (char:GetAttribute("AnimState") :: string?) or "Idle",
+				anim = sanitizeReplayAnim(char:GetAttribute("AnimState") :: string?),
+				animDir = (char:GetAttribute("AnimDir") :: number?) or 0,
+				isSprinting = (char:GetAttribute("IsSprinting") :: boolean?) == true,
 				team = (player:GetAttribute("TeamSide") :: string?) or "Blue",
 				isGK = false,
 				speed = (char:GetAttribute("MoveSpeed") :: number?) or 0,
@@ -190,7 +202,9 @@ function ReplayManager:_captureFrame(ball: BasePart?, activePitchPlayers: { Play
 				id = model.Name,
 				pos = root.Position,
 				yaw = extractFlatYaw(root.CFrame),
-				anim = (model:GetAttribute("AnimState") :: string?) or "Idle",
+				anim = sanitizeReplayAnim(model:GetAttribute("AnimState") :: string?),
+				animDir = (model:GetAttribute("AnimDir") :: number?) or 0,
+				isSprinting = false,
 				team = gk.DefendingTeam or "Blue",
 				isGK = true,
 				speed = (model:GetAttribute("MoveSpeed") :: number?) or 0,

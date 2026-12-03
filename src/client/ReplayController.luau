@@ -2,7 +2,8 @@
 -- Client Cinematic Goal Replay Controller:
 -- - Plays back server-captured 20Hz goal clips in full 3D on the live stadium
 --   pitch using smooth interpolated replay actors (ProceduralAnimator-driven)
---   and a trailing replay football that ripples the goal nets
+--   with authentic in-game animations (never playing celebrations during replay,
+--   Task 19) and a trailing replay football that ripples the goal nets
 -- - 3-phase dynamic speed curve (via shared ReplayTiming):
 --     1) Slows to 0.28x when the player is about to strike the shot
 --     2) Speeds up to cinematic 0.75x (never normal 1.0x) during ball flight
@@ -140,6 +141,9 @@ local function cloneVisualRig(sourceName: string, parent: Instance, team: string
 
 			clone:SetAttribute("IsRagdolled", false)
 			clone:SetAttribute("AnimState", "Idle")
+			clone:SetAttribute("AnimDir", 0)
+			clone:SetAttribute("IsSprinting", false)
+			clone:SetAttribute("PreviewCelebration", "")
 			clone:SetAttribute("IsGoalkeeper", isGK)
 			clone.Parent = parent
 
@@ -772,7 +776,7 @@ function ReplayController:update(dt: number, timeNow: number)
 		self.ReplayBall.AssemblyLinearVelocity = ballVel
 	end
 
-	-- 2. Interpolate Replay Actors & drive ProceduralAnimator
+	-- 2. Interpolate Replay Actors & drive ProceduralAnimator (never playing celebrations)
 	local f1Map: { [string]: any } = {}
 	for _, a1 in f1.actors do
 		f1Map[a1.id] = a1
@@ -787,12 +791,14 @@ function ReplayController:update(dt: number, timeNow: number)
 			local lookDir = Vector3.new(math.sin(yaw), 0, math.cos(yaw))
 			actor.Root.CFrame = CFrame.lookAt(pos, pos + lookDir)
 
-			local curAnim = a0.anim
+			local curAnim = if a0.anim == "Celebrate" or a0.anim == nil or a0.anim == "" then "Idle" else a0.anim
 			if actor.LastAnim ~= curAnim then
 				actor.LastAnim = curAnim
 				actor.Model:SetAttribute("AnimState", curAnim)
 				actor.Model:SetAttribute("AnimStartTime", timeNow)
 			end
+			actor.Model:SetAttribute("AnimDir", a0.animDir or 0)
+			actor.Model:SetAttribute("IsSprinting", a0.isSprinting == true)
 			actor.Model:SetAttribute("MoveSpeed", a0.speed + (a1.speed - a0.speed) * alpha)
 
 			if actor.Animator then
