@@ -6,12 +6,10 @@
 --   ShowpieceController (Lobby Showpiece walk-up bundle inspect & buy modal),
 --   GoalCelebrationController (Post-goal scorer camera focus, G tap & Hold-G Emote Wheel),
 --   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
---   LobbyAtmosphereController (Brainrot floating props/ticker + pulsating rainbow lights),
---   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
---   ReplayController (cinematic 3D goal replays + 75% skip voting),
+--   LobbyAtmosphereController, MatchSummaryController, ReplayController,
 --   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
--- - Balances indoor lighting in the lobby so rainbow pulsating lights & textures
---   pop cleanly without washing out, and restores full stadium daylight on pitch
+-- - Provides bright, even matte indoor lighting in the lobby and restores full
+--   stadium daylight on the pitch
 -- - Toggles Legendary Boot Trails/Particles cleanly while sprinting (and previews
 --   Legendary boot particles in the Locker Room Boots tab & on Legendary Showpieces)
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote),
@@ -99,8 +97,8 @@ local playerController = PlayerController.new({
 
 local _ = matchSummaryController
 
--- Balanced indoor lobby lighting so pulsating rainbow lights & posters pop cleanly,
--- switching back to full daylight stadium lighting when stepping onto the pitch.
+-- Bright, even matte indoor lighting inside the dressing room (no dark mood tint
+-- or specular washout), restoring full daylight stadium lighting on the pitch.
 local lastLightingLobbyMode: boolean? = nil
 local function syncEnvironmentLighting()
 	local char = localPlayer.Character
@@ -114,12 +112,12 @@ local function syncEnvironmentLighting()
 	lastLightingLobbyMode = inLobby
 
 	if inLobby then
-		Lighting.Brightness = 0.36
-		Lighting.Ambient = Color3.fromRGB(78, 82, 98)
-		Lighting.OutdoorAmbient = Color3.fromRGB(64, 68, 84)
-		Lighting.EnvironmentDiffuseScale = 0.14
+		Lighting.Brightness = 0.95
+		Lighting.Ambient = Color3.fromRGB(142, 146, 154)
+		Lighting.OutdoorAmbient = Color3.fromRGB(122, 126, 134)
+		Lighting.EnvironmentDiffuseScale = 0.24
 		Lighting.EnvironmentSpecularScale = 0
-		Lighting.ExposureCompensation = 0.0
+		Lighting.ExposureCompensation = 0.08
 	else
 		Lighting.Brightness = 2.4
 		Lighting.Ambient = Color3.fromRGB(118, 134, 152)

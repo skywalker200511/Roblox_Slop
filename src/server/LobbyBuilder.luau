@@ -3,7 +3,7 @@
 -- - Medium-grey architectural dressing room (Concrete walls & dome, Slate floor,
 --   Wood slats & pilasters, Fabric floor tracks) with soft light Red (-X) &
 --   Blue (+X) team accents, staggered Z-fight-free circular floor/dais elevations,
---   balanced ceiling downlights, brainrot posters/props & pulsating rainbow lights,
+--   clean flush even indoor lighting (no hanging/colorful light clutter),
 --   and rear Showpiece pedestals.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -110,8 +110,8 @@ local function addWallSign(
 	frame.Parent = gui
 
 	local bar = Instance.new("Frame")
-	bar.Size = UDim2.new(1, 0, 0, 14)
-	bar.Position = UDim2.new(0, 0, 1, -14)
+	bar.Size = UDim2.new(1, 0, 0, 12)
+	bar.Position = UDim2.new(0, 0, 1, -12)
 	bar.BackgroundColor3 = accentColor
 	bar.BorderSizePixel = 0
 	bar.Parent = frame
@@ -465,9 +465,9 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 	local bands = 6
 	local phiMax = math.rad(78)
 
-	local domeGreyA = Color3.fromRGB(124, 130, 140)
-	local domeGreyB = Color3.fromRGB(112, 118, 128)
-	local ribColor = Color3.fromRGB(88, 94, 106)
+	local domeGreyA = Color3.fromRGB(132, 138, 148)
+	local domeGreyB = Color3.fromRGB(122, 128, 138)
+	local ribColor = Color3.fromRGB(92, 98, 110)
 
 	for band = 1, bands do
 		local phi0 = ((band - 1) / bands) * phiMax
@@ -503,6 +503,7 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 		end
 	end
 
+	-- Clean matte structural dome ribs (no Neon rainbow strips)
 	for ribIdx = 0, segments - 1, 2 do
 		local seamTheta = ribIdx * dTheta
 		local rightVec = Vector3.new(math.cos(seamTheta), 0, math.sin(seamTheta))
@@ -535,23 +536,19 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 			})
 
 			if band <= 4 and not isCenterSeam then
-				local trim = makePart({
+				makePart({
 					Name = "DomeRibTrim",
-					Size = Vector3.new(0.18, segLen - 0.25, 0.16),
+					Size = Vector3.new(0.16, segLen - 0.25, 0.14),
 					CFrame = CFrame.fromMatrix(midPos + inwardNormal * 0.94, rightVec, upVec, inwardNormal),
-					Color = if isBlueHalf then cfg.BlueAccent elseif isRedHalf then cfg.RedAccent else Color3.fromRGB(162, 168, 178),
-					Material = Enum.Material.Neon,
+					Color = if isBlueHalf then cfg.BlueAccent elseif isRedHalf then cfg.RedAccent else Color3.fromRGB(168, 174, 184),
+					Material = Enum.Material.SmoothPlastic,
 					Parent = domeFolder,
 				})
-				trim:SetAttribute("RainbowPart", true)
-				trim:SetAttribute("RainbowPhase", (ribIdx / segments) + band * 0.08)
-				trim:SetAttribute("RainbowSpeed", 0.20)
-				trim:SetAttribute("RainbowSat", 0.85)
-				trim:SetAttribute("RainbowVal", 0.92)
 			end
 		end
 	end
 
+	-- Clean flush central oculus skylight at the dome apex (no hanging chandelier rods)
 	local oculusR = radius * math.cos(phiMax) + 0.6
 	local oculusY = center.Y + wallH + domeH * math.sin(phiMax)
 
@@ -570,131 +567,13 @@ local function buildDomeCeiling(parent: Instance, center: Vector3, radius: numbe
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(0.4, (oculusR - 0.5) * 2, (oculusR - 0.5) * 2),
 		CFrame = CFrame.new(center.X, oculusY + 0.25, center.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(204, 200, 192),
+		Color = Color3.fromRGB(238, 240, 244),
 		Material = Enum.Material.SmoothPlastic,
 		Parent = domeFolder,
 	})
-
-	local haloY = oculusY - 5.0
-	local haloR = 13.5
-	local haloSegs = 24
-	local hdTheta = (2 * math.pi) / haloSegs
-	local hSegW = 2 * haloR * math.tan(hdTheta * 0.5) + 0.25
-	for i = 0, haloSegs - 1 do
-		local theta = (i + 0.5) * hdTheta
-		local radial = Vector3.new(math.sin(theta), 0, -math.cos(theta))
-		local right = Vector3.new(math.cos(theta), 0, math.sin(theta))
-		local pos = Vector3.new(center.X, haloY, center.Z) + radial * haloR
-		makePart({
-			Name = "HaloFrame_" .. tostring(i + 1),
-			Size = Vector3.new(hSegW, 0.85, 1.15),
-			CFrame = CFrame.fromMatrix(pos, right, Vector3.yAxis, radial),
-			Color = Color3.fromRGB(82, 88, 100),
-			Material = Enum.Material.Slate,
-			Parent = domeFolder,
-		})
-		makePart({
-			Name = "HaloDiffuser_" .. tostring(i + 1),
-			Size = Vector3.new(hSegW - 0.1, 0.22, 0.72),
-			CFrame = CFrame.fromMatrix(pos + Vector3.new(0, -0.45, 0), right, Vector3.yAxis, radial),
-			Color = Color3.fromRGB(224, 220, 210),
-			Material = Enum.Material.SmoothPlastic,
-			Parent = domeFolder,
-		})
-	end
-
-	for _, rodAngle in { math.rad(45), math.rad(135), math.rad(225), math.rad(315) } do
-		local rx = center.X + math.sin(rodAngle) * (oculusR - 1.4)
-		local rz = center.Z - math.cos(rodAngle) * (oculusR - 1.4)
-		makePart({
-			Name = "HaloSuspensionRod",
-			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(5.4, 0.22, 0.22),
-			CFrame = CFrame.new(rx, haloY + 2.7, rz) * CFrame.Angles(0, 0, math.rad(90)),
-			Color = Color3.fromRGB(118, 124, 136),
-			Material = Enum.Material.Slate,
-			Parent = domeFolder,
-		})
-	end
 end
 
-local function buildCeilingLamp(
-	parent: Instance,
-	name: string,
-	pos: Vector3,
-	domeRoofY: number,
-	canDiameter: number,
-	emitLight: boolean,
-	spotBrightness: number,
-	spotRange: number,
-	spotAngle: number
-)
-	local warmColor = Color3.fromRGB(248, 242, 232)
-	local housingColor = Color3.fromRGB(76, 82, 94)
-	local lensColor = Color3.fromRGB(232, 228, 218)
-
-	local stemLen = math.max(0.6, domeRoofY - (pos.Y + 0.55))
-	makePart({
-		Name = name .. "_Stem",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(stemLen, 0.24, 0.24),
-		CFrame = CFrame.new(pos.X, pos.Y + 0.55 + stemLen * 0.5, pos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = housingColor,
-		Material = Enum.Material.Slate,
-		Parent = parent,
-	})
-
-	makePart({
-		Name = name .. "_Canopy",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.32, 0.95, 0.95),
-		CFrame = CFrame.new(pos.X, domeRoofY - 0.12, pos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = housingColor,
-		Material = Enum.Material.Slate,
-		Parent = parent,
-	})
-
-	makePart({
-		Name = name .. "_Housing",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(1.15, canDiameter, canDiameter),
-		CFrame = CFrame.new(pos.X, pos.Y, pos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = housingColor,
-		Material = Enum.Material.Slate,
-		Parent = parent,
-	})
-
-	makePart({
-		Name = name .. "_Lens",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.24, canDiameter * 0.82, canDiameter * 0.82),
-		CFrame = CFrame.new(pos.X, pos.Y - 0.54, pos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = lensColor,
-		Material = Enum.Material.SmoothPlastic,
-		Parent = parent,
-	})
-
-	if emitLight then
-		local emitter = makePart({
-			Name = name .. "_Emitter",
-			Size = Vector3.new(0.5, 0.2, 0.5),
-			Position = Vector3.new(pos.X, pos.Y - 0.72, pos.Z),
-			Color = lensColor,
-			Transparency = 1,
-			Parent = parent,
-		})
-
-		local spot = Instance.new("SpotLight")
-		spot.Face = Enum.NormalId.Bottom
-		spot.Color = warmColor
-		spot.Brightness = spotBrightness
-		spot.Range = spotRange
-		spot.Angle = spotAngle
-		spot.Shadows = false
-		spot.Parent = emitter
-	end
-end
-
+-- Task 1: Even, clean neutral-white indoor room illumination with zero hanging fixtures
 local function buildInteriorLighting(parent: Instance, center: Vector3, radius: number, wallH: number, domeH: number)
 	local lightFolder = Instance.new("Folder")
 	lightFolder.Name = "Lighting"
@@ -702,8 +581,7 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 
 	local phiMax = math.rad(78)
 	local oculusY = center.Y + wallH + domeH * math.sin(phiMax)
-	local haloY = oculusY - 5.0
-	local warmColor = Color3.fromRGB(248, 242, 232)
+	local neutralLight = Color3.fromRGB(252, 250, 244)
 
 	local function domeRoofYAtRadius(r: number): number
 		local cosPhi = math.clamp(r / radius, 0, 1)
@@ -711,70 +589,87 @@ local function buildInteriorLighting(parent: Instance, center: Vector3, radius: 
 		return center.Y + wallH + domeH * sinPhi
 	end
 
-	-- 1. Center Halo Downlight + gentle dome fill
-	local centerEmitter = makePart({
-		Name = "CenterHaloMainEmitter",
-		Size = Vector3.new(1, 0.4, 1),
-		Position = Vector3.new(center.X, haloY - 0.6, center.Z),
-		Color = warmColor,
-		Transparency = 1,
-		Parent = lightFolder,
-	})
-	local centerSpot = Instance.new("SpotLight")
-	centerSpot.Face = Enum.NormalId.Bottom
-	centerSpot.Color = warmColor
-	centerSpot.Brightness = 0.85
-	centerSpot.Range = 60
-	centerSpot.Angle = 110
-	centerSpot.Shadows = false
-	centerSpot.Parent = centerEmitter
+	local function addCeilingEmitter(
+		name: string,
+		pos: Vector3,
+		spotBrightness: number,
+		spotRange: number,
+		spotAngle: number,
+		fillBrightness: number,
+		fillRange: number
+	)
+		local emitter = makePart({
+			Name = name,
+			Size = Vector3.new(0.5, 0.2, 0.5),
+			Position = pos,
+			Color = neutralLight,
+			Transparency = 1,
+			Parent = lightFolder,
+		})
 
-	local centerFill = Instance.new("PointLight")
-	centerFill.Color = warmColor
-	centerFill.Brightness = 0.32
-	centerFill.Range = 54
-	centerFill.Shadows = false
-	centerFill.Parent = centerEmitter
+		local spot = Instance.new("SpotLight")
+		spot.Face = Enum.NormalId.Bottom
+		spot.Color = neutralLight
+		spot.Brightness = spotBrightness
+		spot.Range = spotRange
+		spot.Angle = spotAngle
+		spot.Shadows = false
+		spot.Parent = emitter
 
-	-- 2. Inner Ceiling Ring: 8 fixtures suspended at +28.5, 4 alternating active downlights
-	local innerR = 25.0
-	local innerY = center.Y + 28.5
-	local innerRoofY = domeRoofYAtRadius(innerR)
-	for i = 0, 7 do
-		local angle = (i + 0.5) * (math.pi * 2 / 8)
+		if fillBrightness > 0 then
+			local fill = Instance.new("PointLight")
+			fill.Color = neutralLight
+			fill.Brightness = fillBrightness
+			fill.Range = fillRange
+			fill.Shadows = false
+			fill.Parent = emitter
+		end
+	end
+
+	-- 1. Central apex skylight downlight + soft dome fill
+	addCeilingEmitter(
+		"CenterApexLight",
+		Vector3.new(center.X, oculusY - 1.2, center.Z),
+		1.35,
+		60,
+		130,
+		0.55,
+		58
+	)
+
+	-- 2. Inner ring: 6 flush ceiling downlights evenly lighting the walkway & center table
+	local innerR = 23.0
+	local innerY = domeRoofYAtRadius(innerR) - 1.6
+	for i = 0, 5 do
+		local angle = (i + 0.5) * (math.pi * 2 / 6)
 		local px = center.X + math.sin(angle) * innerR
 		local pz = center.Z - math.cos(angle) * innerR
-		buildCeilingLamp(
-			lightFolder,
-			"InnerCeilingLamp_" .. tostring(i + 1),
+		addCeilingEmitter(
+			"InnerRoomLight_" .. tostring(i + 1),
 			Vector3.new(px, innerY, pz),
-			innerRoofY,
-			2.6,
-			(i % 2 == 0),
-			0.62,
-			56,
-			100
+			1.05,
+			58,
+			120,
+			0.38,
+			46
 		)
 	end
 
-	-- 3. Outer Locker Ring: 12 fixtures suspended at +23.0, 6 alternating active downlights
-	local outerR = 44.5
-	local outerY = center.Y + 23.0
-	local outerRoofY = domeRoofYAtRadius(outerR)
-	for i = 0, 11 do
-		local angle = (i + 0.5) * (math.pi * 2 / 12)
+	-- 3. Outer perimeter ring: 10 flush ceiling downlights lighting lockers, TV wall & rear showpieces
+	local outerR = 42.5
+	local outerY = domeRoofYAtRadius(outerR) - 1.6
+	for i = 0, 9 do
+		local angle = (i + 0.5) * (math.pi * 2 / 10)
 		local px = center.X + math.sin(angle) * outerR
 		local pz = center.Z - math.cos(angle) * outerR
-		buildCeilingLamp(
-			lightFolder,
-			"OuterCeilingLamp_" .. tostring(i + 1),
+		addCeilingEmitter(
+			"OuterRoomLight_" .. tostring(i + 1),
 			Vector3.new(px, outerY, pz),
-			outerRoofY,
-			2.2,
-			(i % 2 == 0),
-			0.58,
-			50,
-			105
+			1.0,
+			54,
+			120,
+			0.32,
+			40
 		)
 	end
 end
