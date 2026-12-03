@@ -9,7 +9,6 @@
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
@@ -18,59 +17,45 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local CameraController = {}
 CameraController.__index = CameraController
 
-local function isPartInPlayers(part: BasePart): boolean
-	local cur: Instance? = part
-	while cur and cur ~= Workspace do
-		if cur:IsA("Model") and game:GetService("Players"):GetPlayerFromCharacter(cur) ~= nil then
-			return true
-		end
-		cur = cur.Parent
-	end
-	return false
-end
-
-local function isIgnorablePart(part: BasePart): boolean
-	if part.Transparency >= 0.99 then
-		return true
-	end
-	if part.Name == "BallShadow" or part.Name == "PossessionRing" then
-		return true
-	end
-	if part.Name == "ClientIndicators" or part:FindFirstAncestor("ClientIndicators") then
-		return true
-	end
-	if part.Name == "Goalkeeper" or part:FindFirstAncestor("Goalkeeper") then
-		return true
-	end
-	if part.Name == "GoalkeeperNorth" or part:FindFirstAncestor("GoalkeeperNorth") then
-		return true
-	end
-	if part.Name == "GoalkeeperSouth" or part:FindFirstAncestor("GoalkeeperSouth") then
-		return true
-	end
-	if isPartInPlayers(part) then
-		return true
-	end
-	return false
-end
-
 function CameraController.new()
 	local self = setmetatable({}, CameraController)
-
 	local cfg = Config.Camera
+
 	self.Yaw = 0
 	self.Pitch = math.rad(cfg.DefaultPitchDeg)
 	self.TargetDistance = cfg.DefaultDistance
 	self.CurrentDistance = cfg.DefaultDistance
-	self.CamPos = Vector3.zero
-	self.CamLook = Vector3.zero
+	self.IsFirstPerson = false
+	self.LastThirdPersonDistance = cfg.DefaultDistance
+
+	self.ShotCharging = false
+	self.ShotCurveSign = 0
+	self.ShotIsPower = false
+	self.LingerUntil = 0
+	self.LingerCurveSign = 0
+	self.LingerIsPower = false
+
+	self.CurrentZoomOffset = 0
+	self.CurrentFov = cfg.FieldOfView
+	self.CurrentLateralShift = 0
+	self.CurrentRollRad = 0
+	self.ExternalTransparency = 0
+
+	self.ShakeTimeLeft = 0
+	self.ShakeDuration = 0.25
 	self.ShakeIntensity = 0
-	self.ShakeSeed = math.random() * 100
-	self.LastAppliedTransparency = -1
+
 	self.OverrideActive = false
-	self.IsChargingShot = false
-	self.CurveSign = 0
-	self.IsPowerShot = false
+
+	self.CachedCharacter = nil :: Model?
+	self.CachedParts = {} :: { BasePart }
+	self.LastAppliedTransparency = -1
+	self.LastRayFilterUpdate = 0
+	self.RayParams = RaycastParams.new()
+	self.RayParams.FilterType = Enum.RaycastFilterType.Exclude
+	self.RayParams.IgnoreWater = true
+
+	self.SmoothedFocus = Vector3.new(0, 6, 24)
 	self.Initialized = false
 	self.MouseLocked = true
 	self.MenuOpen = false
@@ -139,12 +124,10 @@ function CameraController:_bindInputs()
 
 	GuiService.MenuClosed:Connect(function()
 		self.MenuOpen = false
-		self:_stopRightClickLook(false)
 		self:_enforceCursorLock()
 	end)
 
 	UserInputService.WindowFocused:Connect(function()
-		self:_stopRightClickLook(false)
 		self:_enforceCursorLock()
 	end)
 
@@ -209,12 +192,23 @@ function CameraController:_bindInputs()
 			local cfg = Config.Camera
 			local nextDist = self.TargetDistance - input.Position.Z * 1.6
 			if nextDist < cfg.MinThirdPersonDistance then
-				self.TargetDistance = if self.TargetDistance <= cfg.MinThirdPersonDistance then 0 else cfg.MinThirdPersonDistance
+				self.TargetDistance = 0
 			else
 				self.TargetDistance = math.clamp(nextDist, cfg.MinThirdPersonDistance, cfg.MaxThirdPersonDistance)
+				self.LastThirdPersonDistance = self.TargetDistance
 			end
 		end
 	end)
+end
+
+function CameraController:setShotPresentation(isCharging: boolean, curveSign: number, isPowerShot: boolean)
+	self.ShotCharging = isCharging
+	self.ShotCurveSign = curveSign
+	self.ShotIsPower = isPowerShot
+end
+
+function CameraController:setExternalTransparency(alpha: number)
+	self.ExternalTransparency = math.clamp(alpha, 0, 1)
 end
 
 function CameraController:setOverrideActive(active: boolean)
@@ -227,47 +221,31 @@ function CameraController:setOverrideActive(active: boolean)
 	end
 end
 
-function CameraController:setShotPresentation(isCharging: boolean, curveSign: number, isPowerShot: boolean)
-	self.IsChargingShot = isCharging
-	self.CurveSign = curveSign
-	self.IsPowerShot = isPowerShot
+function CameraController:pulseShotLinger(curveSign: number, isPowerShot: boolean)
+	self.LingerUntil = os.clock() + (if isPowerShot then 0.30 else 0.22)
+	self.LingerCurveSign = curveSign
+	self.LingerIsPower = isPowerShot
 end
 
-function CameraController:toggleViewMode()
-	local cfg = Config.Camera
-	if self.TargetDistance <= cfg.FirstPersonThreshold then
-		self.TargetDistance = cfg.DefaultDistance
+function CameraController:triggerShake(intensity: number, duration: number)
+	self.ShakeIntensity = math.max(self.ShakeIntensity, intensity)
+	self.ShakeDuration = math.max(duration, 0.05)
+	self.ShakeTimeLeft = self.ShakeDuration
+end
+
+function CameraController:toggleViewMode(): string
+	if self.TargetDistance <= Config.Camera.FirstPersonThreshold then
+		self.TargetDistance = math.clamp(
+			self.LastThirdPersonDistance,
+			Config.Camera.MinThirdPersonDistance,
+			Config.Camera.MaxThirdPersonDistance
+		)
+		return "3rd Person"
 	else
+		self.LastThirdPersonDistance = self.TargetDistance
 		self.TargetDistance = 0
+		return "1st Person"
 	end
-end
-
-function CameraController:isFirstPerson(): boolean
-	return self.CurrentDistance <= Config.Camera.FirstPersonThreshold
-end
-
-function CameraController:getFlatLookVector(): Vector3
-	local look = Vector3.new(
-		-math.sin(self.Yaw) * math.cos(self.Pitch),
-		0,
-		-math.cos(self.Yaw) * math.cos(self.Pitch)
-	)
-	if look.Magnitude < 0.001 then
-		return Vector3.new(0, 0, -1)
-	end
-	return look.Unit
-end
-
-function CameraController:getAimVector(): Vector3
-	local aim = Vector3.new(
-		-math.sin(self.Yaw) * math.cos(self.Pitch),
-		math.sin(self.Pitch),
-		-math.cos(self.Yaw) * math.cos(self.Pitch)
-	)
-	if aim.Magnitude < 0.001 then
-		return Vector3.new(0, 0, -1)
-	end
-	return aim.Unit
 end
 
 function CameraController:setMouseLocked(locked: boolean)
@@ -281,35 +259,23 @@ function CameraController:setMouseLocked(locked: boolean)
 	end
 end
 
-function CameraController:toggleMouseLock()
+function CameraController:toggleMouseLock(): boolean
 	self:setMouseLocked(not self.MouseLocked)
-end
-
-function CameraController:triggerShake(intensity: number, duration: number?)
-	local _ = duration
-	self.ShakeIntensity = math.max(self.ShakeIntensity, intensity)
-end
-
-function CameraController:_setCharacterTransparency(character: Model?, transparency: number)
-	if not character then
-		return
-	end
-	for _, obj in character:GetDescendants() do
-		if obj:IsA("BasePart") and obj.Name ~= "HumanoidRootPart" then
-			obj.LocalTransparencyModifier = transparency
-		end
-	end
+	return self.MouseLocked
 end
 
 function CameraController:resetView(targetYaw: number?)
 	local cfg = Config.Camera
 	self.Yaw = if typeof(targetYaw) == "number" then targetYaw else 0
 	self.Pitch = math.rad(cfg.DefaultPitchDeg)
-	self.TargetDistance = cfg.DefaultDistance
-	self.CurrentDistance = cfg.DefaultDistance
-	self.IsChargingShot = false
-	self.CurveSign = 0
-	self.IsPowerShot = false
+	self.ShotCharging = false
+	self.ShotCurveSign = 0
+	self.ShotIsPower = false
+	self.LingerUntil = 0
+	self.CurrentLateralShift = 0
+	self.CurrentRollRad = 0
+	self.ExternalTransparency = 0
+	self.ShakeTimeLeft = 0
 	self.ShakeIntensity = 0
 	self.LastAppliedTransparency = -1
 	self.Initialized = false
@@ -317,158 +283,181 @@ function CameraController:resetView(targetYaw: number?)
 	self:_enforceCursorLock()
 end
 
-function CameraController:update(dt: number, character: Model?)
-	if self.OverrideActive then
-		self:_setCharacterTransparency(character, 0)
+function CameraController:getAimDirection(): Vector3
+	local rotCF = CFrame.Angles(0, self.Yaw, 0) * CFrame.Angles(self.Pitch, 0, 0)
+	return rotCF.LookVector.Unit
+end
+
+function CameraController:getPlanarForward(): Vector3
+	local rotCF = CFrame.Angles(0, self.Yaw, 0)
+	return rotCF.LookVector
+end
+
+function CameraController:getPlanarRight(): Vector3
+	local rotCF = CFrame.Angles(0, self.Yaw, 0)
+	return rotCF.RightVector
+end
+
+function CameraController:_cacheCharacterParts(character: Model)
+	if self.CachedCharacter == character then
 		return
 	end
+	self.CachedCharacter = character
+	self.LastAppliedTransparency = -1
+	local parts: { BasePart } = {}
+	for _, desc in character:GetDescendants() do
+		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
+			table.insert(parts, desc)
+		end
+	end
+	self.CachedParts = parts
+end
 
-	self:_enforceCursorLock()
+function CameraController:_applyCharacterTransparency(character: Model, inFirstPerson: boolean)
+	self:_cacheCharacterParts(character)
+	local targetMod = if inFirstPerson then 1 else self.ExternalTransparency
+	if math.abs(targetMod - self.LastAppliedTransparency) < 0.002 then
+		return
+	end
+	self.LastAppliedTransparency = targetMod
+	for _, part in self.CachedParts do
+		part.LocalTransparencyModifier = targetMod
+	end
+end
+
+function CameraController:_refreshRayFilter(character: Model, now: number)
+	if (now - self.LastRayFilterUpdate) < 1.0 and self.CachedCharacter == character then
+		return
+	end
+	self.LastRayFilterUpdate = now
+	local ignoreList: { Instance } = { character }
+	local namesToIgnore = {
+		"Football",
+		"Goalkeeper",
+		"GoalkeeperNorth",
+		"GoalkeeperSouth",
+		"OpponentDummy",
+		"ClientIndicators",
+	}
+	for _, name in namesToIgnore do
+		local inst = Workspace:FindFirstChild(name)
+		if inst then
+			table.insert(ignoreList, inst)
+		end
+	end
+	self.RayParams.FilterDescendantsInstances = ignoreList
+end
+
+function CameraController:update(dt: number, character: Model?)
+	if self.OverrideActive then
+		return
+	end
 
 	local cam = Workspace.CurrentCamera
 	if not cam then
 		return
 	end
-	if cam.CameraType ~= Enum.CameraType.Scriptable then
-		cam.CameraType = Enum.CameraType.Scriptable
-	end
 
-	if not character or not character.Parent then
-		self:_setCharacterTransparency(character, 0)
-		return
-	end
+	cam.CameraType = Enum.CameraType.Scriptable
+	self:_enforceCursorLock()
 
-	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not root then
-		self:_setCharacterTransparency(character, 0)
+	local root = if character then (character:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+	if not root or not character then
 		return
 	end
 
 	local cfg = Config.Camera
-	local distAlpha = 1 - math.exp(-cfg.FollowSmoothness * dt)
-	self.CurrentDistance += (self.TargetDistance - self.CurrentDistance) * distAlpha
+	local now = os.clock()
+	local lingering = now < self.LingerUntil
 
-	local isFirstPerson = self.CurrentDistance <= cfg.FirstPersonThreshold
-	local focusPos = root.Position + Vector3.new(0, if isFirstPerson then cfg.FirstPersonEyeHeight else cfg.FocusHeight, 0)
+	local activeShot = self.ShotCharging or lingering
+	local activePower = if self.ShotCharging then self.ShotIsPower else (lingering and self.LingerIsPower)
+	local activeCurve = if self.ShotCharging
+		then self.ShotCurveSign
+		elseif lingering then self.LingerCurveSign
+		else self.ShotCurveSign
 
-	local cosP = math.cos(self.Pitch)
-	local sinP = math.sin(self.Pitch)
-	local sinY = math.sin(self.Yaw)
-	local cosY = math.cos(self.Yaw)
+	local targetZoom = 0
+	local targetFov = cfg.FieldOfView
+	local targetShift = 0
+	local targetRollDeg = 0
 
-	local forward = Vector3.new(-sinY * cosP, sinP, -cosY * cosP)
-	if forward.Magnitude < 0.001 then
-		forward = Vector3.new(0, 0, -1)
-	else
-		forward = forward.Unit
+	if activeShot then
+		targetZoom = if activePower then cfg.PowerShotZoomIn else cfg.ShotZoomIn
+		targetFov = cfg.FieldOfView + (if activePower then cfg.PowerShotFovDelta else cfg.ShotFovDelta)
+		if activeCurve ~= 0 then
+			targetShift = activeCurve * cfg.CurveShootShift
+			targetRollDeg = -activeCurve * cfg.CurveShootRollDeg
+		end
+	elseif activeCurve ~= 0 then
+		targetShift = activeCurve * cfg.CurveIdleShift
+		targetRollDeg = -activeCurve * cfg.CurveIdleRollDeg
 	end
 
-	local desiredPos: Vector3
-	local desiredLook: Vector3
+	local presAlpha = 1 - math.exp(-10 * dt)
+	self.CurrentZoomOffset += (targetZoom - self.CurrentZoomOffset) * presAlpha
+	self.CurrentFov += (targetFov - self.CurrentFov) * presAlpha
+	self.CurrentLateralShift += (targetShift - self.CurrentLateralShift) * presAlpha
+	self.CurrentRollRad += (math.rad(targetRollDeg) - self.CurrentRollRad) * presAlpha
+	cam.FieldOfView = self.CurrentFov
 
-	if isFirstPerson then
-		local t = math.clamp(self.CurrentDistance / math.max(cfg.FirstPersonThreshold, 0.01), 0, 1)
-		local eyeOffset = forward * (0.38 + t * 0.45)
-		desiredPos = focusPos + eyeOffset
-		desiredLook = desiredPos + forward * 40
-	else
-		local right = Vector3.new(cosY, 0, -sinY)
-		local desiredDist = self.CurrentDistance
-		if self.IsChargingShot then
-			desiredDist -= if self.IsPowerShot then cfg.PowerShotZoomIn else cfg.ShotZoomIn
-		end
-		desiredDist = math.max(cfg.FirstPersonThreshold + 0.5, desiredDist)
+	self.CurrentDistance += (self.TargetDistance - self.CurrentDistance) * (1 - math.exp(-16 * dt))
+	local inFirstPerson = self.CurrentDistance <= cfg.FirstPersonThreshold
+	self.IsFirstPerson = inFirstPerson
+	self:_applyCharacterTransparency(character, inFirstPerson)
 
-		local shoulderShift = right * cfg.ShoulderOffset
-		local curveShiftAmt = 0
-		if self.CurveSign ~= 0 then
-			local shiftCfg = if self.IsChargingShot then cfg.CurveShootShift else cfg.CurveIdleShift
-			curveShiftAmt = self.CurveSign * (shiftCfg or 0)
-		end
-
-		local pivot = focusPos + shoulderShift + right * curveShiftAmt
-		local candidatePos = pivot - forward * desiredDist
-		if candidatePos.Y < root.Position.Y - 1.2 then
-			candidatePos = Vector3.new(candidatePos.X, root.Position.Y - 1.2, candidatePos.Z)
-		end
-
-		local rayParams = RaycastParams.new()
-		rayParams.FilterType = Enum.RaycastFilterType.Exclude
-		local filterList: { Instance } = { character }
-		local ball = Workspace:FindFirstChild("Football")
-		if ball then
-			table.insert(filterList, ball)
-		end
-		for _, desc in Workspace:GetDescendants() do
-			if desc:IsA("BasePart") and isIgnorablePart(desc) then
-				table.insert(filterList, desc)
-			end
-		end
-		rayParams.FilterDescendantsInstances = filterList
-
-		local rayDir = candidatePos - pivot
-		local rayLen = rayDir.Magnitude
-		if rayLen > 0.05 then
-			local hit = Workspace:Raycast(pivot, rayDir.Unit * rayLen, rayParams)
-			if hit then
-				local safeDist = math.max(cfg.FirstPersonThreshold + 0.4, hit.Distance - 0.65)
-				candidatePos = pivot + rayDir.Unit * safeDist
-			end
-		end
-
-		desiredPos = candidatePos
-		desiredLook = pivot + forward * 24
-	end
-
-	if not self.Initialized then
-		self.CamPos = desiredPos
-		self.CamLook = desiredLook
-		self.Initialized = true
-	else
-		local posAlpha = 1 - math.exp(-cfg.FollowSmoothness * dt)
-		local lookAlpha = 1 - math.exp(-(cfg.FollowSmoothness * 1.15) * dt)
-		self.CamPos = self.CamPos:Lerp(desiredPos, posAlpha)
-		self.CamLook = self.CamLook:Lerp(desiredLook, lookAlpha)
-	end
+	local baseRot = CFrame.Angles(0, self.Yaw, 0) * CFrame.Angles(self.Pitch, 0, 0)
+	local angledRot = baseRot * CFrame.Angles(0, 0, self.CurrentRollRad)
 
 	local shakeOffset = Vector3.zero
-	if self.ShakeIntensity > 0.001 then
-		local t = os.clock() * 42 + self.ShakeSeed
-		shakeOffset = Vector3.new(
-			math.sin(t * 1.7) * self.ShakeIntensity,
-			math.cos(t * 2.1) * self.ShakeIntensity * 0.75,
-			math.sin(t * 1.3) * self.ShakeIntensity * 0.5
-		)
-		self.ShakeIntensity = math.max(0, self.ShakeIntensity - dt * 2.6)
+	local shakeRoll = 0
+	if self.ShakeTimeLeft > 0 then
+		self.ShakeTimeLeft = math.max(0, self.ShakeTimeLeft - dt)
+		local decay = (self.ShakeTimeLeft / self.ShakeDuration) ^ 2
+		local t = now * 52
+		local amp = self.ShakeIntensity * decay
+		shakeOffset = baseRot.RightVector * (math.sin(t) * amp)
+			+ baseRot.UpVector * (math.cos(t * 1.37) * amp * 0.75)
+		shakeRoll = math.sin(t * 1.15) * math.rad(1.8) * decay
+	else
+		self.ShakeIntensity = 0
+	end
+	local finalRot = angledRot * CFrame.Angles(0, 0, shakeRoll)
+
+	local targetFocus = root.Position + Vector3.new(0, if inFirstPerson then cfg.FirstPersonEyeHeight else cfg.FocusHeight, 0)
+	if not self.Initialized then
+		self.SmoothedFocus = targetFocus
+		self.Initialized = true
+	else
+		local followAlpha = 1 - math.exp(-cfg.FollowSmoothness * dt)
+		self.SmoothedFocus = self.SmoothedFocus:Lerp(targetFocus, followAlpha)
 	end
 
-	local targetFov = cfg.FieldOfView
-	if not isFirstPerson and self.IsChargingShot then
-		targetFov += if self.IsPowerShot then (cfg.PowerShotFovDelta or 0) else (cfg.ShotFovDelta or 0)
-	end
-	local fovAlpha = 1 - math.exp(-12 * dt)
-	cam.FieldOfView += (targetFov - cam.FieldOfView) * fovAlpha
-
-	local finalPos = self.CamPos + shakeOffset
-	local finalCf = CFrame.lookAt(finalPos, self.CamLook + shakeOffset)
-	if not isFirstPerson and self.CurveSign ~= 0 then
-		local rollCfg = if self.IsChargingShot then cfg.CurveShootRollDeg else cfg.CurveIdleRollDeg
-		local rollRad = math.rad(-self.CurveSign * (rollCfg or 0))
-		finalCf *= CFrame.Angles(0, 0, rollRad)
-	end
-	cam.CFrame = finalCf
-
-	local targetTransp = 0
-	if isFirstPerson then
-		targetTransp = 1
-	elseif self.CurrentDistance < 4.5 then
-		targetTransp = math.clamp(1 - ((self.CurrentDistance - 1.8) / 2.7), 0, 0.72)
+	if inFirstPerson then
+		cam.CFrame = CFrame.new(self.SmoothedFocus + shakeOffset) * finalRot
+		return
 	end
 
-	if math.abs(targetTransp - self.LastAppliedTransparency) > 0.01 or isFirstPerson then
-		self.LastAppliedTransparency = targetTransp
-		self:_setCharacterTransparency(character, targetTransp)
+	local effectiveDist = math.max(5.8, self.CurrentDistance - self.CurrentZoomOffset)
+	local totalRightOffset = cfg.ShoulderOffset + self.CurrentLateralShift
+	local pivot = self.SmoothedFocus + baseRot.RightVector * totalRightOffset
+	local desiredCamPos = pivot - baseRot.LookVector * effectiveDist
+
+	self:_refreshRayFilter(character, now)
+	local offsetVec = desiredCamPos - pivot
+	local rayResult = Workspace:Raycast(pivot, offsetVec, self.RayParams)
+	local finalCamPos = desiredCamPos
+	if rayResult then
+		local safeDist = math.max(1.5, rayResult.Distance - 0.7)
+		finalCamPos = pivot + offsetVec.Unit * safeDist
 	end
+
+	local minCamY = if root.Position.Y >= 60 then (Config.Lobby.Center.Y + 1.35) else 1.35
+	if finalCamPos.Y < minCamY then
+		finalCamPos = Vector3.new(finalCamPos.X, minCamY, finalCamPos.Z)
+	end
+
+	cam.CFrame = CFrame.new(finalCamPos + shakeOffset) * finalRot
 end
 
 return CameraController
