@@ -30,39 +30,6 @@ UIStyle.Palette = {
 	InkDark = Color3.fromRGB(20, 16, 38),
 }
 
-local WHITE = Color3.fromRGB(255, 255, 255)
-
--- Parents a shadow or glow frame as a sibling behind `target` (never as a child,
--- because in ZIndexBehavior.Sibling children always render on top of their parent
--- and dim TextButton labels) and keeps its transform/visibility synced.
-local function attachBackdropSibling(target: GuiObject, backdrop: Frame, syncTransform: () -> ())
-	if target.ZIndex < 1 then
-		target.ZIndex = 1
-	end
-	backdrop.Active = false
-	backdrop.ZIndex = target.ZIndex - 1
-	backdrop.Visible = target.Visible
-	backdrop.Parent = target.Parent or target
-
-	syncTransform()
-
-	target:GetPropertyChangedSignal("Size"):Connect(syncTransform)
-	target:GetPropertyChangedSignal("Position"):Connect(syncTransform)
-	target:GetPropertyChangedSignal("AnchorPoint"):Connect(syncTransform)
-	target:GetPropertyChangedSignal("Rotation"):Connect(syncTransform)
-	target:GetPropertyChangedSignal("Visible"):Connect(function()
-		backdrop.Visible = target.Visible
-	end)
-	target:GetPropertyChangedSignal("ZIndex"):Connect(function()
-		backdrop.ZIndex = math.max(0, target.ZIndex - 1)
-	end)
-	target.Destroying:Connect(function()
-		if backdrop.Parent then
-			backdrop:Destroy()
-		end
-	end)
-end
-
 function UIStyle.addCorner(inst: Instance, radiusPx: number): UICorner
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, radiusPx)
@@ -106,12 +73,6 @@ function UIStyle.addGradient(
 	bottomColor: Color3,
 	rotation: number?
 ): UIGradient
-	-- UIGradient multiplies with BackgroundColor3; normalize to white for colored
-	-- gradients so buttons/cards aren't double-darkened (while keeping white-to-grey
-	-- shading gradients on dynamic meters like Stamina/Charge intact).
-	if inst:IsA("GuiObject") and topColor ~= WHITE then
-		inst.BackgroundColor3 = WHITE
-	end
 	local grad = Instance.new("UIGradient")
 	grad.Rotation = rotation or 90
 	grad.Color = ColorSequence.new({
@@ -129,9 +90,6 @@ function UIStyle.addTriGradient(
 	c2: Color3,
 	rotation: number?
 ): UIGradient
-	if inst:IsA("GuiObject") then
-		inst.BackgroundColor3 = WHITE
-	end
 	local grad = Instance.new("UIGradient")
 	grad.Rotation = rotation or 45
 	grad.Color = ColorSequence.new({
@@ -143,7 +101,7 @@ function UIStyle.addTriGradient(
 	return grad
 end
 
--- Subtle, non-harsh outer glow halo rendered cleanly behind cards and buttons
+-- Subtle, non-harsh outer glow halo so cards and buttons feel vibrant and alive
 function UIStyle.addSoftGlow(
 	target: GuiObject,
 	glowColor: Color3,
@@ -155,10 +113,14 @@ function UIStyle.addSoftGlow(
 	local alpha = intensity or 0.78
 
 	local glow = Instance.new("Frame")
-	glow.Name = target.Name .. "_SoftGlow"
+	glow.Name = "SoftGlow"
+	glow.Size = UDim2.new(1, spread * 2, 1, spread * 2)
+	glow.Position = UDim2.new(0, -spread, 0, -spread)
 	glow.BackgroundColor3 = glowColor
 	glow.BackgroundTransparency = alpha
 	glow.BorderSizePixel = 0
+	glow.ZIndex = math.max(0, target.ZIndex - 1)
+	glow.Parent = target
 	UIStyle.addCorner(glow, cornerPx + spread)
 
 	local outerStroke = Instance.new("UIStroke")
@@ -168,25 +130,10 @@ function UIStyle.addSoftGlow(
 	outerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	outerStroke.Parent = glow
 
-	attachBackdropSibling(target, glow, function()
-		local s = target.Size
-		local p = target.Position
-		local a = target.AnchorPoint
-		glow.AnchorPoint = a
-		glow.Size = UDim2.new(s.X.Scale, s.X.Offset + spread * 2, s.Y.Scale, s.Y.Offset + spread * 2)
-		glow.Position = UDim2.new(
-			p.X.Scale,
-			p.X.Offset + math.round((2 * a.X - 1) * spread),
-			p.Y.Scale,
-			p.Y.Offset + math.round((2 * a.Y - 1) * spread)
-		)
-		glow.Rotation = target.Rotation
-	end)
-
 	return glow
 end
 
--- Playful chunky 3D "slop" cartoon offset shadow rendered cleanly behind a card/button
+-- Playful chunky 3D "slop" cartoon offset shadow sitting slightly down-right beneath a card/button
 function UIStyle.addSlopShadow(
 	target: GuiObject,
 	cornerPx: number,
@@ -195,20 +142,15 @@ function UIStyle.addSlopShadow(
 ): Frame
 	local oy = offsetY or 4
 	local shadow = Instance.new("Frame")
-	shadow.Name = target.Name .. "_SlopShadow"
+	shadow.Name = "SlopShadow"
+	shadow.Size = UDim2.new(1, 0, 1, 0)
+	shadow.Position = UDim2.new(0, 2, 0, oy)
 	shadow.BackgroundColor3 = shadowColor or Color3.fromRGB(10, 8, 22)
 	shadow.BackgroundTransparency = 0.28
 	shadow.BorderSizePixel = 0
+	shadow.ZIndex = math.max(0, target.ZIndex - 1)
+	shadow.Parent = target
 	UIStyle.addCorner(shadow, cornerPx)
-
-	attachBackdropSibling(target, shadow, function()
-		local p = target.Position
-		shadow.AnchorPoint = target.AnchorPoint
-		shadow.Size = target.Size
-		shadow.Position = UDim2.new(p.X.Scale, p.X.Offset + 2, p.Y.Scale, p.Y.Offset + oy)
-		shadow.Rotation = target.Rotation
-	end)
-
 	return shadow
 end
 
