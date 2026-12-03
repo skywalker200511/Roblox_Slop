@@ -4,7 +4,7 @@
 -- - Initializes CameraController, HUDController (wired to ExitToLobby),
 --   LockerRoomController (Lobby Locker Room / Shop UI + 3D Orbit Preview Camera),
 --   ShowpieceController (Lobby Showpiece walk-up bundle inspect & buy modal),
---   GoalCelebrationController (Post-goal scorer camera focus & G-key celebration trigger),
+--   GoalCelebrationController (Post-goal scorer camera focus, G tap & Hold-G Emote Wheel),
 --   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
 --   LobbyAtmosphereController (Brainrot floating props/ticker + pulsating rainbow lights),
 --   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
@@ -88,7 +88,7 @@ local lobbyDoorController = LobbyDoorController.new(remotes.LobbyAction, cameraC
 local lobbyAtmosphereController = LobbyAtmosphereController.new()
 local lockerRoomController = LockerRoomController.new(remotes.ShopAction, remotes.PlayerDataSync, cameraController)
 local showpieceController = ShowpieceController.new(remotes.ShopAction, remotes.PlayerDataSync, cameraController)
-local goalCelebrationController = GoalCelebrationController.new(cameraController, remotes.Action)
+local goalCelebrationController = GoalCelebrationController.new(cameraController, remotes.Action, remotes.PlayerDataSync)
 local celebrationVFXController = CelebrationVFXController.new(cameraController)
 local matchSummaryController = MatchSummaryController.new(remotes.MatchState, remotes.LobbyAction, cameraController)
 local replayController = ReplayController.new(remotes.ReplayEvent, cameraController)
