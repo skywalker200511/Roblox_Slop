@@ -1,9 +1,9 @@
 --!strict
 -- Grey & Wood Circular Center Table with Single Large Angled Player Info Screen:
 -- Builds the centerpiece table on the central dais with Slate/Concrete/Wood
--- textures, soft Red/Blue base trims, and one large widescreen angled tactical
--- display facing the spawn area (+Z) showing live score, clock, team counts,
--- and server player stats.
+-- textures, soft Red/Blue base trims, one large widescreen angled tactical
+-- display facing the spawn area (+Z), and full solid collisions across the
+-- pedestal, tabletop, and console assembly (Lobby Polish Task 6).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -60,8 +60,8 @@ local function makePart(props: {
 	p.Material = props.Material or Enum.Material.SmoothPlastic
 	p.Reflectance = 0
 	p.Transparency = props.Transparency or 0
-	p.CanCollide = if props.CanCollide ~= nil then props.CanCollide else false
-	p.CanQuery = if props.CanQuery ~= nil then props.CanQuery else false
+	p.CanCollide = if props.CanCollide ~= nil then props.CanCollide else true
+	p.CanQuery = if props.CanQuery ~= nil then props.CanQuery else true
 	p.CanTouch = false
 	p.CastShadow = false
 	p.TopSurface = Enum.SurfaceType.Smooth
@@ -331,6 +331,7 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 
 	local model = Instance.new("Model")
 	model.Name = "CenterInfoTable"
+	model:SetAttribute("CollisionRadius", 7.4)
 	model.Parent = lobbyRoot
 
 	local slateBase = Color3.fromRGB(96, 102, 114)
@@ -340,7 +341,21 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 	local flutedWood = Color3.fromRGB(134, 106, 80)
 	local concreteTop = Color3.fromRGB(132, 138, 148)
 
-	-- 1. Pedestal plinth & fluted wood column
+	-- Task 6: Invisible full-height physics collider covering the full 14.8-stud table footprint
+	-- (CanQuery = false so camera raycasts still trace cleanly against visible table parts)
+	makePart({
+		Name = "TableCollisionCore",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(8.2, 14.8, 14.8),
+		CFrame = CFrame.new(basePos.X, basePos.Y + 4.1, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = slateBase,
+		Transparency = 1,
+		CanCollide = true,
+		CanQuery = false,
+		Parent = model,
+	})
+
+	-- 1. Pedestal plinth & fluted wood column (all solid)
 	makePart({
 		Name = "PedestalPlinth",
 		Shape = Enum.PartType.Cylinder,
@@ -359,6 +374,8 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 		CFrame = CFrame.new(basePos.X - 4.35, basePos.Y + 0.16, basePos.Z),
 		Color = cfg.RedColor,
 		Material = Enum.Material.SmoothPlastic,
+		CanCollide = true,
+		CanQuery = true,
 		Parent = model,
 	})
 	makePart({
@@ -367,6 +384,8 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 		CFrame = CFrame.new(basePos.X + 4.35, basePos.Y + 0.16, basePos.Z),
 		Color = cfg.BlueColor,
 		Material = Enum.Material.SmoothPlastic,
+		CanCollide = true,
+		CanQuery = true,
 		Parent = model,
 	})
 
@@ -394,11 +413,13 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 			CFrame = CFrame.fromMatrix(pos, right, Vector3.yAxis, -radial),
 			Color = flutedWood,
 			Material = Enum.Material.Wood,
+			CanCollide = true,
+			CanQuery = true,
 			Parent = model,
 		})
 	end
 
-	-- 2. Circular tabletop
+	-- 2. Circular tabletop (all layers solid)
 	local topY = basePos.Y + 3.00
 	makePart({
 		Name = "TabletopWoodRim",
@@ -418,6 +439,8 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 		CFrame = CFrame.new(basePos.X, topY + 0.02, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = slateBase,
 		Material = Enum.Material.Slate,
+		CanCollide = true,
+		CanQuery = true,
 		Parent = model,
 	})
 	makePart({
@@ -427,17 +450,18 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 		CFrame = CFrame.new(basePos.X, topY + 0.04, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = concreteTop,
 		Material = Enum.Material.Concrete,
+		CanCollide = true,
+		CanQuery = true,
 		Parent = model,
 	})
 
-	-- 3. Task 5: Single large angled widescreen display facing +Z (spawn/showcase side)
+	-- 3. Single large angled widescreen display facing +Z (all solid)
 	local faceDir = Vector3.new(0, 0, 1)
 	local tiltAngle = math.rad(46)
 	local screenPos = Vector3.new(basePos.X, topY + 2.50, basePos.Z - 0.15)
 	local baseLookCF = CFrame.lookAt(screenPos, screenPos + faceDir)
 	local tiltedCF = baseLookCF * CFrame.Angles(tiltAngle, 0, 0)
 
-	-- Sturdy mounting base & angled dual cradle ribs supporting the big display
 	makePart({
 		Name = "MainConsoleBase",
 		Size = Vector3.new(7.4, 0.32, 4.4),
@@ -462,7 +486,6 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 		})
 	end
 
-	-- Wide matte slate display chassis & slim silver outer trim
 	makePart({
 		Name = "MainConsoleFrame",
 		Size = Vector3.new(10.75, 6.05, 0.34),
@@ -480,16 +503,19 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 		CFrame = tiltedCF * CFrame.new(0, 3.04, 0.12),
 		Color = silverTrim,
 		Material = Enum.Material.Slate,
+		CanCollide = true,
+		CanQuery = true,
 		Parent = model,
 	})
 
-	-- Split Red (-X world = local +X) and Blue (+X world = local -X) lower bezel accents
 	makePart({
 		Name = "MainConsoleAccentRed",
 		Size = Vector3.new(5.15, 0.14, 0.18),
 		CFrame = tiltedCF * CFrame.new(2.58, -2.96, -0.04),
 		Color = cfg.RedColor,
 		Material = Enum.Material.SmoothPlastic,
+		CanCollide = true,
+		CanQuery = true,
 		Parent = model,
 	})
 	makePart({
@@ -498,6 +524,8 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 		CFrame = tiltedCF * CFrame.new(-2.58, -2.96, -0.04),
 		Color = cfg.BlueColor,
 		Material = Enum.Material.SmoothPlastic,
+		CanCollide = true,
+		CanQuery = true,
 		Parent = model,
 	})
 

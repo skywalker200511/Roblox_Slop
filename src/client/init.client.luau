@@ -8,6 +8,8 @@
 --   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
 --   LobbyAtmosphereController, MatchSummaryController, ReplayController,
 --   PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
+-- - Resolves solid kinematic collision against the lobby CenterInfoTable so
+--   players glide smoothly around it and cannot walk through it (Lobby Polish Task 6)
 -- - Provides bright, even matte indoor lighting in the lobby and restores full
 --   stadium daylight on the pitch
 -- - Toggles Legendary Boot Trails/Particles cleanly while sprinting (and previews
@@ -24,6 +26,7 @@ local Workspace = game:GetService("Workspace")
 
 local CameraController = require(script.CameraController)
 local CelebrationVFXController = require(script.CelebrationVFXController)
+local Config = require(ReplicatedStorage.Shared.Config)
 local GoalCelebrationController = require(script.GoalCelebrationController)
 local HUDController = require(script.HUDController)
 local LobbyAtmosphereController = require(script.LobbyAtmosphereController)
@@ -96,6 +99,66 @@ local playerController = PlayerController.new({
 }, cameraController, hudController)
 
 local _ = matchSummaryController
+
+-- Task 6: Kinematic solid collision against the circular CenterInfoTable in the lobby.
+-- PlayerController moves HumanoidRootPart via direct CFrame writes (which bypass
+-- Roblox physics collisions), so resolving the circular table radius right after
+-- PlayerController:update() keeps the table 100% solid and lets players slide smoothly around it.
+local CENTER_TABLE_RADIUS = 7.4
+local PLAYER_BODY_CLEARANCE = 1.45
+local CENTER_TABLE_SOLID_DIST = CENTER_TABLE_RADIUS + PLAYER_BODY_CLEARANCE
+
+local function resolveLobbyCenterTableCollision()
+	local char = localPlayer.Character
+	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+	if not char or not root then
+		return
+	end
+
+	local inLobby = (localPlayer:GetAttribute("InLobby") == true) or (root.Position.Y >= 60)
+	if not inLobby then
+		return
+	end
+	if localPlayer:GetAttribute("LockerRoomOpen") == true or localPlayer:GetAttribute("ShowpieceModalOpen") == true then
+		return
+	end
+
+	local center = Config.Lobby.Center
+	local dx = root.Position.X - center.X
+	local dz = root.Position.Z - center.Z
+	local distSq = dx * dx + dz * dz
+	if distSq >= (CENTER_TABLE_SOLID_DIST * CENTER_TABLE_SOLID_DIST) then
+		return
+	end
+
+	local outX = 0
+	local outZ = 1
+	if distSq > 1e-6 then
+		local dist = math.sqrt(distSq)
+		outX = dx / dist
+		outZ = dz / dist
+	end
+
+	local clampedPos = Vector3.new(
+		center.X + outX * CENTER_TABLE_SOLID_DIST,
+		root.Position.Y,
+		center.Z + outZ * CENTER_TABLE_SOLID_DIST
+	)
+	root.CFrame = CFrame.new(clampedPos) * root.CFrame.Rotation
+
+	local pc: any = playerController
+	if typeof(pc.CurrentVel) == "Vector3" then
+		local cv: Vector3 = pc.CurrentVel
+		local radialDot = cv.X * outX + cv.Z * outZ
+		if radialDot < 0 then
+			local nextVel = Vector3.new(cv.X - outX * radialDot, cv.Y, cv.Z - outZ * radialDot)
+			pc.CurrentVel = nextVel
+			local curVelY = root.AssemblyLinearVelocity.Y
+			root.AssemblyLinearVelocity = Vector3.new(nextVel.X, curVelY, nextVel.Z)
+			char:SetAttribute("MoveSpeed", Vector3.new(nextVel.X, 0, nextVel.Z).Magnitude)
+		end
+	end
+end
 
 -- Bright, even matte indoor lighting inside the dressing room (no dark mood tint
 -- or specular washout), restoring full daylight stadium lighting on the pitch.
@@ -335,6 +398,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local activeNetBall = replayController:getReplayBall() or realBall
 
 	playerController:update(clampedDt)
+	resolveLobbyCenterTableCollision()
 	goalCelebrationController:update(clampedDt)
 	replayController:update(clampedDt, timeNow)
 	cameraController:update(clampedDt, localPlayer.Character)
