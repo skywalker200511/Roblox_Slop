@@ -1,7 +1,7 @@
 --!strict
 -- Grey-Textured Circular Domed Dressing Room Lobby Builder:
--- - Medium-grey architectural dressing room (Concrete walls & dome, Slate floor,
---   Wood slats & pilasters, Fabric floor tracks) with soft light Red (-X) &
+-- - Medium-grey architectural dressing room (smooth 64-segment solid curved Concrete
+--   walls & dome, Slate floor, Fabric floor tracks) with soft light Red (-X) &
 --   Blue (+X) team accents, staggered Z-fight-free circular floor/dais elevations,
 --   clean flush even indoor lighting (no hanging/colorful light clutter),
 --   and rear Showpiece pedestals.
@@ -282,130 +282,100 @@ local function buildFloor(parent: Instance, center: Vector3, radius: number, seg
 	})
 end
 
-local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: number, wallH: number, segments: number)
+-- Task 2: Seamless 64-segment solid curved perimeter wall with strictly right-handed
+-- orientations (det = +1, fixing inside-out face culling / sky gaps) and zero protruding
+-- wall pillars or vertical rear slats.
+local function buildPerimeterWalls(parent: Instance, center: Vector3, radius: number, wallH: number, _segments: number)
 	local cfg = Config.Lobby
 	local wallFolder = Instance.new("Folder")
 	wallFolder.Name = "PerimeterWalls"
 	wallFolder.Parent = parent
 
-	local dTheta = (2 * math.pi) / segments
-	local panelW = 2 * radius * math.tan(dTheta * 0.5) + 0.55
-	local wallThick = 2.4
+	local wallSegs = 64
+	local dTheta = (2 * math.pi) / wallSegs
+	local wallThick = 2.6
+	local wallPanelW = 2 * (radius + wallThick) * math.tan(dTheta * 0.5) + 0.45
+	local trimPanelW = 2 * radius * math.tan(dTheta * 0.5) + 0.35
 
 	local midGreyConcrete = Color3.fromRGB(132, 138, 148)
 	local featureSlate = Color3.fromRGB(108, 114, 126)
-	local warmWood = Color3.fromRGB(154, 122, 92)
+	local rearSlate = Color3.fromRGB(116, 122, 134)
 	local slateTrim = Color3.fromRGB(96, 102, 114)
 
-	for i = 0, segments - 1 do
+	for i = 0, wallSegs - 1 do
 		local theta = (i + 0.5) * dTheta
-		local isBlue = (i < segments / 2)
-		local isTVDoorBay = (i <= 1 or i >= segments - 2)
-		local isRearBay = (i == (segments / 2 - 2) or i == (segments / 2 - 1) or i == (segments / 2) or i == (segments / 2 + 1))
+		local isBlue = (i < wallSegs / 2)
+		local isTVDoorBay = (i <= 3 or i >= wallSegs - 4)
+		local isRearBay = (i >= wallSegs / 2 - 4 and i <= wallSegs / 2 + 3)
 
+		-- Strictly right-handed basis: right x Y = -radial (det = +1 so inner faces render solidly)
 		local radial = Vector3.new(math.sin(theta), 0, -math.cos(theta))
 		local right = Vector3.new(math.cos(theta), 0, math.sin(theta))
+		local parityOffset = if i % 2 == 0 then 0.008 else 0.0
 
-		local wallPos = center + radial * (radius + wallThick * 0.5) + Vector3.new(0, wallH * 0.5, 0)
+		-- 1. Solid continuous curved perimeter wall (floor-to-dome airtight overlap)
+		local wallPos = center + radial * (radius + wallThick * 0.5 + parityOffset) + Vector3.new(0, wallH * 0.5 + 0.25, 0)
 		makePart({
 			Name = "WallPanel_" .. tostring(i + 1),
-			Size = Vector3.new(panelW, wallH + 0.5, wallThick),
-			CFrame = CFrame.fromMatrix(wallPos, right, Vector3.yAxis, radial),
-			Color = if isTVDoorBay then featureSlate else midGreyConcrete,
+			Size = Vector3.new(wallPanelW, wallH + 1.6, wallThick),
+			CFrame = CFrame.fromMatrix(wallPos, right, Vector3.yAxis, -radial),
+			Color = if isTVDoorBay then featureSlate elseif isRearBay then rearSlate else midGreyConcrete,
 			Material = Enum.Material.Concrete,
 			CanCollide = true,
 			CanQuery = true,
 			Parent = wallFolder,
 		})
 
-		local basePos = center + radial * (radius - 0.16) + Vector3.new(0, 0.55, 0)
+		-- 2. Continuous curved floor baseboard
+		local basePos = center + radial * (radius - 0.14 + parityOffset) + Vector3.new(0, 0.55, 0)
 		makePart({
 			Name = "WallBaseboard_" .. tostring(i + 1),
-			Size = Vector3.new(panelW - 0.2, 1.1, 0.35),
-			CFrame = CFrame.fromMatrix(basePos, right, Vector3.yAxis, radial),
+			Size = Vector3.new(trimPanelW, 1.1, 0.32),
+			CFrame = CFrame.fromMatrix(basePos, right, Vector3.yAxis, -radial),
 			Color = slateTrim,
 			Material = Enum.Material.Slate,
 			Parent = wallFolder,
 		})
 
+		-- 3. Continuous curved upper cornice & team accent trim
 		local teamCol = if isBlue then cfg.BlueColor else cfg.RedColor
 		local teamAccent = if isBlue then cfg.BlueAccent else cfg.RedAccent
 
-		local cornicePos = center + radial * (radius - 0.35) + Vector3.new(0, wallH - 1.3, 0)
+		local cornicePos = center + radial * (radius - 0.34 + parityOffset) + Vector3.new(0, wallH - 1.3, 0)
 		makePart({
 			Name = "WallCornice_" .. tostring(i + 1),
-			Size = Vector3.new(panelW + 0.1, 1.8, 0.85),
-			CFrame = CFrame.fromMatrix(cornicePos, right, Vector3.yAxis, radial),
+			Size = Vector3.new(trimPanelW, 1.8, 0.78),
+			CFrame = CFrame.fromMatrix(cornicePos, right, Vector3.yAxis, -radial),
 			Color = if isTVDoorBay then slateTrim else teamCol,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = wallFolder,
 		})
 
-		local covePos = center + radial * (radius - 0.65) + Vector3.new(0, wallH - 2.35, 0)
+		local covePos = center + radial * (radius - 0.62 + parityOffset) + Vector3.new(0, wallH - 2.35, 0)
 		makePart({
 			Name = "WallCoveTrim_" .. tostring(i + 1),
-			Size = Vector3.new(panelW - 0.4, 0.24, 0.22),
-			CFrame = CFrame.fromMatrix(covePos, right, Vector3.yAxis, radial),
+			Size = Vector3.new(trimPanelW, 0.24, 0.22),
+			CFrame = CFrame.fromMatrix(covePos, right, Vector3.yAxis, -radial),
 			Color = if isTVDoorBay then Color3.fromRGB(168, 174, 184) else teamAccent,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = wallFolder,
 		})
 
+		-- 4. Continuous curved upper accent band above locker height (no gaps or pillars)
 		if not isTVDoorBay and not isRearBay then
-			local upperPos = center + radial * (radius - 0.12) + Vector3.new(0, 17.5, 0)
+			local upperPos = center + radial * (radius - 0.10 + parityOffset) + Vector3.new(0, 17.5, 0)
 			makePart({
-				Name = "LockerZoneUpperPanel_" .. tostring(i + 1),
-				Size = Vector3.new(panelW - 1.4, 8.2, 0.24),
-				CFrame = CFrame.fromMatrix(upperPos, right, Vector3.yAxis, radial),
+				Name = "LockerZoneUpperBand_" .. tostring(i + 1),
+				Size = Vector3.new(trimPanelW, 8.2, 0.22),
+				CFrame = CFrame.fromMatrix(upperPos, right, Vector3.yAxis, -radial),
 				Color = if isBlue then Color3.fromRGB(116, 134, 156) else Color3.fromRGB(154, 118, 122),
 				Material = Enum.Material.Slate,
-				Parent = wallFolder,
-			})
-		elseif isRearBay then
-			for slat = -2, 2 do
-				local slatPos = center
-					+ radial * (radius - 0.18)
-					+ right * (slat * 1.85)
-					+ Vector3.new(0, wallH * 0.48, 0)
-				makePart({
-					Name = "RearWoodSlat",
-					Size = Vector3.new(0.65, wallH - 4.4, 0.36),
-					CFrame = CFrame.fromMatrix(slatPos, right, Vector3.yAxis, radial),
-					Color = warmWood,
-					Material = Enum.Material.Wood,
-					Parent = wallFolder,
-				})
-			end
-		end
-
-		local seamTheta = i * dTheta
-		local skipSeam = (i == 0 or i == 1 or i == segments - 1)
-		if not skipSeam then
-			local sRadial = Vector3.new(math.sin(seamTheta), 0, -math.cos(seamTheta))
-			local sRight = Vector3.new(math.cos(seamTheta), 0, math.sin(seamTheta))
-			local isTVFramePillar = (i == 2 or i == segments - 2)
-			local isCenterRearPillar = (i == segments / 2)
-
-			local pilW = if isTVFramePillar or isCenterRearPillar then 1.9 else 0.95
-			local pilD = if isTVFramePillar or isCenterRearPillar then 1.6 else 0.95
-			local pilCol = if isTVFramePillar
-				then slateTrim
-				elseif isCenterRearPillar then Color3.fromRGB(168, 174, 184)
-				else warmWood
-			local pilMat = if isTVFramePillar or isCenterRearPillar then Enum.Material.Slate else Enum.Material.Wood
-
-			local pilPos = center + sRadial * (radius - pilD * 0.42) + Vector3.new(0, wallH * 0.5, 0)
-			makePart({
-				Name = if isTVFramePillar then "TVBayPillar" else "WallPilaster_" .. tostring(i + 1),
-				Size = Vector3.new(pilW, wallH - 0.6, pilD),
-				CFrame = CFrame.fromMatrix(pilPos, sRight, Vector3.yAxis, sRadial),
-				Color = pilCol,
-				Material = pilMat,
 				Parent = wallFolder,
 			})
 		end
 	end
 
+	-- Flat recessed matte backing inside the -Z TV/Door bay (cleanly backed by the curved wall)
 	local featureZ = center.Z - radius + 2.6
 	makePart({
 		Name = "TVDoorFeatureWall",
