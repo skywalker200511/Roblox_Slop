@@ -102,7 +102,9 @@ local function configureLighting()
 		end
 	end
 
-	Lighting.Technology = Enum.Technology.Compatibility
+	pcall(function()
+		Lighting.Technology = Enum.Technology.Compatibility
+	end)
 	Lighting.ClockTime = 14.2
 	Lighting.GeographicLatitude = 35
 	Lighting.Brightness = 2.4
