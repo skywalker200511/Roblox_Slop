@@ -1,7 +1,7 @@
 --!strict
 -- Central catalog for all Locker Room & Shop cosmetics, rarity tiers,
 -- match coin payouts, default loadout, Legendary VFX metadata, and
--- Lobby Showpiece Bundles with automatic prorated pricing.
+-- Lobby Showpiece Bundles (Common, Epic, Legendary) with prorated pricing.
 
 local CosmeticsConfig = {}
 
@@ -333,7 +333,7 @@ local function sumItemPrices(itemIds: { string }): number
 end
 
 -- =============================================================================
--- LOBBY SHOWPIECE BUNDLES (Task 15A: Common Street Baller Bundle)
+-- LOBBY SHOWPIECE BUNDLES (Tasks 15, 16, 17: Common, Epic & Legendary Sets)
 -- =============================================================================
 local COMMON_STREET_ITEMS = {
 	"hair_spiky", -- 250
@@ -345,6 +345,27 @@ local COMMON_STREET_ITEMS = {
 	"cel_knee_slide", -- 350
 }
 
+local EPIC_PHANTOM_ITEMS = {
+	"hair_gold_braids", -- 950
+	"sleeve_retro_collar", -- 600
+	"sock_grip", -- 500
+	"bcol_crimson", -- 320
+	"bpat_carbon", -- 1000
+	"acchead_visor", -- 900
+	"accarm_gold_bands", -- 950
+	"cel_siuu", -- 900
+}
+
+local LEGENDARY_GOAT_ITEMS = {
+	"hair_solar_flow", -- 1800
+	"sleeve_comp_black", -- 350
+	"bcol_gold", -- 350
+	"bpat_golden_boots", -- 2000
+	"acchead_crown_band", -- 1800
+	"accarm_gold_captain", -- 1500
+	"cel_crown_throne", -- 2000
+}
+
 CosmeticsConfig.ShowpieceBundles = {
 	{
 		Id = "bundle_common_street_baller",
@@ -352,7 +373,7 @@ CosmeticsConfig.ShowpieceBundles = {
 		Tagline = "CLASSIC CAGE FIT • 7-PIECE COMMON SET",
 		Rarity = "Common",
 		FullPrice = 1300,
-		OriginalTotal = sumItemPrices(COMMON_STREET_ITEMS), -- 1,750 Coins (~26% bundle savings)
+		OriginalTotal = sumItemPrices(COMMON_STREET_ITEMS), -- 1,750 Coins (~26% savings)
 		TeamPreview = "Blue",
 		JerseyNumber = 7,
 		ItemIds = COMMON_STREET_ITEMS,
@@ -362,6 +383,42 @@ CosmeticsConfig.ShowpieceBundles = {
 			"skin_tan",
 			"hcol_black",
 			"facial_stubble"
+		),
+	},
+	{
+		Id = "bundle_epic_night_phantom",
+		Name = "NIGHT PHANTOM",
+		Tagline = "CARBON DRIP & SIUU • 8-PIECE EPIC SET",
+		Rarity = "Epic",
+		FullPrice = 4500,
+		OriginalTotal = sumItemPrices(EPIC_PHANTOM_ITEMS), -- 6,120 Coins (~26% savings)
+		TeamPreview = "Red",
+		JerseyNumber = 11,
+		ItemIds = EPIC_PHANTOM_ITEMS,
+		DisplayLoadout = buildBundleDisplayLoadout(
+			EPIC_PHANTOM_ITEMS,
+			11,
+			"skin_golden_brown",
+			"hcol_black",
+			"facial_goatee"
+		),
+	},
+	{
+		Id = "bundle_legendary_goat",
+		Name = "BALLON D'OR GOAT",
+		Tagline = "FULL GOLD VFX AURA • 7-PIECE LEGENDARY SET",
+		Rarity = "Legendary",
+		FullPrice = 7200,
+		OriginalTotal = sumItemPrices(LEGENDARY_GOAT_ITEMS), -- 9,800 Coins (~27% savings)
+		TeamPreview = "Lobby",
+		JerseyNumber = 10,
+		ItemIds = LEGENDARY_GOAT_ITEMS,
+		DisplayLoadout = buildBundleDisplayLoadout(
+			LEGENDARY_GOAT_ITEMS,
+			10,
+			"skin_olive",
+			"hcol_bleached",
+			"facial_short_beard"
 		),
 	},
 } :: { ShowpieceBundle }

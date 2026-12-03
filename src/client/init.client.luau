@@ -12,7 +12,7 @@
 -- - Balances indoor lighting in the lobby so rainbow pulsating lights & textures
 --   pop cleanly without washing out, and restores full stadium daylight on pitch
 -- - Toggles Legendary Boot Trails/Particles cleanly while sprinting (and previews
---   Legendary boot particles when inspecting the Boots tab in the Locker Room)
+--   Legendary boot particles in the Locker Room Boots tab & on Legendary Showpieces)
 -- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote),
 --   showpiece mannequins, and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
 
@@ -127,8 +127,29 @@ local function syncEnvironmentLighting()
 	end
 end
 
+local function applyBootVFXState(rig: Model, showTrail: boolean, showParticles: boolean)
+	for _, legName in { "LeftLowerLeg", "RightLowerLeg" } do
+		local leg = rig:FindFirstChild(legName)
+		if leg then
+			for _, desc in leg:GetDescendants() do
+				if desc:GetAttribute("LegendaryBootVFX") == true then
+					if desc:IsA("Trail") then
+						if desc.Enabled ~= showTrail then
+							desc.Enabled = showTrail
+						end
+					elseif desc:IsA("ParticleEmitter") then
+						if desc.Enabled ~= showParticles then
+							desc.Enabled = showParticles
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
 -- Enables Legendary boot trails & turf spark particles while moving fast / sprinting,
--- plus previews particles while inspecting Boots in the Locker Room.
+-- plus previews particles in the Locker Room Boots tab and on Showpiece mannequins.
 local function syncLegendaryBootVFX()
 	for _, player in Players:GetPlayers() do
 		local char = player.Character
@@ -143,23 +164,15 @@ local function syncLegendaryBootVFX()
 
 		local showTrail = isSprinting or speed >= 10.5
 		local showParticles = showTrail or previewingBoots
+		applyBootVFXState(char, showTrail, showParticles)
+	end
 
-		for _, legName in { "LeftLowerLeg", "RightLowerLeg" } do
-			local leg = char:FindFirstChild(legName)
-			if leg then
-				for _, desc in leg:GetDescendants() do
-					if desc:GetAttribute("LegendaryBootVFX") == true then
-						if desc:IsA("Trail") then
-							if desc.Enabled ~= showTrail then
-								desc.Enabled = showTrail
-							end
-						elseif desc:IsA("ParticleEmitter") then
-							if desc.Enabled ~= showParticles then
-								desc.Enabled = showParticles
-							end
-						end
-					end
-				end
+	local lobbyFolder = Workspace:FindFirstChild("LobbyDressingRoom")
+	local showpiecesFolder = if lobbyFolder then lobbyFolder:FindFirstChild("Showpieces") else nil
+	if showpiecesFolder then
+		for _, desc in showpiecesFolder:GetDescendants() do
+			if desc:IsA("Model") and desc:GetAttribute("IsShowpieceMannequin") == true then
+				applyBootVFXState(desc, false, true)
 			end
 		end
 	end

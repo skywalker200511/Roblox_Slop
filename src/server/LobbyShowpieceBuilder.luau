@@ -1,10 +1,10 @@
 --!strict
 -- Builds the 3D Lobby Showpiece Pedestals and dressed 3D footballer mannequins
--- in the open rear showcase arc (+Z) of the circular dressing room (15B-2).
+-- in the open rear showcase arc (+Z) of the circular dressing room (Tasks 15–17).
 -- Slot layout along the rear arc (R = 44.5, facing center):
---   Common    = 196 deg (rear-left)
---   Legendary = 180 deg (rear-center, reserved for Task 17)
---   Epic      = 164 deg (rear-right, reserved for Task 16)
+--   Common    = 196 deg (rear-left, STREET BALLER)
+--   Legendary = 180 deg (elevated rear-center centerpiece, BALLON D'OR GOAT)
+--   Epic      = 164 deg (rear-right, NIGHT PHANTOM)
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -113,6 +113,8 @@ local function buildPodiumForBundle(
 	center: Vector3,
 	bundle: CosmeticsConfig.ShowpieceBundle
 )
+	local isLegendary = (bundle.Rarity == "Legendary")
+	local isEpic = (bundle.Rarity == "Epic")
 	local angleDeg = SLOT_ANGLES_DEG[bundle.Rarity] or 196
 	local theta = math.rad(angleDeg)
 	local radius = 44.5
@@ -134,18 +136,20 @@ local function buildPodiumForBundle(
 	model:SetAttribute("BundleRarity", bundle.Rarity)
 	model.Parent = parent
 
-	-- 1. Solid stepped circular pedestal (lower plinth + neon ring + upper stage)
-	local lowerH = 0.70
-	local upperH = 0.65
-	local totalStageH = lowerH + upperH -- Top of stage sits at floorY + 1.35
+	-- 1. Solid stepped circular pedestal (Legendary center sits slightly higher as the centerpiece)
+	local lowerH = if isLegendary then 0.90 else 0.70
+	local upperH = if isLegendary then 0.80 elseif isEpic then 0.70 else 0.65
+	local totalStageH = lowerH + upperH
 	local stageTopY = floorY + totalStageH
+	local baseDiam = if isLegendary then 7.8 else 7.2
+	local topDiam = if isLegendary then 6.2 else 5.8
 
 	makePart({
 		Name = "PedestalLower",
 		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(lowerH, 7.2, 7.2),
+		Size = Vector3.new(lowerH, baseDiam, baseDiam),
 		CFrame = CFrame.new(basePos.X, floorY + lowerH * 0.5, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(48, 42, 76),
+		Color = if isLegendary then Color3.fromRGB(64, 44, 34) elseif isEpic then Color3.fromRGB(58, 32, 86) else Color3.fromRGB(48, 42, 76),
 		Material = Enum.Material.Slate,
 		CanCollide = true,
 		CanQuery = true,
@@ -155,7 +159,7 @@ local function buildPodiumForBundle(
 	makePart({
 		Name = "PedestalGlowRing",
 		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.18, 6.5, 6.5),
+		Size = Vector3.new(0.18, baseDiam - 0.65, baseDiam - 0.65),
 		CFrame = CFrame.new(basePos.X, floorY + lowerH + 0.09, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = accent,
 		Material = Enum.Material.Neon,
@@ -165,15 +169,58 @@ local function buildPodiumForBundle(
 	local stageTop = makePart({
 		Name = "PedestalStage",
 		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(upperH, 5.8, 5.8),
+		Size = Vector3.new(upperH, topDiam, topDiam),
 		CFrame = CFrame.new(basePos.X, floorY + lowerH + upperH * 0.5, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(34, 30, 58),
+		Color = if isLegendary then Color3.fromRGB(46, 32, 26) elseif isEpic then Color3.fromRGB(42, 24, 68) else Color3.fromRGB(34, 30, 58),
 		Material = Enum.Material.SmoothPlastic,
 		CanCollide = true,
 		CanQuery = true,
 		Parent = model,
 	})
 	stageTop:SetAttribute("MannequinStandY", stageTopY)
+
+	-- Extra top halo rim + rising sparkle aura on Epic & Legendary pedestals
+	if isLegendary or isEpic then
+		makePart({
+			Name = "PedestalTopTrimRing",
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(0.10, topDiam + 0.22, topDiam + 0.22),
+			CFrame = CFrame.new(basePos.X, stageTopY - 0.05, basePos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+			Color = accent,
+			Material = Enum.Material.Neon,
+			Parent = model,
+		})
+
+		local auraPart = makePart({
+			Name = "PedestalAuraEmitter",
+			Size = Vector3.new(topDiam * 0.72, 0.2, topDiam * 0.72),
+			CFrame = CFrame.new(basePos.X, stageTopY + 0.15, basePos.Z),
+			Color = accent,
+			Transparency = 1,
+			Parent = model,
+		})
+		local pe = Instance.new("ParticleEmitter")
+		pe.Name = "TierAuraSparkles"
+		pe.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, accent),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 246, 200)),
+		})
+		pe.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, if isLegendary then 0.22 else 0.16),
+			NumberSequenceKeypoint.new(1, 0.02),
+		})
+		pe.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.25),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		pe.Lifetime = NumberRange.new(1.2, 2.2)
+		pe.Rate = if isLegendary then 10 else 6
+		pe.Speed = NumberRange.new(1.2, 2.6)
+		pe.EmissionDirection = Enum.NormalId.Top
+		pe.SpreadAngle = Vector2.new(18, 18)
+		pe.LightEmission = 0.65
+		pe.Parent = auraPart
+	end
 
 	-- 2. Dressed 3D Showpiece Mannequin standing on the stage
 	spawnMannequinOnStage(model, bundle, stageTopY, basePos, center)
@@ -182,7 +229,7 @@ local function buildPodiumForBundle(
 	local spotHolder = makePart({
 		Name = "ShowpieceSpotAnchor",
 		Size = Vector3.new(0.4, 0.4, 0.4),
-		CFrame = CFrame.new(basePos.X, floorY + 12.5, basePos.Z),
+		CFrame = CFrame.new(basePos.X, floorY + 13.0, basePos.Z),
 		Color = accent,
 		Transparency = 1,
 		Parent = model,
@@ -190,8 +237,8 @@ local function buildPodiumForBundle(
 	local spot = Instance.new("SpotLight")
 	spot.Face = Enum.NormalId.Bottom
 	spot.Color = accent:Lerp(Color3.fromRGB(255, 255, 255), 0.45)
-	spot.Brightness = 1.6
-	spot.Range = 18
+	spot.Brightness = if isLegendary then 2.1 else 1.6
+	spot.Range = 20
 	spot.Angle = 55
 	spot.Shadows = false
 	spot.Parent = spotHolder
@@ -199,7 +246,7 @@ local function buildPodiumForBundle(
 	-- 3. Overhead Showpiece Tier Placard (floating cleanly above the mannequin's head)
 	local signPart = makePart({
 		Name = "ShowpiecePlacard",
-		Size = Vector3.new(6.8, 2.1, 0.24),
+		Size = Vector3.new(if isLegendary then 7.4 else 6.8, 2.15, 0.24),
 		CFrame = podiumCF * CFrame.new(0, totalStageH + 8.6, 0.35),
 		Color = Color3.fromRGB(28, 22, 56),
 		Material = Enum.Material.SmoothPlastic,
@@ -216,7 +263,7 @@ local function buildPodiumForBundle(
 
 	local bg = Instance.new("Frame")
 	bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = Color3.fromRGB(32, 22, 66)
+	bg.BackgroundColor3 = if isLegendary then Color3.fromRGB(58, 34, 24) elseif isEpic then Color3.fromRGB(52, 22, 76) else Color3.fromRGB(32, 22, 66)
 	bg.BorderSizePixel = 0
 	bg.Parent = gui
 	Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 16)
@@ -256,7 +303,7 @@ local function buildPodiumForBundle(
 	priceLbl.TextScaled = true
 	priceLbl.Parent = bg
 
-	-- 4. Walk-Up Floor Trigger Pad directly in front of the pedestal (ready for 15C UI)
+	-- 4. Walk-Up Floor Trigger Pad directly in front of the pedestal
 	local padCF = podiumCF * CFrame.new(0, 0.06, -5.2)
 	local triggerPad = makePart({
 		Name = "ShowpieceTrigger",
