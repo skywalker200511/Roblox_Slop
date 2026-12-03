@@ -456,6 +456,8 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 	})
 
 	-- 3. Single large angled widescreen display facing +Z (all solid)
+	-- Keep stands tucked behind/beneath the tilted chassis so no stand tops poke
+	-- through the screen or above the top trim.
 	local faceDir = Vector3.new(0, 0, 1)
 	local tiltAngle = math.rad(46)
 	local screenPos = Vector3.new(basePos.X, topY + 2.50, basePos.Z - 0.15)
@@ -464,8 +466,8 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 
 	makePart({
 		Name = "MainConsoleBase",
-		Size = Vector3.new(7.4, 0.32, 4.4),
-		CFrame = CFrame.new(basePos.X, topY + 0.44, basePos.Z - 0.25),
+		Size = Vector3.new(7.4, 0.28, 4.2),
+		CFrame = CFrame.new(basePos.X, topY + 0.42, basePos.Z - 0.30),
 		Color = darkSlate,
 		Material = Enum.Material.Slate,
 		CanCollide = true,
@@ -476,8 +478,8 @@ function LobbyCenterTable.build(lobbyRoot: Folder, basePos: Vector3)
 	for _, xOff in { -2.6, 2.6 } do
 		makePart({
 			Name = if xOff < 0 then "MainConsoleStandLeft" else "MainConsoleStandRight",
-			Size = Vector3.new(0.85, 2.45, 2.2),
-			CFrame = CFrame.new(basePos.X + xOff, topY + 1.65, basePos.Z - 0.95),
+			Size = Vector3.new(0.80, 1.55, 1.9),
+			CFrame = CFrame.new(basePos.X + xOff, topY + 1.25, basePos.Z - 1.15),
 			Color = slateBase,
 			Material = Enum.Material.Slate,
 			CanCollide = true,
