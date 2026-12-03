@@ -1,13 +1,12 @@
 --!strict
--- Task 15C-1: Lobby Showpiece Walk-Up Trigger Detection & Modal Shell.
+-- Task 15C-2: Lobby Showpiece Walk-Up Bundle Inspect, Prorated Pricing & Buy/Equip UI.
 -- - Scans LobbyDressingRoom.Showpieces for all ShowpieceTrigger pads (Common,
 --   Epic, and Legendary pedestals work automatically via their BundleId attribute)
--- - Detects clean step-on / step-off transitions with RequireStepOff cooldown so
---   closing with ESC or X doesn't immediately reopen while still standing on the pad
--- - Unlocks/restores mouse cursor via CameraController and tracks ShowpieceModalOpen
---   on LocalPlayer for clean input isolation
--- - Builds the vibrant UIStyle-themed Showpiece inspection modal shell (ready for
---   15C-2 item rows, prorated bundle pricing, and BuyBundle / EquipBundle actions)
+-- - Syncs Coins, Owned cosmetics, and Equipped Loadout live from PlayerDataSync
+-- - Populates included bundle item rows with rarity strips, color swatches, slot
+--   labels, and live OWNED vs. individual coin badges
+-- - Computes dynamic prorated bundle quotes via CosmeticsConfig.computeBundleQuote
+--   and wires one-click BuyBundle / EquipBundle actions on ShopActionRemote
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -42,6 +41,24 @@ local RARITY_HEADER_GRAD: { [string]: { Top: Color3, Bot: Color3 } } = {
 	Legendary = { Top = Color3.fromRGB(172, 112, 22), Bot = Color3.fromRGB(72, 34, 26) },
 }
 
+local SLOT_LABELS: { [string]: string } = {
+	SkinColor = "SKIN TONE",
+	HairStyle = "HAIRSTYLE",
+	HairColor = "HAIR COLOR",
+	FacialHair = "FACIAL HAIR",
+	SleeveStyle = "SLEEVES",
+	SockStyle = "SOCK FIT",
+	BootColor = "BOOT COLOR",
+	BootPattern = "BOOT PATTERN",
+	AccessoryHead = "HEADWEAR",
+	AccessoryArms = "ARMWEAR",
+	AccessoryNeck = "NECKWEAR",
+	AccessoryLegs = "LEG TAPE",
+	Celebration = "CELEBRATION",
+}
+
+local DEFAULT_STATUS_TEXT = "STEP OFF THE PAD OR PRESS [ESC] TO CLOSE"
+
 function ShowpieceController.new(
 	shopActionRemote: RemoteEvent,
 	dataSyncRemote: RemoteEvent,
@@ -62,9 +79,11 @@ function ShowpieceController.new(
 	self.ActivePad = nil :: BasePart?
 	self.RequireStepOffPad = nil :: BasePart?
 	self.WasMouseLocked = true
+	self.StatusHideAt = 0
 
 	self.Coins = (self.LocalPlayer:GetAttribute("Coins") :: number?) or 0
 	self.Owned = {} :: { [string]: boolean }
+	self.Loadout = CosmeticsConfig.cloneDefaultLoadout()
 	for _, item in CosmeticsConfig.Items do
 		if CosmeticsConfig.isFreeItem(item.Id) then
 			self.Owned[item.Id] = true
@@ -76,6 +95,29 @@ function ShowpieceController.new(
 	self:_buildUI()
 	self:_bindInputs()
 	self:_watchShowpieces()
+
+	dataSyncRemote.OnClientEvent:Connect(function(payload: any)
+		if typeof(payload) ~= "table" then
+			return
+		end
+		if typeof(payload.coins) == "number" then
+			self.Coins = payload.coins
+		end
+		if typeof(payload.owned) == "table" then
+			self.Owned = payload.owned
+		end
+		if typeof(payload.loadout) == "table" then
+			self.Loadout = payload.loadout
+		end
+
+		if self.IsOpen then
+			self:_refreshBundleView()
+		end
+	end)
+
+	task.defer(function()
+		self.ShopActionRemote:FireServer("RequestSync")
+	end)
 
 	return self
 end
@@ -129,6 +171,29 @@ function ShowpieceController:_isInLobby(): boolean
 	local char = self.LocalPlayer.Character
 	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
 	return (root ~= nil) and (root.Position.Y >= 60)
+end
+
+function ShowpieceController:_isItemOwned(itemId: string): boolean
+	return self.Owned[itemId] == true or CosmeticsConfig.isFreeItem(itemId)
+end
+
+function ShowpieceController:_isBundleFullyEquipped(bundle: CosmeticsConfig.ShowpieceBundle): boolean
+	local loadoutAny = self.Loadout :: any
+	for _, itemId in bundle.ItemIds do
+		local item = CosmeticsConfig.getItem(itemId)
+		if item and CosmeticsConfig.ValidSlots[item.Slot] then
+			if loadoutAny[item.Slot] ~= itemId then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+function ShowpieceController:_setStatus(text: string, color: Color3?)
+	self.StatusLabel.Text = text
+	self.StatusLabel.TextColor3 = color or P.Text
+	self.StatusHideAt = os.clock() + 2.8
 end
 
 function ShowpieceController:_buildUI()
@@ -268,7 +333,7 @@ function ShowpieceController:_buildUI()
 		self:close(true)
 	end)
 
-	-- Scrollable Included Items Container (populated in 15C-2)
+	-- Scrollable Included Items Container
 	local itemsScroll = Instance.new("ScrollingFrame")
 	itemsScroll.Name = "ItemsScroll"
 	itemsScroll.Size = UDim2.new(1, -24, 1, -210)
@@ -311,7 +376,7 @@ function ShowpieceController:_buildUI()
 
 	local priceTitle = Instance.new("TextLabel")
 	priceTitle.Name = "PriceTitle"
-	priceTitle.Size = UDim2.new(0, 230, 0, 20)
+	priceTitle.Size = UDim2.new(0, 250, 0, 20)
 	priceTitle.Position = UDim2.new(0, 14, 0, 10)
 	priceTitle.BackgroundTransparency = 1
 	priceTitle.Font = Enum.Font.GothamBlack
@@ -324,14 +389,14 @@ function ShowpieceController:_buildUI()
 
 	local priceValue = Instance.new("TextLabel")
 	priceValue.Name = "PriceValue"
-	priceValue.Size = UDim2.new(0, 240, 0, 30)
+	priceValue.Size = UDim2.new(0, 250, 0, 30)
 	priceValue.Position = UDim2.new(0, 14, 0, 30)
 	priceValue.BackgroundTransparency = 1
 	priceValue.Font = Enum.Font.GothamBlack
 	priceValue.TextXAlignment = Enum.TextXAlignment.Left
-	priceValue.Text = "1,300 COINS"
+	priceValue.Text = "1300 COINS"
 	priceValue.TextColor3 = P.Gold
-	priceValue.TextSize = 22
+	priceValue.TextSize = 21
 	priceValue.ZIndex = 8
 	priceValue.Parent = footer
 	UIStyle.addTextOutline(priceValue, P.InkDark, 1.8)
@@ -343,7 +408,8 @@ function ShowpieceController:_buildUI()
 	statusLabel.BackgroundTransparency = 1
 	statusLabel.Font = Enum.Font.GothamBold
 	statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-	statusLabel.Text = "STEP OFF THE PAD OR PRESS [ESC] TO CLOSE"
+	statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	statusLabel.Text = DEFAULT_STATUS_TEXT
 	statusLabel.TextColor3 = P.Muted
 	statusLabel.TextSize = 11
 	statusLabel.ZIndex = 8
@@ -367,6 +433,10 @@ function ShowpieceController:_buildUI()
 	local actionStroke = UIStyle.addBorder(actionBtn, Color3.fromRGB(255, 244, 186), 2.0)
 	UIStyle.addSlopShadow(actionBtn, 11, 3)
 	UIStyle.addTextOutline(actionBtn, P.InkDark, 1.6)
+
+	actionBtn.MouseButton1Click:Connect(function()
+		self:_handlePrimaryAction()
+	end)
 
 	self.Gui = gui
 	self.Backdrop = backdrop
@@ -399,7 +469,121 @@ function ShowpieceController:_bindInputs()
 	end)
 end
 
-function ShowpieceController:_applyBundleTheme(bundle: CosmeticsConfig.ShowpieceBundle)
+function ShowpieceController:_clearItemRows()
+	for _, child in self.ItemsScroll:GetChildren() do
+		if not child:IsA("UIListLayout") and not child:IsA("UIPadding") then
+			child:Destroy()
+		end
+	end
+end
+
+function ShowpieceController:_addBundleItemRow(item: CosmeticsConfig.CosmeticItem, order: number)
+	local owned = self:_isItemOwned(item.Id)
+	local rarityAccent = RARITY_ACCENTS[item.Rarity] or P.Lime
+	local slotLabel = SLOT_LABELS[item.Slot] or string.upper(item.Slot)
+
+	local row = Instance.new("Frame")
+	row.Name = "BundleItem_" .. item.Id
+	row.Size = UDim2.new(1, 0, 0, 50)
+	row.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	row.BorderSizePixel = 0
+	row.LayoutOrder = order
+	row.ZIndex = 8
+	row.Parent = self.ItemsScroll
+	UIStyle.addCorner(row, 10)
+
+	if owned then
+		UIStyle.addGradient(row, Color3.fromRGB(30, 78, 66), Color3.fromRGB(20, 48, 46), 100)
+		UIStyle.addBorder(row, P.Lime, 1.6, 0.15)
+	else
+		UIStyle.addGradient(row, Color3.fromRGB(48, 34, 92), Color3.fromRGB(30, 22, 62), 100)
+		UIStyle.addBorder(row, rarityAccent, 1.3, 0.42)
+	end
+
+	-- Left rarity accent strip
+	local strip = Instance.new("Frame")
+	strip.Size = UDim2.new(0, 6, 1, -10)
+	strip.Position = UDim2.new(0, 6, 0, 5)
+	strip.BackgroundColor3 = rarityAccent
+	strip.BorderSizePixel = 0
+	strip.ZIndex = 10
+	strip.Parent = row
+	UIStyle.addCorner(strip, 3)
+
+	local textLeft = 20
+	if item.Color then
+		local swatch = Instance.new("Frame")
+		swatch.Size = UDim2.new(0, 24, 0, 24)
+		swatch.Position = UDim2.new(0, 20, 0.5, -12)
+		swatch.BackgroundColor3 = item.Color
+		swatch.BorderSizePixel = 0
+		swatch.ZIndex = 10
+		swatch.Parent = row
+		UIStyle.addCorner(swatch, 12)
+		UIStyle.addBorder(swatch, Color3.fromRGB(244, 248, 255), 1.6)
+		textLeft = 52
+	end
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Size = UDim2.new(1, -(textLeft + 104), 0, 20)
+	nameLbl.Position = UDim2.new(0, textLeft, 0, 6)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.Font = Enum.Font.GothamBlack
+	nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+	nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	nameLbl.Text = if item.VFX then (item.Name .. "  ★") else item.Name
+	nameLbl.TextColor3 = if item.Rarity == "Legendary" then P.Gold else P.Text
+	nameLbl.TextSize = 13
+	nameLbl.ZIndex = 10
+	nameLbl.Parent = row
+	UIStyle.addTextOutline(nameLbl, P.InkDark, 1.3)
+
+	local subLbl = Instance.new("TextLabel")
+	subLbl.Size = UDim2.new(1, -(textLeft + 104), 0, 16)
+	subLbl.Position = UDim2.new(0, textLeft, 0, 27)
+	subLbl.BackgroundTransparency = 1
+	subLbl.Font = Enum.Font.GothamBold
+	subLbl.TextXAlignment = Enum.TextXAlignment.Left
+	subLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	subLbl.Text = string.format("%s  •  %s", slotLabel, item.Description)
+	subLbl.TextColor3 = rarityAccent:Lerp(P.Text, 0.45)
+	subLbl.TextSize = 10
+	subLbl.ZIndex = 10
+	subLbl.Parent = row
+
+	local badge = Instance.new("TextLabel")
+	badge.Name = "StatusBadge"
+	badge.Size = UDim2.new(0, 86, 0, 26)
+	badge.Position = UDim2.new(1, -94, 0.5, -13)
+	badge.BorderSizePixel = 0
+	badge.Font = Enum.Font.GothamBlack
+	badge.TextSize = 11
+	badge.ZIndex = 10
+	badge.Parent = row
+	UIStyle.addCorner(badge, 7)
+
+	if owned then
+		badge.BackgroundColor3 = P.Lime
+		badge.TextColor3 = P.InkDark
+		badge.Text = "✓ OWNED"
+	else
+		badge.BackgroundColor3 = Color3.fromRGB(36, 26, 68)
+		badge.TextColor3 = P.Gold
+		badge.Text = string.format("%d C", item.Price)
+		UIStyle.addBorder(badge, P.Gold, 1.2, 0.35)
+	end
+end
+
+function ShowpieceController:_refreshBundleView()
+	local bundleId = self.ActiveBundleId
+	if not bundleId then
+		return
+	end
+	local bundle = CosmeticsConfig.getBundle(bundleId)
+	if not bundle then
+		return
+	end
+
 	local accent = RARITY_ACCENTS[bundle.Rarity] or P.Lime
 	local hGrad = RARITY_HEADER_GRAD[bundle.Rarity] or RARITY_HEADER_GRAD.Common
 
@@ -421,7 +605,105 @@ function ShowpieceController:_applyBundleTheme(bundle: CosmeticsConfig.Showpiece
 	self.TitleLabel.Text = bundle.Name
 	self.TaglineLabel.Text = bundle.Tagline
 	self.CoinPill.Text = string.format("★ %d COINS", self.Coins)
-	self.PriceValue.Text = string.format("%d COINS", bundle.FullPrice)
+
+	-- Rebuild item list
+	self:_clearItemRows()
+	local order = 1
+	for _, itemId in bundle.ItemIds do
+		local item = CosmeticsConfig.getItem(itemId)
+		if item then
+			self:_addBundleItemRow(item, order)
+			order += 1
+		end
+	end
+
+	-- Compute live prorated quote
+	local remainingPrice, originalRemaining, missingIds, isFullyOwned =
+		CosmeticsConfig.computeBundleQuote(bundleId, self.Owned)
+	local totalItems = #bundle.ItemIds
+	local ownedCount = totalItems - #missingIds
+
+	if isFullyOwned then
+		local equipped = self:_isBundleFullyEquipped(bundle)
+		self.PriceTitle.Text = string.format("ALL %d ITEMS UNLOCKED!", totalItems)
+		self.PriceTitle.TextColor3 = P.Lime
+		self.PriceValue.Text = if equipped then "★ SET EQUIPPED" else "READY TO EQUIP"
+		self.PriceValue.TextColor3 = P.Lime
+
+		if equipped then
+			self.ActionButton.Text = "★ EQUIPPED"
+			self.ActionButton.TextColor3 = P.InkDark
+			self.ActionGrad.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, P.Lime),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(44, 178, 108)),
+			})
+			self.ActionStroke.Color = Color3.fromRGB(214, 255, 228)
+		else
+			self.ActionButton.Text = "EQUIP FULL SET"
+			self.ActionButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+			self.ActionGrad.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, P.Cyan),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(48, 114, 224)),
+			})
+			self.ActionStroke.Color = Color3.fromRGB(192, 244, 255)
+		end
+	else
+		local savings = math.max(0, originalRemaining - remainingPrice)
+		if ownedCount > 0 then
+			self.PriceTitle.Text = string.format("PRORATED (%d/%d OWNED • WAS %d C)", ownedCount, totalItems, originalRemaining)
+		else
+			self.PriceTitle.Text = string.format("BUNDLE DEAL • WAS %d C (SAVE %d!)", originalRemaining, savings)
+		end
+		self.PriceTitle.TextColor3 = P.Cyan
+		self.PriceValue.Text = string.format("%d COINS", remainingPrice)
+		self.PriceValue.TextColor3 = P.Gold
+
+		if self.Coins >= remainingPrice then
+			self.ActionButton.Text = string.format("BUY SET  •  %d C", remainingPrice)
+			self.ActionButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+			self.ActionGrad.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, P.Gold),
+				ColorSequenceKeypoint.new(1, P.Orange),
+			})
+			self.ActionStroke.Color = Color3.fromRGB(255, 244, 186)
+		else
+			local need = remainingPrice - self.Coins
+			self.ActionButton.Text = string.format("NEED %d MORE C", need)
+			self.ActionButton.TextColor3 = P.Muted
+			self.ActionGrad.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(58, 46, 90)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(36, 28, 60)),
+			})
+			self.ActionStroke.Color = Color3.fromRGB(116, 98, 162)
+		end
+	end
+end
+
+function ShowpieceController:_handlePrimaryAction()
+	local bundleId = self.ActiveBundleId
+	if not bundleId then
+		return
+	end
+	local bundle = CosmeticsConfig.getBundle(bundleId)
+	if not bundle then
+		return
+	end
+
+	local remainingPrice, _, _, isFullyOwned = CosmeticsConfig.computeBundleQuote(bundleId, self.Owned)
+	if isFullyOwned then
+		if self:_isBundleFullyEquipped(bundle) then
+			self:_setStatus("★ You already have the full " .. bundle.Name .. " set equipped!", P.Lime)
+			return
+		end
+		self.ShopActionRemote:FireServer("EquipBundle", bundleId)
+		self:_setStatus("★ Equipped full " .. bundle.Name .. " set!", P.Lime)
+	elseif self.Coins >= remainingPrice then
+		self.ShopActionRemote:FireServer("BuyBundle", bundleId)
+		self:_setStatus("★ Purchasing " .. bundle.Name .. " bundle...", P.Gold)
+	else
+		local need = remainingPrice - self.Coins
+		self:_setStatus(string.format("Need %d more coins to unlock %s!", need, bundle.Name), P.CoralRed)
+	end
 end
 
 function ShowpieceController:open(bundleId: string, pad: BasePart)
@@ -440,9 +722,12 @@ function ShowpieceController:open(bundleId: string, pad: BasePart)
 	self.IsOpen = true
 	self.ActiveBundleId = bundleId
 	self.ActivePad = pad
+	self.StatusHideAt = 0
+	self.StatusLabel.Text = DEFAULT_STATUS_TEXT
+	self.StatusLabel.TextColor3 = P.Muted
 	self.LocalPlayer:SetAttribute("ShowpieceModalOpen", true)
 
-	self:_applyBundleTheme(bundle)
+	self:_refreshBundleView()
 	self.Backdrop.Visible = true
 
 	if self.CameraController then
@@ -489,6 +774,12 @@ local function isRootOnPad(rootPos: Vector3, pad: BasePart): (boolean, boolean)
 end
 
 function ShowpieceController:update(_dt: number)
+	if self.StatusHideAt > 0 and os.clock() >= self.StatusHideAt then
+		self.StatusHideAt = 0
+		self.StatusLabel.Text = DEFAULT_STATUS_TEXT
+		self.StatusLabel.TextColor3 = P.Muted
+	end
+
 	if not self:_isInLobby() then
 		if self.IsOpen then
 			self:close(false)
