@@ -1,7 +1,7 @@
 --!strict
 -- Builds the 3D Lobby Showpiece Pedestals and dressed 3D footballer mannequins
--- in the open rear showcase arc (+Z) of the circular dressing room (Tasks 15–17).
--- Slot layout along the rear arc (R = 44.5, facing center):
+-- in the open rear showcase arc (+Z) of the circular dressing room (Tasks 15–17
+-- + Lobby Polish Task 7):
 --   Common    = 196 deg (rear-left, STREET BALLER)
 --   Legendary = 180 deg (elevated rear-center centerpiece, BALLON D'OR GOAT)
 --   Epic      = 164 deg (rear-right, NIGHT PHANTOM)
@@ -26,7 +26,7 @@ local RARITY_ACCENTS: { [string]: Color3 } = {
 	Legendary = Color3.fromRGB(255, 212, 58),
 }
 
-local STANDING_ROOT_OFFSET_Y = 3.625
+local STANDING_ROOT_OFFSET_Y = 3.60
 
 local function makePart(props: {
 	Name: string,
@@ -62,6 +62,12 @@ local function makePart(props: {
 	return p
 end
 
+-- Task 7: Spawn and fully dress the 3D bundle mannequin on its pedestal stage.
+-- Anchors ONLY HumanoidRootPart while keeping limbs and welded cosmetics unanchored
+-- (Massless = true) so Roblox's Motor6D + WeldConstraint solver immediately assembles
+-- the rig onto the pedestal and ProceduralAnimator drives live idle poses at 60 FPS.
+-- Calls CharacterBuilder.applyLoadout() AFTER parenting into Workspace so hair, facial
+-- hair, sleeves, socks, boots, accessories, jersey number, and VFX all render properly.
 local function spawnMannequinOnStage(
 	parent: Instance,
 	bundle: CosmeticsConfig.ShowpieceBundle,
@@ -69,8 +75,9 @@ local function spawnMannequinOnStage(
 	standPos: Vector3,
 	center: Vector3
 ): Model
-	local lookTarget = Vector3.new(center.X, stageTopY + STANDING_ROOT_OFFSET_Y, center.Z)
-	local standCF = CFrame.lookAt(Vector3.new(standPos.X, stageTopY + STANDING_ROOT_OFFSET_Y, standPos.Z), lookTarget)
+	local rootY = stageTopY + STANDING_ROOT_OFFSET_Y
+	local lookTarget = Vector3.new(center.X, rootY, center.Z)
+	local standCF = CFrame.lookAt(Vector3.new(standPos.X, rootY, standPos.Z), lookTarget)
 
 	local rig = CharacterBuilder.createRig(
 		"ShowpieceMannequin_" .. bundle.Rarity,
@@ -81,19 +88,13 @@ local function spawnMannequinOnStage(
 		bundle.TeamPreview
 	)
 
+	pcall(function()
+		rig.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	end)
+
 	local hum = rig:FindFirstChildOfClass("Humanoid")
 	if hum then
 		hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-	end
-
-	for _, desc in rig:GetDescendants() do
-		if desc:IsA("BasePart") then
-			desc.Anchored = true
-			desc.CanCollide = false
-			desc.CanQuery = false
-			desc.CanTouch = false
-			desc.CastShadow = false
-		end
 	end
 
 	rig:SetAttribute("IsShowpieceMannequin", true)
@@ -101,10 +102,35 @@ local function spawnMannequinOnStage(
 	rig:SetAttribute("BundleRarity", bundle.Rarity)
 	rig:SetAttribute("AnimState", "Idle")
 	rig:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
+	rig:SetAttribute("PreviewCelebration", "")
 	rig:SetAttribute("MoveSpeed", 0)
 	rig:SetAttribute("IsSprinting", false)
 	rig:SetAttribute("ChargeAlpha", 0)
+
+	-- Parent into Workspace first so CharacterBuilder.applyLoadout() runs cleanly
+	-- and Motor6D/WeldConstraints resolve directly at the pedestal position.
 	rig.Parent = parent
+	CharacterBuilder.applyLoadout(rig, bundle.DisplayLoadout, bundle.TeamPreview)
+
+	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if root then
+		root.CFrame = standCF
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+
+	for _, desc in rig:GetDescendants() do
+		if desc:IsA("BasePart") then
+			local isRoot = (desc == root)
+			desc.Anchored = isRoot
+			desc.Massless = not isRoot
+			desc.CanCollide = false
+			desc.CanQuery = false
+			desc.CanTouch = false
+			desc.CastShadow = false
+		end
+	end
+
 	return rig
 end
 
@@ -134,6 +160,9 @@ local function buildPodiumForBundle(
 	model.Name = "Showpiece_" .. bundle.Id
 	model:SetAttribute("BundleId", bundle.Id)
 	model:SetAttribute("BundleRarity", bundle.Rarity)
+	pcall(function()
+		model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	end)
 	model.Parent = parent
 
 	-- 1. Solid stepped circular pedestal (Legendary center sits slightly higher as the centerpiece)
@@ -222,10 +251,10 @@ local function buildPodiumForBundle(
 		pe.Parent = auraPart
 	end
 
-	-- 2. Dressed 3D Showpiece Mannequin standing on the stage
+	-- 2. Dressed 3D Showpiece Mannequin standing upright on the stage
 	spawnMannequinOnStage(model, bundle, stageTopY, basePos, center)
 
-	-- Soft accent spotlight illuminating the pedestal
+	-- Soft accent spotlight illuminating the mannequin & pedestal
 	local spotHolder = makePart({
 		Name = "ShowpieceSpotAnchor",
 		Size = Vector3.new(0.4, 0.4, 0.4),
@@ -236,7 +265,7 @@ local function buildPodiumForBundle(
 	})
 	local spot = Instance.new("SpotLight")
 	spot.Face = Enum.NormalId.Bottom
-	spot.Color = accent:Lerp(Color3.fromRGB(255, 255, 255), 0.45)
+	spot.Color = accent:Lerp(Color3.fromRGB(255, 255, 255), 0.55)
 	spot.Brightness = if isLegendary then 2.1 else 1.6
 	spot.Range = 20
 	spot.Angle = 55
