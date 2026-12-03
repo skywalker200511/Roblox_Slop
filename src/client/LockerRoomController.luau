@@ -735,7 +735,7 @@ end
 function LockerRoomController:_bindInputs()
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 		if input.KeyCode == Enum.KeyCode.L and not gameProcessed then
-			if self:_isInLobby() then
+			if self:_isInLobby() and self.LocalPlayer:GetAttribute("ShowpieceModalOpen") ~= true then
 				self:toggle()
 			end
 			return
@@ -1384,6 +1384,9 @@ function LockerRoomController:open()
 	if self.IsOpen or not self:_isInLobby() then
 		return
 	end
+	if self.LocalPlayer:GetAttribute("ShowpieceModalOpen") == true then
+		return
+	end
 
 	self.IsOpen = true
 	self.IsDraggingViewport = false
@@ -1505,6 +1508,7 @@ end
 function LockerRoomController:update(dt: number)
 	local now = os.clock()
 	local inLobby = self:_isInLobby()
+	local showpieceOpen = self.LocalPlayer:GetAttribute("ShowpieceModalOpen") == true
 
 	if self.ToastFrame.Visible and now >= self.ToastHideAt then
 		self.ToastFrame.Visible = false
@@ -1524,7 +1528,7 @@ function LockerRoomController:update(dt: number)
 		self:close()
 	end
 
-	self.LobbyTopBar.Visible = inLobby and (not self.IsOpen)
+	self.LobbyTopBar.Visible = inLobby and (not self.IsOpen) and (not showpieceOpen)
 
 	if self.IsOpen then
 		-- Subtle live shimmer sweep across header rainbow bar and Legendary item cards

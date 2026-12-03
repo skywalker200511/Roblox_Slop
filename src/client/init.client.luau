@@ -3,6 +3,7 @@
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
 -- - Initializes CameraController, HUDController (wired to ExitToLobby),
 --   LockerRoomController (Lobby Locker Room / Shop UI + 3D Orbit Preview Camera),
+--   ShowpieceController (Lobby Showpiece walk-up bundle inspect & buy modal),
 --   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
 --   LobbyAtmosphereController (Brainrot floating props/ticker + pulsating rainbow lights),
 --   MatchSummaryController (Halftime 5s & Fulltime stats/ratings + Go to Lobby),
@@ -34,6 +35,7 @@ local NetSimulator = require(script.NetSimulator)
 local PlayerController = require(script.PlayerController)
 local ProceduralAnimator = require(ReplicatedStorage.Shared.ProceduralAnimator)
 local ReplayController = require(script.ReplayController)
+local ShowpieceController = require(script.ShowpieceController)
 
 local localPlayer = Players.LocalPlayer
 
@@ -83,6 +85,7 @@ local lobbyTVController = LobbyTVController.new()
 local lobbyDoorController = LobbyDoorController.new(remotes.LobbyAction, cameraController)
 local lobbyAtmosphereController = LobbyAtmosphereController.new()
 local lockerRoomController = LockerRoomController.new(remotes.ShopAction, remotes.PlayerDataSync, cameraController)
+local showpieceController = ShowpieceController.new(remotes.ShopAction, remotes.PlayerDataSync, cameraController)
 local celebrationVFXController = CelebrationVFXController.new(cameraController)
 local matchSummaryController = MatchSummaryController.new(remotes.MatchState, remotes.LobbyAction, cameraController)
 local replayController = ReplayController.new(remotes.ReplayEvent, cameraController)
@@ -240,9 +243,9 @@ local function syncTrackedRigs()
 	local lobbyFolder = Workspace:FindFirstChild("LobbyDressingRoom")
 	local showpiecesFolder = if lobbyFolder then lobbyFolder:FindFirstChild("Showpieces") else nil
 	if showpiecesFolder then
-		for _, child in showpiecesFolder:GetChildren() do
-			if child:IsA("Model") and child:GetAttribute("IsShowpieceMannequin") == true then
-				ensureAnimator(child)
+		for _, desc in showpiecesFolder:GetDescendants() do
+			if desc:IsA("Model") and desc:GetAttribute("IsShowpieceMannequin") == true then
+				ensureAnimator(desc)
 			end
 		end
 	end
@@ -321,6 +324,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	replayController:update(clampedDt, timeNow)
 	cameraController:update(clampedDt, localPlayer.Character)
 	lockerRoomController:update(clampedDt)
+	showpieceController:update(clampedDt)
 	celebrationVFXController:update(clampedDt, timeNow)
 	lobbyAtmosphereController:update(clampedDt)
 	netSimulator:update(clampedDt, activeNetBall)

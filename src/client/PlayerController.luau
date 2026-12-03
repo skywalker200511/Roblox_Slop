@@ -213,6 +213,11 @@ function PlayerController:_isLockerOpen(): boolean
 	return (lp ~= nil) and (lp:GetAttribute("LockerRoomOpen") == true)
 end
 
+function PlayerController:_isShowpieceOpen(): boolean
+	local lp = Players.LocalPlayer
+	return (lp ~= nil) and (lp:GetAttribute("ShowpieceModalOpen") == true)
+end
+
 function PlayerController:_isPitchFrozen(): boolean
 	if self:_isLockerOpen() then
 		return true
@@ -923,7 +928,7 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 end
 
 function PlayerController:_tryJump(now: number)
-	if not self.Root or self:_isPitchFrozen() then
+	if not self.Root or self:_isPitchFrozen() or self:_isShowpieceOpen() then
 		return
 	end
 	local onGround = (self.JumpHeightOffset <= 0.05) and (math.abs(self.VerticalVel) < 0.5)
@@ -973,12 +978,12 @@ function PlayerController:_bindInputs()
 			self.HUD:toggleHelp()
 			return
 		elseif InputConfig.matchesInput("ToggleCamera", input) then
-			if not self:_isPitchFrozen() then
+			if not self:_isPitchFrozen() and not self:_isShowpieceOpen() then
 				self.CameraController:toggleViewMode()
 			end
 			return
 		elseif InputConfig.matchesInput("ToggleMouseLock", input) then
-			if not self:_isLockerOpen() then
+			if not self:_isLockerOpen() and not self:_isShowpieceOpen() then
 				self.CameraController:toggleMouseLock()
 			end
 			return
@@ -988,9 +993,9 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- Allow jumping in both the Lobby (when Locker Room is closed) and off-ball on the pitch
+		-- Allow jumping in both the Lobby (when modals are closed) and off-ball on the pitch
 		if InputConfig.matchesInput("Jump", input) then
-			if self.Root and self.Humanoid and self.State == "Free" then
+			if self.Root and self.Humanoid and self.State == "Free" and not self:_isShowpieceOpen() then
 				local now = os.clock()
 				if self:_isInLobby() then
 					self:_tryJump(now)
