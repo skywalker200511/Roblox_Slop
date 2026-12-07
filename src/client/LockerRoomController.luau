@@ -1,14 +1,15 @@
 --!strict
--- Unified Lobby Locker Room & Shop UI + Live 3D Orbit Preview Camera
--- Upgraded for Tasks 10–12 (Rich Colors, Multi-Stop Gradients & Arcade Patterns):
--- - Lobby-only top-right HUD strip showing glowing Coin balance & "LOCKER ROOM [L]" button
+-- Split Lobby Locker Room (Right Side [L]) & Dedicated Item Shop (Left Side [B])
+-- + Live 3D Orbit Preview Camera:
+-- - Right-side top-right Lobby bar: Coin balance + "LOCKER ROOM [L]" button
+--   -> Opens the pure Right-Side Locker Room drawer (owned/free items + 1–99 Jersey Number editor, NO Shop tab)
+-- - Left-side Lobby bar: vibrant "SHOP [B]" button cleanly positioned on the left hand side
+--   -> Opens the dedicated Left-Side Item Shop drawer with bespoke 60 FPS floating item logos beside every name
 -- - Live coin reward toast notification (works on both pitch and lobby on goals/assists/tackles/MVP)
--- - Right-side drawer with rich violet-indigo gradients, clipped diagonal stripe & halftone dot
---   patterns, vibrant per-tab accent colors, rarity-graded cards, and animated shimmer accents
--- - "MY LOCKER" (owned/free items + live 1–99 Jersey Number editor) & "SHOP" (locked items)
--- - 5 Category Tabs: LOOK, KIT, BOOTS, GEAR, CELEBS
+-- - 5 Category Tabs in both menus: LOOK, KIT, BOOTS, GEAR, CELEBS
 -- - Live Celebration Preview ("PREVIEW" / "REPLAY" button on every owned & locked celebration)
--- - Smooth 3D orbit preview camera with per-tab zoom presets, drag-to-rotate, and Front/Back toggle.
+-- - Smooth 3D orbit preview camera automatically framing the character on the open half of the screen
+--   (left viewport for Locker Room, right viewport for Shop) with drag-to-rotate and Front/Back toggle.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,6 +18,7 @@ local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local CosmeticsConfig = require(ReplicatedStorage.Shared.CosmeticsConfig)
+local CosmeticIconBuilder = require(script.Parent.CosmeticIconBuilder)
 local UIStyle = require(script.Parent.UIStyle)
 
 local LockerRoomController = {}
@@ -124,8 +126,22 @@ local CAMERA_PRESETS: { [string]: { Dist: number, FocusY: number, PitchDeg: numb
 	Celebrations = { Dist = 11.4, FocusY = 0.55, PitchDeg = -6 },
 }
 
-local DRAWER_WIDTH = 456
+local LOCKER_DRAWER_WIDTH = 456
+local SHOP_DRAWER_WIDTH = 496
 local PREVIEW_DURATION = 3.2
+
+type DrawerUI = {
+	Frame: Frame,
+	Stroke: UIStroke,
+	Glow: Frame,
+	ShimmerGrad: UIGradient,
+	CoinLabel: TextLabel,
+	TabButtons: { [string]: TextButton },
+	TabGradients: { [string]: UIGradient },
+	TabStrokes: { [string]: UIStroke },
+	ItemsScroll: ScrollingFrame,
+	StatusBar: TextLabel,
+}
 
 function LockerRoomController.new(
 	shopActionRemote: RemoteEvent,
@@ -141,7 +157,7 @@ function LockerRoomController.new(
 
 	self.IsOpen = false
 	self.WasMouseLocked = true
-	self.ActiveMode = "Locker" -- "Locker" | "Shop"
+	self.ActiveMode = "Locker" -- "Locker" (right drawer) | "Shop" (left drawer)
 	self.ActiveTab = "Appearance"
 
 	self.Coins = (self.LocalPlayer:GetAttribute("Coins") :: number?) or 0
@@ -167,11 +183,9 @@ function LockerRoomController.new(
 	self.PreviewingCelebrationId = nil :: string?
 	self.PreviewEndTime = 0
 
-	-- Animated gradient refs for subtle shimmer
-	self.HeaderShimmerGradient = nil :: UIGradient?
-	self.DrawerStroke = nil :: UIStroke?
-	self.DrawerGlow = nil :: Frame?
+	-- Animated gradient & floating shop logo refs
 	self.LegendaryGradients = {} :: { UIGradient }
+	self.FloatingIcons = {} :: { CosmeticIconBuilder.FloatingIconHandle }
 
 	self.ToastHideAt = 0
 	self.StatusHideAt = 0
@@ -231,6 +245,13 @@ function LockerRoomController:_isEquipped(item: CosmeticsConfig.CosmeticItem): b
 	return (self.Loadout :: any)[item.Slot] == item.Id
 end
 
+function LockerRoomController:_getActiveDrawerUI(): DrawerUI
+	if self.ActiveMode == "Shop" then
+		return self.ShopDrawerUI
+	end
+	return self.LockerDrawerUI
+end
+
 function LockerRoomController:startCelebrationPreview(item: CosmeticsConfig.CosmeticItem)
 	local char = self.LocalPlayer.Character
 	if not char or not char.Parent then
@@ -271,230 +292,49 @@ function LockerRoomController:stopCelebrationPreview(skipRebuild: boolean?)
 	end
 end
 
-function LockerRoomController:_buildUI()
-	local playerGui = self.LocalPlayer:WaitForChild("PlayerGui")
-	local existing = playerGui:FindFirstChild("LockerRoomGui")
-	if existing then
-		existing:Destroy()
-	end
-
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "LockerRoomGui"
-	gui.ResetOnSpawn = false
-	gui.IgnoreGuiInset = true
-	gui.DisplayOrder = 25
-	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	gui.Parent = playerGui
-
-	-- =========================================================================
-	-- 1. LOBBY TOP-RIGHT BAR (Glowing Coins + Colorful LOCKER ROOM [L] Button)
-	-- =========================================================================
-	local topBar = Instance.new("Frame")
-	topBar.Name = "LobbyTopBar"
-	topBar.Size = UDim2.new(0, 342, 0, 46)
-	topBar.Position = UDim2.new(1, -358, 0, 14)
-	topBar.BackgroundTransparency = 1
-	topBar.ZIndex = 4
-	topBar.Parent = gui
-
-	local coinPill = Instance.new("Frame")
-	coinPill.Name = "CoinPill"
-	coinPill.Size = UDim2.new(0, 144, 1, 0)
-	coinPill.Position = UDim2.new(0, 0, 0, 0)
-	coinPill.BackgroundColor3 = Color3.fromRGB(48, 32, 72)
-	coinPill.BackgroundTransparency = 0.04
-	coinPill.BorderSizePixel = 0
-	coinPill.ZIndex = 5
-	coinPill.Parent = topBar
-	UIStyle.addCorner(coinPill, 12)
-	UIStyle.addGradient(coinPill, Color3.fromRGB(68, 44, 96), Color3.fromRGB(32, 22, 56), 90)
-	UIStyle.addBorder(coinPill, P.Gold, 2.2)
-	UIStyle.addSoftGlow(coinPill, P.Gold, 12, 4, 0.80)
-	UIStyle.addSlopShadow(coinPill, 12, 3)
-	UIStyle.addTopGloss(coinPill, 12, 3)
-
-	local topCoinLabel = Instance.new("TextLabel")
-	topCoinLabel.Name = "CoinLabel"
-	topCoinLabel.Size = UDim2.fromScale(1, 1)
-	topCoinLabel.BackgroundTransparency = 1
-	topCoinLabel.Font = Enum.Font.GothamBlack
-	topCoinLabel.Text = "★ 0 COINS"
-	topCoinLabel.TextColor3 = P.Gold
-	topCoinLabel.TextSize = 14
-	topCoinLabel.ZIndex = 7
-	topCoinLabel.Parent = coinPill
-	UIStyle.addTextOutline(topCoinLabel, P.InkDark, 1.8)
-
-	local openBtn = Instance.new("TextButton")
-	openBtn.Name = "OpenLockerButton"
-	openBtn.Size = UDim2.new(0, 186, 1, 0)
-	openBtn.Position = UDim2.new(0, 154, 0, 0)
-	openBtn.BackgroundColor3 = P.Cyan
-	openBtn.BorderSizePixel = 0
-	openBtn.AutoButtonColor = true
-	openBtn.Font = Enum.Font.GothamBlack
-	openBtn.Text = "⚡ LOCKER ROOM [L]"
-	openBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	openBtn.TextSize = 13
-	openBtn.ZIndex = 5
-	openBtn.Parent = topBar
-	UIStyle.addCorner(openBtn, 12)
-	UIStyle.addTriGradient(openBtn, P.Pink, P.Purple, P.SkyBlue, 20)
-	UIStyle.addBorder(openBtn, Color3.fromRGB(224, 244, 255), 2.2)
-	UIStyle.addSoftGlow(openBtn, P.Pink, 12, 5, 0.78)
-	UIStyle.addSlopShadow(openBtn, 12, 3)
-	UIStyle.addTopGloss(openBtn, 12, 3)
-	UIStyle.addTextOutline(openBtn, P.InkDark, 1.8)
-
-	openBtn.MouseButton1Click:Connect(function()
-		self:toggle()
-	end)
-
-	-- =========================================================================
-	-- 2. FLOATING COIN TOAST (Vibrant Border + Soft Glow)
-	-- =========================================================================
-	local toastFrame = Instance.new("Frame")
-	toastFrame.Name = "CoinToast"
-	toastFrame.Size = UDim2.new(0, 276, 0, 38)
-	toastFrame.Position = UDim2.new(1, -292, 0, 68)
-	toastFrame.BackgroundColor3 = Color3.fromRGB(48, 30, 84)
-	toastFrame.BackgroundTransparency = 0.04
-	toastFrame.BorderSizePixel = 0
-	toastFrame.Rotation = -1.0
-	toastFrame.Visible = false
-	toastFrame.ZIndex = 8
-	toastFrame.Parent = gui
-	UIStyle.addCorner(toastFrame, 11)
-	UIStyle.addGradient(toastFrame, Color3.fromRGB(64, 38, 112), Color3.fromRGB(30, 20, 58), 90)
-	local toastStroke = UIStyle.addBorder(toastFrame, P.Gold, 2.2)
-	UIStyle.addSoftGlow(toastFrame, P.Gold, 11, 4, 0.78)
-	UIStyle.addSlopShadow(toastFrame, 11, 3)
-
-	local toastLabel = Instance.new("TextLabel")
-	toastLabel.Size = UDim2.new(1, -16, 1, 0)
-	toastLabel.Position = UDim2.new(0, 8, 0, 0)
-	toastLabel.BackgroundTransparency = 1
-	toastLabel.Font = Enum.Font.GothamBlack
-	toastLabel.Text = "+5 COINS  •  GOAL"
-	toastLabel.TextColor3 = P.Gold
-	toastLabel.TextSize = 13
-	toastLabel.TextTruncate = Enum.TextTruncate.AtEnd
-	toastLabel.ZIndex = 10
-	toastLabel.Parent = toastFrame
-	UIStyle.addTextOutline(toastLabel, P.InkDark, 1.6)
-
-	-- =========================================================================
-	-- 3. MAIN LOCKER ROOM / SHOP OVERLAY (Right Drawer + Left Orbit Controls)
-	-- =========================================================================
-	local overlay = Instance.new("Frame")
-	overlay.Name = "LockerOverlay"
-	overlay.Size = UDim2.fromScale(1, 1)
-	overlay.BackgroundTransparency = 1
-	overlay.Visible = false
-	overlay.Parent = gui
-
-	-- Bottom-left 3D Character Orbit Controls (Colorful Arcade Pill)
-	local orbitBar = Instance.new("Frame")
-	orbitBar.Name = "OrbitControls"
-	orbitBar.Size = UDim2.new(0, 356, 0, 48)
-	orbitBar.Position = UDim2.new(0, 24, 1, -68)
-	orbitBar.BackgroundColor3 = THEME.Bg
-	orbitBar.BackgroundTransparency = 0.06
-	orbitBar.BorderSizePixel = 0
-	orbitBar.ZIndex = 4
-	orbitBar.Parent = overlay
-	UIStyle.addCorner(orbitBar, 14)
-	UIStyle.addGradient(orbitBar, Color3.fromRGB(44, 28, 92), Color3.fromRGB(22, 16, 48), 90)
-	UIStyle.addBorder(orbitBar, P.Cyan, 2.2)
-	UIStyle.addSoftGlow(orbitBar, P.Purple, 14, 5, 0.80)
-	UIStyle.addSlopShadow(orbitBar, 14, 4)
-	UIStyle.addTopGloss(orbitBar, 14, 3)
-
-	local function makeOrbitBtn(text: string, xPos: number, width: number, cTop: Color3, cBot: Color3, border: Color3, onClick: () -> ())
-		local b = Instance.new("TextButton")
-		b.Size = UDim2.new(0, width, 0, 32)
-		b.Position = UDim2.new(0, xPos, 0.5, -16)
-		b.BackgroundColor3 = cTop
-		b.BorderSizePixel = 0
-		b.AutoButtonColor = true
-		b.Font = Enum.Font.GothamBlack
-		b.Text = text
-		b.TextColor3 = Color3.fromRGB(255, 255, 255)
-		b.TextSize = 12
-		b.ZIndex = 6
-		b.Parent = orbitBar
-		UIStyle.addCorner(b, 9)
-		UIStyle.addGradient(b, cTop, cBot, 90)
-		UIStyle.addBorder(b, border, 1.6)
-		UIStyle.addTextOutline(b, P.InkDark, 1.4)
-		b.MouseButton1Click:Connect(onClick)
-		return b
-	end
-
-	makeOrbitBtn("FRONT", 10, 74, P.SkyBlue, Color3.fromRGB(36, 98, 186), P.Cyan, function()
-		self.TargetOrbitYaw = math.rad(16)
-	end)
-	makeOrbitBtn("BACK", 90, 74, P.Pink, Color3.fromRGB(168, 42, 114), Color3.fromRGB(255, 186, 224), function()
-		self.TargetOrbitYaw = math.rad(166)
-	end)
-
-	local dragHint = Instance.new("TextLabel")
-	dragHint.Size = UDim2.new(1, -180, 1, 0)
-	dragHint.Position = UDim2.new(0, 174, 0, 0)
-	dragHint.BackgroundTransparency = 1
-	dragHint.Font = Enum.Font.GothamBlack
-	dragHint.TextXAlignment = Enum.TextXAlignment.Left
-	dragHint.Text = "DRAG ROTATE • SCROLL ZOOM"
-	dragHint.TextColor3 = P.Gold
-	dragHint.TextSize = 10
-	dragHint.ZIndex = 6
-	dragHint.Parent = orbitBar
-	UIStyle.addTextOutline(dragHint, P.InkDark, 1.2)
-
-	-- =========================================================================
-	-- RIGHT-SIDE UNIFIED LOCKER & SHOP DRAWER (Colors + Gradients + Patterns)
-	-- =========================================================================
+function LockerRoomController:_buildDrawerPanel(
+	overlay: Frame,
+	name: string,
+	titleText: string,
+	width: number,
+	pos: UDim2,
+	headerColors: { Color3 },
+	defaultBorder: Color3
+): DrawerUI
 	local drawer = Instance.new("Frame")
-	drawer.Name = "Drawer"
-	drawer.Size = UDim2.new(0, DRAWER_WIDTH, 1, -28)
-	drawer.Position = UDim2.new(1, -(DRAWER_WIDTH + 14), 0, 14)
+	drawer.Name = name
+	drawer.Size = UDim2.new(0, width, 1, -28)
+	drawer.Position = pos
 	drawer.BackgroundColor3 = THEME.Bg
 	drawer.BackgroundTransparency = 0.02
 	drawer.BorderSizePixel = 0
+	drawer.Visible = false
 	drawer.ZIndex = 4
 	drawer.Parent = overlay
 	UIStyle.addCorner(drawer, 18)
 	UIStyle.addTriGradient(drawer, THEME.BgTop, THEME.BgMid, THEME.BgBottom, 130)
-	local drawerStroke = UIStyle.addBorder(drawer, P.Cyan, 2.8)
+	local drawerStroke = UIStyle.addBorder(drawer, defaultBorder, 2.8)
 	local drawerGlow = UIStyle.addSoftGlow(drawer, P.Purple, 18, 7, 0.76)
 	UIStyle.addSlopShadow(drawer, 18, 6)
 
-	-- Background texture patterns clipped cleanly inside the Drawer (stripes + pop-art halftone dots)
 	UIStyle.addDiagonalStripes(drawer, 18, P.Purple, 0.91, 9, 26, 5)
-	UIStyle.addHalftoneDots(drawer, 18, P.Cyan, 0.90, 11, 14, 5, 5)
+	UIStyle.addHalftoneDots(drawer, 18, defaultBorder, 0.90, 11, 14, 5, 5)
 
-	-- Drawer Header (Vibrant Multi-Stop Gradient + Pattern + Animated Shimmer Accent)
+	-- Header
 	local header = Instance.new("Frame")
 	header.Name = "DrawerHeader"
 	header.Size = UDim2.new(1, -12, 0, 62)
 	header.Position = UDim2.new(0, 6, 0, 6)
-	header.BackgroundColor3 = Color3.fromRGB(68, 36, 132)
+	header.BackgroundColor3 = headerColors[1]
 	header.BorderSizePixel = 0
 	header.ZIndex = 7
 	header.Parent = drawer
 	UIStyle.addCorner(header, 14)
-	local headerGrad = UIStyle.addTriGradient(
-		header,
-		Color3.fromRGB(112, 46, 168),
-		Color3.fromRGB(64, 42, 144),
-		Color3.fromRGB(36, 92, 168),
-		20
-	)
-	UIStyle.addBorder(header, Color3.fromRGB(196, 158, 255), 1.8, 0.12)
+	UIStyle.addTriGradient(header, headerColors[1], headerColors[2], headerColors[3], 20)
+	UIStyle.addBorder(header, Color3.fromRGB(224, 198, 255), 1.8, 0.12)
 	UIStyle.addDiagonalStripes(header, 14, Color3.fromRGB(255, 255, 255), 0.90, 8, 16, 8)
 	UIStyle.addTopGloss(header, 14, 4)
 
-	-- Bottom rainbow shimmer strip along header bottom
 	local headerAccentLine = Instance.new("Frame")
 	headerAccentLine.Name = "HeaderRainbowBar"
 	headerAccentLine.Size = UDim2.new(1, -16, 0, 3)
@@ -514,12 +354,12 @@ function LockerRoomController:_buildUI()
 	shimmerGrad.Parent = headerAccentLine
 
 	local headerTitle = Instance.new("TextLabel")
-	headerTitle.Size = UDim2.new(0, 210, 1, 0)
+	headerTitle.Size = UDim2.new(0, 224, 1, 0)
 	headerTitle.Position = UDim2.new(0, 14, 0, -1)
 	headerTitle.BackgroundTransparency = 1
 	headerTitle.Font = Enum.Font.GothamBlack
 	headerTitle.TextXAlignment = Enum.TextXAlignment.Left
-	headerTitle.Text = "★ LOCKER ROOM"
+	headerTitle.Text = titleText
 	headerTitle.TextColor3 = P.Gold
 	headerTitle.TextSize = 21
 	headerTitle.Rotation = -0.8
@@ -565,62 +405,11 @@ function LockerRoomController:_buildUI()
 		self:close()
 	end)
 
-	-- Top Mode Switcher: MY LOCKER | SHOP (Vibrant Gradients + Crisp Borders)
-	local modeBar = Instance.new("Frame")
-	modeBar.Size = UDim2.new(1, -24, 0, 40)
-	modeBar.Position = UDim2.new(0, 12, 0, 76)
-	modeBar.BackgroundColor3 = THEME.PanelDark
-	modeBar.BorderSizePixel = 0
-	modeBar.ZIndex = 7
-	modeBar.Parent = drawer
-	UIStyle.addCorner(modeBar, 11)
-	UIStyle.addBorder(modeBar, P.Purple, 1.6, 0.15)
-
-	local lockerModeBtn = Instance.new("TextButton")
-	lockerModeBtn.Name = "ModeLocker"
-	lockerModeBtn.Size = UDim2.new(0.5, -5, 1, -6)
-	lockerModeBtn.Position = UDim2.new(0, 3, 0, 3)
-	lockerModeBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	lockerModeBtn.BorderSizePixel = 0
-	lockerModeBtn.Font = Enum.Font.GothamBlack
-	lockerModeBtn.Text = "MY LOCKER (EQUIP)"
-	lockerModeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	lockerModeBtn.TextSize = 12
-	lockerModeBtn.ZIndex = 8
-	lockerModeBtn.Parent = modeBar
-	UIStyle.addCorner(lockerModeBtn, 8)
-	local lockerModeGrad = UIStyle.addGradient(lockerModeBtn, P.Cyan, Color3.fromRGB(48, 114, 224), 90)
-	local lockerModeStroke = UIStyle.addBorder(lockerModeBtn, P.Cyan, 1.6)
-	UIStyle.addTextOutline(lockerModeBtn, P.InkDark, 1.4)
-
-	local shopModeBtn = Instance.new("TextButton")
-	shopModeBtn.Name = "ModeShop"
-	shopModeBtn.Size = UDim2.new(0.5, -5, 1, -6)
-	shopModeBtn.Position = UDim2.new(0.5, 2, 0, 3)
-	shopModeBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	shopModeBtn.BorderSizePixel = 0
-	shopModeBtn.Font = Enum.Font.GothamBlack
-	shopModeBtn.Text = "★ SHOP (BUY)"
-	shopModeBtn.TextColor3 = THEME.Muted
-	shopModeBtn.TextSize = 12
-	shopModeBtn.ZIndex = 8
-	shopModeBtn.Parent = modeBar
-	UIStyle.addCorner(shopModeBtn, 8)
-	local shopModeGrad = UIStyle.addGradient(shopModeBtn, THEME.PanelDark, THEME.PanelDark, 90)
-	local shopModeStroke = UIStyle.addBorder(shopModeBtn, THEME.PanelDark, 1.6, 0.5)
-	UIStyle.addTextOutline(shopModeBtn, P.InkDark, 1.4)
-
-	lockerModeBtn.MouseButton1Click:Connect(function()
-		self:_setMode("Locker")
-	end)
-	shopModeBtn.MouseButton1Click:Connect(function()
-		self:_setMode("Shop")
-	end)
-
-	-- 5 Category Sub-Tabs (Per-Tab Vibrant Accent Colors & Gradients)
+	-- 5 Category Sub-Tabs right beneath header (no Mode Switcher bar!)
 	local tabBar = Instance.new("Frame")
-	tabBar.Size = UDim2.new(1, -24, 0, 34)
-	tabBar.Position = UDim2.new(0, 12, 0, 124)
+	tabBar.Name = "TabBar"
+	tabBar.Size = UDim2.new(1, -24, 0, 36)
+	tabBar.Position = UDim2.new(0, 12, 0, 78)
 	tabBar.BackgroundTransparency = 1
 	tabBar.ZIndex = 7
 	tabBar.Parent = drawer
@@ -633,7 +422,7 @@ function LockerRoomController:_buildUI()
 	local tabButtons: { [string]: TextButton } = {}
 	local tabGradients: { [string]: UIGradient } = {}
 	local tabStrokes: { [string]: UIStroke } = {}
-	local tabWidth = math.floor((DRAWER_WIDTH - 24 - 20) / #TABS)
+	local tabWidth = math.floor((width - 24 - 20) / #TABS)
 	for _, tab in TABS do
 		local tb = Instance.new("TextButton")
 		tb.Name = "Tab_" .. tab.Id
@@ -662,12 +451,12 @@ function LockerRoomController:_buildUI()
 	-- Scrollable Content Container
 	local scroll = Instance.new("ScrollingFrame")
 	scroll.Name = "ItemsScroll"
-	scroll.Size = UDim2.new(1, -20, 1, -204)
-	scroll.Position = UDim2.new(0, 10, 0, 166)
+	scroll.Size = UDim2.new(1, -20, 1, -162)
+	scroll.Position = UDim2.new(0, 10, 0, 122)
 	scroll.BackgroundTransparency = 1
 	scroll.BorderSizePixel = 0
 	scroll.ScrollBarThickness = 6
-	scroll.ScrollBarImageColor3 = P.Cyan
+	scroll.ScrollBarImageColor3 = defaultBorder
 	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 	scroll.ZIndex = 7
@@ -685,7 +474,7 @@ function LockerRoomController:_buildUI()
 	scrollLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	scrollLayout.Parent = scroll
 
-	-- Bottom Status Bar (Vibrant Bordered Strip)
+	-- Bottom Status Bar
 	local statusBar = Instance.new("TextLabel")
 	statusBar.Name = "StatusBar"
 	statusBar.Size = UDim2.new(1, -24, 0, 28)
@@ -703,40 +492,317 @@ function LockerRoomController:_buildUI()
 	UIStyle.addBorder(statusBar, P.Purple, 1.4, 0.20)
 	UIStyle.addTextOutline(statusBar, P.InkDark, 1.2)
 
-	local _ = headerGrad
+	return {
+		Frame = drawer,
+		Stroke = drawerStroke,
+		Glow = drawerGlow,
+		ShimmerGrad = shimmerGrad,
+		CoinLabel = drawerCoinPill,
+		TabButtons = tabButtons,
+		TabGradients = tabGradients,
+		TabStrokes = tabStrokes,
+		ItemsScroll = scroll,
+		StatusBar = statusBar,
+	}
+end
+
+function LockerRoomController:_buildUI()
+	local playerGui = self.LocalPlayer:WaitForChild("PlayerGui")
+	local existing = playerGui:FindFirstChild("LockerRoomGui")
+	if existing then
+		existing:Destroy()
+	end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "LockerRoomGui"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 25
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = playerGui
+
+	-- =========================================================================
+	-- 1A. LOBBY TOP-RIGHT BAR (Coins + LOCKER ROOM [L] button, hidden on pitch)
+	-- =========================================================================
+	local topBar = Instance.new("Frame")
+	topBar.Name = "LobbyTopBar"
+	topBar.Size = UDim2.new(0, 342, 0, 46)
+	topBar.Position = UDim2.new(1, -358, 0, 14)
+	topBar.BackgroundTransparency = 1
+	topBar.ZIndex = 4
+	topBar.Parent = gui
+
+	local coinPill = Instance.new("Frame")
+	coinPill.Name = "CoinPill"
+	coinPill.Size = UDim2.new(0, 144, 1, 0)
+	coinPill.Position = UDim2.new(0, 0, 0, 0)
+	coinPill.BackgroundColor3 = Color3.fromRGB(48, 32, 72)
+	coinPill.BackgroundTransparency = 0.04
+	coinPill.BorderSizePixel = 0
+	coinPill.ZIndex = 5
+	coinPill.Parent = topBar
+	UIStyle.addCorner(coinPill, 12)
+	UIStyle.addGradient(coinPill, Color3.fromRGB(68, 44, 96), Color3.fromRGB(32, 22, 56), 90)
+	UIStyle.addBorder(coinPill, P.Gold, 2.2)
+	UIStyle.addSoftGlow(coinPill, P.Gold, 12, 4, 0.80)
+	UIStyle.addSlopShadow(coinPill, 12, 3)
+	UIStyle.addTopGloss(coinPill, 12, 3)
+
+	local topCoinLabel = Instance.new("TextLabel")
+	topCoinLabel.Name = "CoinLabel"
+	topCoinLabel.Size = UDim2.fromScale(1, 1)
+	topCoinLabel.BackgroundTransparency = 1
+	topCoinLabel.Font = Enum.Font.GothamBlack
+	topCoinLabel.Text = "★ 0 COINS"
+	topCoinLabel.TextColor3 = P.Gold
+	topCoinLabel.TextSize = 14
+	topCoinLabel.ZIndex = 7
+	topCoinLabel.Parent = coinPill
+	UIStyle.addTextOutline(topCoinLabel, P.InkDark, 1.8)
+
+	local openLockerBtn = Instance.new("TextButton")
+	openLockerBtn.Name = "OpenLockerButton"
+	openLockerBtn.Size = UDim2.new(0, 186, 1, 0)
+	openLockerBtn.Position = UDim2.new(0, 154, 0, 0)
+	openLockerBtn.BackgroundColor3 = P.Cyan
+	openLockerBtn.BorderSizePixel = 0
+	openLockerBtn.AutoButtonColor = true
+	openLockerBtn.Font = Enum.Font.GothamBlack
+	openLockerBtn.Text = "⚡ LOCKER ROOM [L]"
+	openLockerBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	openLockerBtn.TextSize = 13
+	openLockerBtn.ZIndex = 5
+	openLockerBtn.Parent = topBar
+	UIStyle.addCorner(openLockerBtn, 12)
+	UIStyle.addTriGradient(openLockerBtn, P.Pink, P.Purple, P.SkyBlue, 20)
+	UIStyle.addBorder(openLockerBtn, Color3.fromRGB(224, 244, 255), 2.2)
+	UIStyle.addSoftGlow(openLockerBtn, P.Pink, 12, 5, 0.78)
+	UIStyle.addSlopShadow(openLockerBtn, 12, 3)
+	UIStyle.addTopGloss(openLockerBtn, 12, 3)
+	UIStyle.addTextOutline(openLockerBtn, P.InkDark, 1.8)
+
+	openLockerBtn.MouseButton1Click:Connect(function()
+		self:toggle("Locker")
+	end)
+
+	-- =========================================================================
+	-- 1B. LOBBY LEFT-HAND SIDE SHOP BUTTON (Above Controls [H], clear of Chat)
+	-- =========================================================================
+	local shopBar = Instance.new("Frame")
+	shopBar.Name = "LobbyLeftShopBar"
+	shopBar.AnchorPoint = Vector2.new(0, 0.5)
+	shopBar.Size = UDim2.new(0, 182, 0, 46)
+	shopBar.Position = UDim2.new(0, 14, 0.52, -52)
+	shopBar.BackgroundTransparency = 1
+	shopBar.ZIndex = 4
+	shopBar.Parent = gui
+
+	local openShopBtn = Instance.new("TextButton")
+	openShopBtn.Name = "OpenShopButton"
+	openShopBtn.Size = UDim2.fromScale(1, 1)
+	openShopBtn.Position = UDim2.fromScale(0, 0)
+	openShopBtn.BackgroundColor3 = P.Gold
+	openShopBtn.BorderSizePixel = 0
+	openShopBtn.AutoButtonColor = true
+	openShopBtn.Font = Enum.Font.GothamBlack
+	openShopBtn.Text = "★  ITEM SHOP  [B]"
+	openShopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	openShopBtn.TextSize = 14
+	openShopBtn.ZIndex = 5
+	openShopBtn.Parent = shopBar
+	UIStyle.addCorner(openShopBtn, 12)
+	UIStyle.addTriGradient(openShopBtn, P.Gold, P.Orange, P.Pink, 18)
+	UIStyle.addBorder(openShopBtn, Color3.fromRGB(255, 246, 198), 2.2)
+	UIStyle.addSoftGlow(openShopBtn, P.Gold, 12, 5, 0.76)
+	UIStyle.addSlopShadow(openShopBtn, 12, 3)
+	UIStyle.addTopGloss(openShopBtn, 12, 3)
+	UIStyle.addTextOutline(openShopBtn, P.InkDark, 1.8)
+
+	openShopBtn.MouseButton1Click:Connect(function()
+		self:toggle("Shop")
+	end)
+
+	-- =========================================================================
+	-- 2. FLOATING COIN TOAST (visible on pitch & lobby when earning/spending)
+	-- =========================================================================
+	local toastFrame = Instance.new("Frame")
+	toastFrame.Name = "CoinToast"
+	toastFrame.Size = UDim2.new(0, 276, 0, 38)
+	toastFrame.Position = UDim2.new(1, -292, 0, 68)
+	toastFrame.BackgroundColor3 = Color3.fromRGB(48, 30, 84)
+	toastFrame.BackgroundTransparency = 0.04
+	toastFrame.BorderSizePixel = 0
+	toastFrame.Rotation = -1.0
+	toastFrame.Visible = false
+	toastFrame.ZIndex = 8
+	toastFrame.Parent = gui
+	UIStyle.addCorner(toastFrame, 11)
+	UIStyle.addGradient(toastFrame, Color3.fromRGB(64, 38, 112), Color3.fromRGB(30, 20, 58), 90)
+	local toastStroke = UIStyle.addBorder(toastFrame, P.Gold, 2.2)
+	UIStyle.addSoftGlow(toastFrame, P.Gold, 11, 4, 0.78)
+	UIStyle.addSlopShadow(toastFrame, 11, 3)
+
+	local toastLabel = Instance.new("TextLabel")
+	toastLabel.Size = UDim2.new(1, -16, 1, 0)
+	toastLabel.Position = UDim2.new(0, 8, 0, 0)
+	toastLabel.BackgroundTransparency = 1
+	toastLabel.Font = Enum.Font.GothamBlack
+	toastLabel.Text = "+5 COINS  •  GOAL"
+	toastLabel.TextColor3 = P.Gold
+	toastLabel.TextSize = 13
+	toastLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	toastLabel.ZIndex = 10
+	toastLabel.Parent = toastFrame
+	UIStyle.addTextOutline(toastLabel, P.InkDark, 1.6)
+
+	-- =========================================================================
+	-- 3. MAIN OVERLAY (Right Locker Drawer, Left Shop Drawer + Orbit Controls)
+	-- =========================================================================
+	local overlay = Instance.new("Frame")
+	overlay.Name = "LockerOverlay"
+	overlay.Size = UDim2.fromScale(1, 1)
+	overlay.BackgroundTransparency = 1
+	overlay.Visible = false
+	overlay.Parent = gui
+
+	-- 3D Character Orbit Controls (bottom-left for Locker, bottom-right for Shop)
+	local orbitBar = Instance.new("Frame")
+	orbitBar.Name = "OrbitControls"
+	orbitBar.Size = UDim2.new(0, 356, 0, 48)
+	orbitBar.Position = UDim2.new(0, 24, 1, -68)
+	orbitBar.BackgroundColor3 = THEME.Bg
+	orbitBar.BackgroundTransparency = 0.06
+	orbitBar.BorderSizePixel = 0
+	orbitBar.ZIndex = 4
+	orbitBar.Parent = overlay
+	UIStyle.addCorner(orbitBar, 14)
+	UIStyle.addGradient(orbitBar, Color3.fromRGB(44, 28, 92), Color3.fromRGB(22, 16, 48), 90)
+	UIStyle.addBorder(orbitBar, P.Cyan, 2.2)
+	UIStyle.addSoftGlow(orbitBar, P.Purple, 14, 5, 0.80)
+	UIStyle.addSlopShadow(orbitBar, 14, 4)
+	UIStyle.addTopGloss(orbitBar, 14, 3)
+
+	local function makeOrbitBtn(
+		text: string,
+		xPos: number,
+		width: number,
+		cTop: Color3,
+		cBot: Color3,
+		border: Color3,
+		onClick: () -> ()
+	)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(0, width, 0, 32)
+		b.Position = UDim2.new(0, xPos, 0.5, -16)
+		b.BackgroundColor3 = cTop
+		b.BorderSizePixel = 0
+		b.AutoButtonColor = true
+		b.Font = Enum.Font.GothamBlack
+		b.Text = text
+		b.TextColor3 = Color3.fromRGB(255, 255, 255)
+		b.TextSize = 12
+		b.ZIndex = 6
+		b.Parent = orbitBar
+		UIStyle.addCorner(b, 9)
+		UIStyle.addGradient(b, cTop, cBot, 90)
+		UIStyle.addBorder(b, border, 1.6)
+		UIStyle.addTextOutline(b, P.InkDark, 1.4)
+		b.MouseButton1Click:Connect(onClick)
+		return b
+	end
+
+	makeOrbitBtn("FRONT", 10, 74, P.SkyBlue, Color3.fromRGB(36, 98, 186), P.Cyan, function()
+		self.TargetOrbitYaw = math.rad(16)
+	end)
+	makeOrbitBtn("BACK", 90, 74, P.Pink, Color3.fromRGB(168, 42, 114), Color3.fromRGB(255, 186, 224), function()
+		self.TargetOrbitYaw = math.rad(166)
+	end)
+
+	local dragHint = Instance.new("TextLabel")
+	dragHint.Size = UDim2.new(1, -180, 1, 0)
+	dragHint.Position = UDim2.new(0, 174, 0, 0)
+	dragHint.BackgroundTransparency = 1
+	dragHint.Font = Enum.Font.GothamBlack
+	dragHint.TextXAlignment = Enum.TextXAlignment.Left
+	dragHint.Text = "DRAG ROTATE • SCROLL ZOOM"
+	dragHint.TextColor3 = P.Gold
+	dragHint.TextSize = 10
+	dragHint.ZIndex = 6
+	dragHint.Parent = orbitBar
+	UIStyle.addTextOutline(dragHint, P.InkDark, 1.2)
+
+	-- Dedicated Right-Side Locker Room Drawer (NO Shop tab)
+	local lockerDrawerUI = self:_buildDrawerPanel(
+		overlay,
+		"LockerDrawer",
+		"⚡ LOCKER ROOM",
+		LOCKER_DRAWER_WIDTH,
+		UDim2.new(1, -(LOCKER_DRAWER_WIDTH + 14), 0, 14),
+		{
+			Color3.fromRGB(112, 46, 168),
+			Color3.fromRGB(64, 42, 144),
+			Color3.fromRGB(36, 92, 168),
+		},
+		P.Cyan
+	)
+
+	-- Dedicated Left-Side Item Shop Drawer (with floating item logos)
+	local shopDrawerUI = self:_buildDrawerPanel(
+		overlay,
+		"ShopDrawer",
+		"★ ITEM SHOP",
+		SHOP_DRAWER_WIDTH,
+		UDim2.new(0, 14, 0, 14),
+		{
+			Color3.fromRGB(184, 86, 28),
+			Color3.fromRGB(132, 38, 108),
+			Color3.fromRGB(62, 34, 134),
+		},
+		P.Gold
+	)
+
 	self.Gui = gui
 	self.LobbyTopBar = topBar
+	self.LobbyShopBar = shopBar
 	self.TopCoinLabel = topCoinLabel
-	self.DrawerCoinLabel = drawerCoinPill
 	self.ToastFrame = toastFrame
 	self.ToastStroke = toastStroke
 	self.ToastLabel = toastLabel
 	self.Overlay = overlay
-	self.Drawer = drawer
-	self.DrawerStroke = drawerStroke
-	self.DrawerGlow = drawerGlow
-	self.HeaderShimmerGradient = shimmerGrad
-	self.LockerModeBtn = lockerModeBtn
-	self.LockerModeGrad = lockerModeGrad
-	self.LockerModeStroke = lockerModeStroke
-	self.ShopModeBtn = shopModeBtn
-	self.ShopModeGrad = shopModeGrad
-	self.ShopModeStroke = shopModeStroke
-	self.TabButtons = tabButtons
-	self.TabGradients = tabGradients
-	self.TabStrokes = tabStrokes
-	self.ItemsScroll = scroll
-	self.StatusBar = statusBar
+	self.OrbitBar = orbitBar
+	self.LockerDrawerUI = lockerDrawerUI
+	self.ShopDrawerUI = shopDrawerUI
 
-	self:_updateModeAndTabStyles()
+	self:_updateTabStyles()
 	self:_updateCoinLabels()
+end
+
+function LockerRoomController:_isPointInOpenViewport(screenX: number): boolean
+	local drawer = self:_getActiveDrawerUI().Frame
+	local drawerPos = drawer.AbsolutePosition
+	local drawerSize = drawer.AbsoluteSize
+	if self.ActiveMode == "Shop" then
+		-- Shop drawer is on the left -> 3D preview viewport is on the right
+		return screenX > (drawerPos.X + drawerSize.X + 8)
+	end
+	-- Locker drawer is on the right -> 3D preview viewport is on the left
+	return screenX < (drawerPos.X - 8)
 end
 
 function LockerRoomController:_bindInputs()
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		if input.KeyCode == Enum.KeyCode.L and not gameProcessed then
+		if gameProcessed then
+			return
+		end
+
+		if input.KeyCode == Enum.KeyCode.L then
 			if self:_isInLobby() and self.LocalPlayer:GetAttribute("ShowpieceModalOpen") ~= true then
-				self:toggle()
+				self:toggle("Locker")
+			end
+			return
+		elseif input.KeyCode == Enum.KeyCode.B then
+			if self:_isInLobby() and self.LocalPlayer:GetAttribute("ShowpieceModalOpen") ~= true then
+				self:toggle("Shop")
 			end
 			return
 		end
@@ -751,12 +817,11 @@ function LockerRoomController:_bindInputs()
 		end
 
 		if
-			not gameProcessed
-			and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.MouseButton2)
+			input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.MouseButton2
 		then
 			local pos = input.Position
-			local drawerPos = self.Drawer.AbsolutePosition
-			if pos.X < (drawerPos.X - 8) then
+			if self:_isPointInOpenViewport(pos.X) then
 				self.IsDraggingViewport = true
 				self.LastDragX = pos.X
 			end
@@ -774,8 +839,7 @@ function LockerRoomController:_bindInputs()
 			self.TargetOrbitYaw -= dx * 0.010
 		elseif input.UserInputType == Enum.UserInputType.MouseWheel and not gameProcessed then
 			local pos = UserInputService:GetMouseLocation()
-			local drawerPos = self.Drawer.AbsolutePosition
-			if pos.X < (drawerPos.X - 8) then
+			if self:_isPointInOpenViewport(pos.X) then
 				self.ZoomOffset = math.clamp(self.ZoomOffset - input.Position.Z * 0.65, -1.6, 2.6)
 			end
 		end
@@ -794,7 +858,8 @@ end
 function LockerRoomController:_updateCoinLabels()
 	local txt = string.format("★ %d COINS", self.Coins)
 	self.TopCoinLabel.Text = txt
-	self.DrawerCoinLabel.Text = txt
+	self.LockerDrawerUI.CoinLabel.Text = txt
+	self.ShopDrawerUI.CoinLabel.Text = txt
 end
 
 function LockerRoomController:showCoinToast(delta: number, reason: string)
@@ -810,51 +875,20 @@ function LockerRoomController:showCoinToast(delta: number, reason: string)
 end
 
 function LockerRoomController:_setStatus(text: string, color: Color3?)
-	self.StatusBar.Text = text
-	self.StatusBar.TextColor3 = color or THEME.Text
+	local col = color or THEME.Text
+	self.LockerDrawerUI.StatusBar.Text = text
+	self.LockerDrawerUI.StatusBar.TextColor3 = col
+	self.ShopDrawerUI.StatusBar.Text = text
+	self.ShopDrawerUI.StatusBar.TextColor3 = col
 	self.StatusHideAt = os.clock() + 2.6
 end
 
-function LockerRoomController:_updateModeAndTabStyles()
-	if self.ActiveMode == "Locker" then
-		self.LockerModeGrad.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, P.Cyan),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(48, 114, 224)),
-		})
-		self.LockerModeStroke.Color = Color3.fromRGB(192, 244, 255)
-		self.LockerModeStroke.Transparency = 0.05
-		self.LockerModeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-
-		self.ShopModeGrad.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, THEME.Panel),
-			ColorSequenceKeypoint.new(1, THEME.PanelDark),
-		})
-		self.ShopModeStroke.Color = P.Purple
-		self.ShopModeStroke.Transparency = 0.55
-		self.ShopModeBtn.TextColor3 = THEME.Muted
-	else
-		self.ShopModeGrad.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, P.Gold),
-			ColorSequenceKeypoint.new(1, P.Orange),
-		})
-		self.ShopModeStroke.Color = Color3.fromRGB(255, 244, 186)
-		self.ShopModeStroke.Transparency = 0.05
-		self.ShopModeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-
-		self.LockerModeGrad.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, THEME.Panel),
-			ColorSequenceKeypoint.new(1, THEME.PanelDark),
-		})
-		self.LockerModeStroke.Color = P.Purple
-		self.LockerModeStroke.Transparency = 0.55
-		self.LockerModeBtn.TextColor3 = THEME.Muted
-	end
-
+function LockerRoomController:_applyTabStylesToDrawer(drawerUI: DrawerUI)
 	local activeTabAccent = P.Cyan
-	for id, btn in self.TabButtons do
+	for id, btn in drawerUI.TabButtons do
 		local meta = TAB_META[id] or { Accent = P.Cyan, Dark = Color3.fromRGB(36, 98, 186) }
-		local grad = self.TabGradients[id]
-		local stroke = self.TabStrokes[id]
+		local grad = drawerUI.TabGradients[id]
+		local stroke = drawerUI.TabStrokes[id]
 		if id == self.ActiveTab then
 			activeTabAccent = meta.Accent
 			grad.Color = ColorSequence.new({
@@ -875,26 +909,17 @@ function LockerRoomController:_updateModeAndTabStyles()
 		end
 	end
 
-	-- Tint drawer outer border & glow smoothly to the active tab's color
-	if self.DrawerStroke then
-		self.DrawerStroke.Color = activeTabAccent
-	end
-	if self.DrawerGlow then
-		self.DrawerGlow.BackgroundColor3 = activeTabAccent
-		local gs = self.DrawerGlow:FindFirstChildOfClass("UIStroke")
-		if gs then
-			gs.Color = activeTabAccent
-		end
+	drawerUI.Stroke.Color = activeTabAccent
+	drawerUI.Glow.BackgroundColor3 = activeTabAccent
+	local gs = drawerUI.Glow:FindFirstChildOfClass("UIStroke")
+	if gs then
+		gs.Color = activeTabAccent
 	end
 end
 
-function LockerRoomController:_setMode(mode: string)
-	if self.ActiveMode == mode then
-		return
-	end
-	self.ActiveMode = mode
-	self:_updateModeAndTabStyles()
-	self:_rebuildItemList()
+function LockerRoomController:_updateTabStyles()
+	self:_applyTabStylesToDrawer(self.LockerDrawerUI)
+	self:_applyTabStylesToDrawer(self.ShopDrawerUI)
 end
 
 function LockerRoomController:_setTab(tabId: string)
@@ -904,20 +929,21 @@ function LockerRoomController:_setTab(tabId: string)
 	self.ActiveTab = tabId
 	self.ZoomOffset = 0
 	self.LocalPlayer:SetAttribute("LockerPreviewTab", tabId)
-	self:_updateModeAndTabStyles()
+	self:_updateTabStyles()
 	self:_rebuildItemList()
 end
 
-function LockerRoomController:_clearScrollItems()
+function LockerRoomController:_clearScrollItems(scroll: ScrollingFrame)
 	table.clear(self.LegendaryGradients)
-	for _, child in self.ItemsScroll:GetChildren() do
+	table.clear(self.FloatingIcons)
+	for _, child in scroll:GetChildren() do
 		if not child:IsA("UIListLayout") and not child:IsA("UIPadding") then
 			child:Destroy()
 		end
 	end
 end
 
-function LockerRoomController:_addSectionHeader(title: string, order: number)
+function LockerRoomController:_addSectionHeader(scroll: ScrollingFrame, title: string, order: number)
 	local meta = TAB_META[self.ActiveTab] or { Accent = P.Cyan, Dark = P.Purple }
 
 	local bar = Instance.new("Frame")
@@ -928,7 +954,7 @@ function LockerRoomController:_addSectionHeader(title: string, order: number)
 	bar.BorderSizePixel = 0
 	bar.LayoutOrder = order
 	bar.ZIndex = 8
-	bar.Parent = self.ItemsScroll
+	bar.Parent = scroll
 	UIStyle.addCorner(bar, 7)
 	UIStyle.addGradient(bar, meta.Dark:Lerp(THEME.Panel, 0.45), THEME.PanelDark, 0)
 	UIStyle.addBorder(bar, meta.Accent, 1.2, 0.45)
@@ -957,7 +983,7 @@ function LockerRoomController:_addSectionHeader(title: string, order: number)
 	UIStyle.addTextOutline(lbl, P.InkDark, 1.2)
 end
 
-function LockerRoomController:_addJerseyNumberEditor(order: number)
+function LockerRoomController:_addJerseyNumberEditor(scroll: ScrollingFrame, order: number)
 	local card = Instance.new("Frame")
 	card.Name = "JerseyNumberCard"
 	card.Size = UDim2.new(1, 0, 0, 62)
@@ -965,7 +991,7 @@ function LockerRoomController:_addJerseyNumberEditor(order: number)
 	card.BorderSizePixel = 0
 	card.LayoutOrder = order
 	card.ZIndex = 8
-	card.Parent = self.ItemsScroll
+	card.Parent = scroll
 	UIStyle.addCorner(card, 11)
 	UIStyle.addGradient(card, Color3.fromRGB(84, 34, 114), Color3.fromRGB(40, 22, 74), 100)
 	UIStyle.addBorder(card, P.Pink, 2.0)
@@ -1097,7 +1123,12 @@ function LockerRoomController:_addJerseyNumberEditor(order: number)
 	end)
 end
 
-function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, order: number)
+function LockerRoomController:_addItemCard(
+	scroll: ScrollingFrame,
+	item: CosmeticsConfig.CosmeticItem,
+	order: number,
+	isShopCard: boolean
+)
 	local rStyle = RARITY_STYLE[item.Rarity] or RARITY_STYLE.Free
 	local rarityCol = rStyle.Accent
 	local owned = self:_isOwned(item.Id)
@@ -1107,17 +1138,17 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 	local isPreviewing = isCelebration and (self.PreviewingCelebrationId == item.Id)
 	local isLegendary = (item.Rarity == "Legendary")
 
+	local cardHeight = if isShopCard then 72 else 60
 	local card = Instance.new("Frame")
 	card.Name = "Item_" .. item.Id
-	card.Size = UDim2.new(1, 0, 0, 60)
+	card.Size = UDim2.new(1, 0, 0, cardHeight)
 	card.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 	card.BorderSizePixel = 0
 	card.LayoutOrder = order
 	card.ZIndex = 8
-	card.Parent = self.ItemsScroll
+	card.Parent = scroll
 	UIStyle.addCorner(card, 11)
 
-	-- Rich per-rarity & equipped card gradients
 	if equipped then
 		UIStyle.addGradient(card, THEME.EquippedTop, THEME.EquippedBottom, 100)
 	elseif isLegendary then
@@ -1142,7 +1173,6 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 	local strokeTrans = if (equipped or isPreviewing or isLegendary) then 0.04 else 0.35
 	UIStyle.addBorder(card, strokeCol, strokeThick, strokeTrans)
 
-	-- Card interior texture patterns (stripes on Legendary/Epic/Equipped, speed accents on Rare/Common/Free)
 	if isLegendary then
 		UIStyle.addDiagonalStripes(card, 11, P.Gold, 0.84, 7, 14, 8)
 		UIStyle.addTopGloss(card, 11, 3)
@@ -1154,7 +1184,7 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 		UIStyle.addSpeedAccents(card, 11, rarityCol, rStyle.PatternAlpha, 8)
 	end
 
-	-- Left rarity vertical bar with gradient glow
+	-- Left rarity vertical bar
 	local strip = Instance.new("Frame")
 	strip.Size = UDim2.new(0, 7, 1, -12)
 	strip.Position = UDim2.new(0, 6, 0, 6)
@@ -1165,8 +1195,15 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 	UIStyle.addCorner(strip, 4)
 	UIStyle.addGradient(strip, Color3.fromRGB(255, 255, 255), rarityCol, 90)
 
+	-- Visual preview beside the item name:
+	-- Shop cards ALWAYS get a bespoke 60 FPS floating visual logo of the item;
+	-- Locker cards keep the clean color swatch for color items.
 	local textLeft = 20
-	if item.Color then
+	if isShopCard then
+		local iconHandle = CosmeticIconBuilder.createIcon(card, item, rarityCol, order * 0.65)
+		table.insert(self.FloatingIcons, iconHandle)
+		textLeft = 78
+	elseif item.Color then
 		local swatch = Instance.new("Frame")
 		swatch.Size = UDim2.new(0, 30, 0, 30)
 		swatch.Position = UDim2.new(0, 20, 0.5, -15)
@@ -1180,10 +1217,12 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 	end
 
 	local rightReserved = if isCelebration then 182 else 110
+	local nameTopY = if isShopCard then 13 else 8
+	local metaTopY = if isShopCard then 38 else 32
 
 	local nameLbl = Instance.new("TextLabel")
 	nameLbl.Size = UDim2.new(1, -(textLeft + rightReserved), 0, 22)
-	nameLbl.Position = UDim2.new(0, textLeft, 0, 8)
+	nameLbl.Position = UDim2.new(0, textLeft, 0, nameTopY)
 	nameLbl.BackgroundTransparency = 1
 	nameLbl.Font = Enum.Font.GothamBlack
 	nameLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -1197,7 +1236,7 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 
 	local metaLbl = Instance.new("TextLabel")
 	metaLbl.Size = UDim2.new(1, -(textLeft + rightReserved), 0, 18)
-	metaLbl.Position = UDim2.new(0, textLeft, 0, 32)
+	metaLbl.Position = UDim2.new(0, textLeft, 0, metaTopY)
 	metaLbl.BackgroundTransparency = 1
 	metaLbl.Font = Enum.Font.GothamBold
 	metaLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -1310,13 +1349,15 @@ function LockerRoomController:_addItemCard(item: CosmeticsConfig.CosmeticItem, o
 end
 
 function LockerRoomController:_rebuildItemList()
-	self:_clearScrollItems()
+	local isShopMode = (self.ActiveMode == "Shop")
+	local scroll = self:_getActiveDrawerUI().ItemsScroll
+	self:_clearScrollItems(scroll)
 	local order = 1
 
-	if self.ActiveTab == "Kit" and self.ActiveMode == "Locker" then
-		self:_addSectionHeader("JERSEY NUMBER", order)
+	if self.ActiveTab == "Kit" and not isShopMode then
+		self:_addSectionHeader(scroll, "JERSEY NUMBER", order)
 		order += 1
-		self:_addJerseyNumberEditor(order)
+		self:_addJerseyNumberEditor(scroll, order)
 		order += 1
 	end
 
@@ -1328,7 +1369,7 @@ function LockerRoomController:_rebuildItemList()
 		for _, item in CosmeticsConfig.Items do
 			if item.Slot == sDef.Slot then
 				local owned = self:_isOwned(item.Id)
-				if (self.ActiveMode == "Locker" and owned) or (self.ActiveMode == "Shop" and not owned) then
+				if (not isShopMode and owned) or (isShopMode and not owned) then
 					table.insert(matching, item)
 				end
 			end
@@ -1342,29 +1383,30 @@ function LockerRoomController:_rebuildItemList()
 				return a.Name < b.Name
 			end)
 
-			self:_addSectionHeader(sDef.Title, order)
+			self:_addSectionHeader(scroll, sDef.Title, order)
 			order += 1
 			for _, item in matching do
-				self:_addItemCard(item, order)
+				self:_addItemCard(scroll, item, order, isShopMode)
 				order += 1
 				totalShown += 1
 			end
 		end
 	end
 
-	if totalShown == 0 and not (self.ActiveTab == "Kit" and self.ActiveMode == "Locker") then
+	if totalShown == 0 and not (self.ActiveTab == "Kit" and not isShopMode) then
 		local empty = Instance.new("TextLabel")
 		empty.Size = UDim2.new(1, 0, 0, 72)
 		empty.BackgroundTransparency = 1
 		empty.Font = Enum.Font.GothamBlack
-		empty.Text = if self.ActiveMode == "Shop"
+		empty.Text = if isShopMode
 			then "★ ALL ITEMS OWNED IN THIS CATEGORY!"
-			else "NO ITEMS UNLOCKED HERE YET — CHECK THE SHOP TAB"
+			else "NO ITEMS UNLOCKED HERE YET — OPEN ITEM SHOP [B] ON THE LEFT!"
 		empty.TextColor3 = P.Gold
-		empty.TextSize = 13
+		empty.TextSize = 12
+		empty.TextWrapped = true
 		empty.LayoutOrder = order
 		empty.ZIndex = 9
-		empty.Parent = self.ItemsScroll
+		empty.Parent = scroll
 	end
 end
 
@@ -1380,30 +1422,43 @@ function LockerRoomController:_forceCharacterVisible()
 	end
 end
 
-function LockerRoomController:open()
-	if self.IsOpen or not self:_isInLobby() then
+function LockerRoomController:open(mode: string?)
+	local targetMode = if mode == "Shop" then "Shop" else "Locker"
+	if not self:_isInLobby() then
 		return
 	end
 	if self.LocalPlayer:GetAttribute("ShowpieceModalOpen") == true then
 		return
 	end
 
+	local wasAlreadyOpen = self.IsOpen
 	self.IsOpen = true
+	self.ActiveMode = targetMode
 	self.IsDraggingViewport = false
 	self.ZoomOffset = 0
-	self.TargetOrbitYaw = math.rad(16)
-	self.OrbitYaw = self.TargetOrbitYaw
+
+	if not wasAlreadyOpen then
+		self.TargetOrbitYaw = math.rad(16)
+		self.OrbitYaw = self.TargetOrbitYaw
+	end
 
 	self.LocalPlayer:SetAttribute("LockerRoomOpen", true)
 	self.LocalPlayer:SetAttribute("LockerPreviewTab", self.ActiveTab)
 
+	-- Show only the requested drawer and move Orbit Controls to the open side of the screen
+	local isShop = (targetMode == "Shop")
+	self.ShopDrawerUI.Frame.Visible = isShop
+	self.LockerDrawerUI.Frame.Visible = not isShop
+	self.OrbitBar.Position = if isShop then UDim2.new(1, -380, 1, -68) else UDim2.new(0, 24, 1, -68)
+
 	self:_forceCharacterVisible()
-	self:_updateModeAndTabStyles()
+	self:_updateTabStyles()
 	self:_rebuildItemList()
 	self.Overlay.Visible = true
 	self.LobbyTopBar.Visible = false
+	self.LobbyShopBar.Visible = false
 
-	if self.CameraController then
+	if not wasAlreadyOpen and self.CameraController then
 		self.WasMouseLocked = self.CameraController.MouseLocked == true
 		self.CameraController:setOverrideActive(true)
 		self.CameraController:setMouseLocked(false)
@@ -1419,6 +1474,9 @@ function LockerRoomController:close()
 	self.IsOpen = false
 	self.IsDraggingViewport = false
 	self.Overlay.Visible = false
+	self.LockerDrawerUI.Frame.Visible = false
+	self.ShopDrawerUI.Frame.Visible = false
+	table.clear(self.FloatingIcons)
 
 	self.LocalPlayer:SetAttribute("LockerRoomOpen", false)
 	self.LocalPlayer:SetAttribute("LockerPreviewTab", "")
@@ -1434,11 +1492,12 @@ function LockerRoomController:close()
 	end
 end
 
-function LockerRoomController:toggle()
-	if self.IsOpen then
+function LockerRoomController:toggle(mode: string?)
+	local targetMode = if mode == "Shop" then "Shop" else "Locker"
+	if self.IsOpen and self.ActiveMode == targetMode then
 		self:close()
 	else
-		self:open()
+		self:open(targetMode)
 	end
 end
 
@@ -1493,7 +1552,10 @@ function LockerRoomController:_updatePreviewCamera(dt: number)
 	else
 		camRight = Vector3.new(1, 0, 0)
 	end
-	local framedLook = focusPoint + camRight * (self.CurrentDist * 0.21)
+	-- Frame character on the LEFT when Locker (right drawer) is open,
+	-- and on the RIGHT when Shop (left drawer) is open.
+	local frameSign = if self.ActiveMode == "Shop" then -1 else 1
+	local framedLook = focusPoint + camRight * (self.CurrentDist * 0.21 * frameSign)
 
 	local minCamY = Config.Lobby.Center.Y + 0.75
 	if camPos.Y < minCamY then
@@ -1516,8 +1578,11 @@ function LockerRoomController:update(dt: number)
 
 	if self.StatusHideAt > 0 and now >= self.StatusHideAt then
 		self.StatusHideAt = 0
-		self.StatusBar.Text = "GOAL +5  •  ASSIST +5  •  TACKLE +1  •  MATCH +20  •  MVP +10"
-		self.StatusBar.TextColor3 = P.Gold
+		local defaultTxt = "GOAL +5  •  ASSIST +5  •  TACKLE +1  •  MATCH +20  •  MVP +10"
+		self.LockerDrawerUI.StatusBar.Text = defaultTxt
+		self.LockerDrawerUI.StatusBar.TextColor3 = P.Gold
+		self.ShopDrawerUI.StatusBar.Text = defaultTxt
+		self.ShopDrawerUI.StatusBar.TextColor3 = P.Gold
 	end
 
 	if self.PreviewEndTime > 0 and now >= self.PreviewEndTime then
@@ -1528,17 +1593,38 @@ function LockerRoomController:update(dt: number)
 		self:close()
 	end
 
-	self.LobbyTopBar.Visible = inLobby and (not self.IsOpen) and (not showpieceOpen)
+	local showLobbyButtons = inLobby and (not self.IsOpen) and (not showpieceOpen)
+	self.LobbyTopBar.Visible = showLobbyButtons
+	self.LobbyShopBar.Visible = showLobbyButtons
 
 	if self.IsOpen then
-		-- Subtle live shimmer sweep across header rainbow bar and Legendary item cards
-		if self.HeaderShimmerGradient then
-			self.HeaderShimmerGradient.Offset = Vector2.new(math.sin(now * 1.4) * 0.35, 0)
+		local activeDrawer = self:_getActiveDrawerUI()
+		if activeDrawer.ShimmerGrad then
+			activeDrawer.ShimmerGrad.Offset = Vector2.new(math.sin(now * 1.4) * 0.35, 0)
 		end
+
 		local shimmerX = math.sin(now * 2.1) * 0.22
 		for _, grad in self.LegendaryGradients do
 			if grad.Parent then
 				grad.Offset = Vector2.new(shimmerX, 0)
+			end
+		end
+
+		-- Smooth 60 FPS floating bob, gentle rock, and breathing ground shadow on Shop logos
+		for _, icon in self.FloatingIcons do
+			if icon.FloatRoot.Parent then
+				local wave = math.sin(now * 2.85 + icon.Phase)
+				local bobPx = wave * 3.4
+				icon.FloatRoot.Position = UDim2.new(0.5, 0, 0.45, math.round(bobPx))
+				icon.FloatRoot.Rotation = math.sin(now * 1.85 + icon.Phase) * 4.2
+
+				local shadowW = math.round(27 - wave * 4)
+				icon.Shadow.Size = UDim2.new(0, shadowW, 0, 6)
+				icon.Shadow.BackgroundTransparency = 0.44 + wave * 0.12
+
+				if icon.Halo and icon.IsLegendary then
+					icon.Halo.BackgroundTransparency = 0.64 + math.sin(now * 3.6 + icon.Phase) * 0.10
+				end
 			end
 		end
 
