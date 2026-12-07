@@ -1,5 +1,6 @@
 --!strict
--- Pure-Luau Floating Cosmetic Icon / Logo Builder for the Left-Side Shop:
+-- Pure-Luau Floating Cosmetic Icon / Logo Builder for the Left-Side Shop
+-- & Pop-Out HUD Button Icons (Shopping Cart + Locker Room Jersey-on-Hanger):
 -- Renders bespoke, recognizable miniature artwork for every cosmetic item
 -- (hairstyles, dyes, facial hair, kits, socks, cleats, boot patterns & trails,
 -- headwear/armwear/neckwear/legwear, and goal celebration poses) inside a
@@ -28,7 +29,6 @@ local SKIN_SHADOW = Color3.fromRGB(186, 142, 108)
 local HAIR_DARK = Color3.fromRGB(36, 32, 42)
 local HAIR_MID = Color3.fromRGB(72, 54, 44)
 local JERSEY_BLUE = Color3.fromRGB(56, 152, 255)
-local JERSEY_DARK = Color3.fromRGB(30, 82, 178)
 local WHITE = Color3.fromRGB(246, 248, 254)
 local DARK_SOLE = Color3.fromRGB(24, 24, 34)
 local CARBON = Color3.fromRGB(52, 58, 72)
@@ -629,6 +629,112 @@ local function drawCelebration(root: Frame, item: CosmeticsConfig.CosmeticItem)
 		addBox(root, 21, 35, 4, 9, figCol, 2, 14, 15)
 		addBox(root, 27, 35, 4, 9, figCol, 2, -14, 15)
 	end
+end
+
+-- Crisp 36x36 pure-Luau Shopping Cart icon for the Lobby ITEM SHOP button
+function CosmeticIconBuilder.createShopCartIcon(parent: Instance): Frame
+	local canvas = Instance.new("Frame")
+	canvas.Name = "ShopCartCanvas"
+	canvas.AnchorPoint = Vector2.new(0.5, 0.5)
+	canvas.Position = UDim2.fromScale(0.5, 0.5)
+	canvas.Size = UDim2.new(0, 36, 0, 36)
+	canvas.BackgroundTransparency = 1
+	canvas.BorderSizePixel = 0
+	canvas.Active = false
+	canvas.ZIndex = 12
+	canvas.Parent = parent
+
+	-- Translucent golden basket fill so the cart reads bold & full
+	addBox(canvas, 21, 18, 15, 9, P.Gold, 2, 0, 13, 0.52)
+
+	-- Handle grip (top-left) + slanted push spine down to bottom axle
+	addBox(canvas, 7, 10, 6.5, 3, WHITE, 2, 0, 15)
+	addBox(canvas, 11.5, 16.5, 3, 15, WHITE, 2, -16, 15)
+
+	-- Crisp cart basket frame (top rim, bottom rim, slanted front lip)
+	addBox(canvas, 21.5, 13, 17, 2.8, WHITE, 2, 0, 16)
+	addBox(canvas, 20.5, 22.5, 14.5, 2.8, WHITE, 2, 0, 16)
+	addBox(canvas, 28.5, 17.5, 2.8, 11, WHITE, 2, 16, 16)
+
+	-- Inner wire basket grid bars
+	addBox(canvas, 21, 17.8, 14, 1.8, WHITE, 1, 0, 15, 0.15)
+	addBox(canvas, 18, 17.8, 1.8, 8.5, WHITE, 1, 0, 15, 0.15)
+	addBox(canvas, 23.5, 17.8, 1.8, 8.5, WHITE, 1, 0, 15, 0.15)
+
+	-- Lower axle bar + two golden wheels with dark hubs
+	addBox(canvas, 20.5, 25.5, 14, 2.2, WHITE, 1, 0, 14)
+
+	local w1 = addBox(canvas, 15.5, 29, 6.2, 6.2, P.Gold, 4, 0, 16)
+	addStroke(w1, WHITE, 1.0, 0.15)
+	addBox(canvas, 15.5, 29, 2.2, 2.2, P.InkDark, 2, 0, 17)
+
+	local w2 = addBox(canvas, 25.5, 29, 6.2, 6.2, P.Gold, 4, 0, 16)
+	addStroke(w2, WHITE, 1.0, 0.15)
+	addBox(canvas, 25.5, 29, 2.2, 2.2, P.InkDark, 2, 0, 17)
+
+	-- Golden sparkles popping out of the cart
+	addSpark(canvas, 24.5, 7.5, 4.5, P.Gold, 18)
+	addSpark(canvas, 18, 6.5, 3, WHITE, 18)
+
+	return canvas
+end
+
+-- Crisp 36x36 pure-Luau Jersey-on-Hanger icon for the Lobby LOCKER ROOM button
+function CosmeticIconBuilder.createLockerIcon(parent: Instance): Frame
+	local canvas = Instance.new("Frame")
+	canvas.Name = "LockerJerseyCanvas"
+	canvas.AnchorPoint = Vector2.new(0.5, 0.5)
+	canvas.Position = UDim2.fromScale(0.5, 0.5)
+	canvas.Size = UDim2.new(0, 36, 0, 36)
+	canvas.BackgroundTransparency = 1
+	canvas.BorderSizePixel = 0
+	canvas.Active = false
+	canvas.ZIndex = 12
+	canvas.Parent = parent
+
+	-- Golden coat-hanger hook & shoulder wire at top
+	local hook = addBox(canvas, 18, 5.5, 5.5, 5.5, P.Gold, 3, 0, 14)
+	addBox(canvas, 18, 5.5, 2.5, 2.5, Color3.fromRGB(34, 20, 68), 2, 0, 15)
+	addBox(canvas, 18, 8.2, 2.2, 3, P.Gold, 1, 0, 15)
+	addBox(canvas, 13.5, 10.5, 10.5, 2.2, P.Gold, 1, -20, 15)
+	addBox(canvas, 22.5, 10.5, 10.5, 2.2, P.Gold, 1, 20, 15)
+
+	-- Vibrant football jersey sleeves with crisp white cuffs
+	local leftSlv = addBox(canvas, 8.5, 16.5, 7.5, 8.5, P.Cyan, 2, 24, 14)
+	addStroke(leftSlv, WHITE, 1.0, 0.25)
+	addBox(canvas, 6.5, 19.5, 7, 2.2, WHITE, 1, 24, 15)
+
+	local rightSlv = addBox(canvas, 27.5, 16.5, 7.5, 8.5, P.Cyan, 2, -24, 14)
+	addStroke(rightSlv, WHITE, 1.0, 0.25)
+	addBox(canvas, 29.5, 19.5, 7, 2.2, WHITE, 1, -24, 15)
+
+	-- Jersey body torso
+	local torso = addBox(canvas, 18, 22, 16, 19, P.Cyan, 3, 0, 15)
+	addStroke(torso, WHITE, 1.3, 0.12)
+	UIStyle.addGradient(torso, P.Cyan, Color3.fromRGB(38, 104, 224), 90)
+
+	-- Collar cutout
+	addBox(canvas, 18, 13, 6.5, 3.6, Color3.fromRGB(34, 20, 68), 3, 0, 16)
+
+	-- Bold "10" squad number on the jersey chest
+	local numLbl = Instance.new("TextLabel")
+	numLbl.Size = UDim2.new(0, 16, 0, 14)
+	numLbl.AnchorPoint = Vector2.new(0.5, 0.5)
+	numLbl.Position = UDim2.new(0, 18, 0, 23)
+	numLbl.BackgroundTransparency = 1
+	numLbl.Font = Enum.Font.GothamBlack
+	numLbl.Text = "10"
+	numLbl.TextColor3 = WHITE
+	numLbl.TextSize = 10
+	numLbl.Active = false
+	numLbl.ZIndex = 17
+	numLbl.Parent = canvas
+	UIStyle.addTextOutline(numLbl, P.InkDark, 1.2)
+
+	-- Subtle sparkle accent
+	addSpark(canvas, 29.5, 7.5, 3.8, P.Gold, 18)
+
+	return canvas
 end
 
 function CosmeticIconBuilder.createIcon(

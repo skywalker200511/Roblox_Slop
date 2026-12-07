@@ -1,9 +1,11 @@
 --!strict
 -- Split Lobby Locker Room (Right Side [L]) & Dedicated Item Shop (Left Side [B])
 -- + Live 3D Orbit Preview Camera:
--- - Right-side top-right Lobby bar: Coin balance + "LOCKER ROOM [L]" button
+-- - Right-side top-right Lobby bar: Coin balance + pop-out "LOCKER ROOM [L]" button
+--   with custom jersey-on-hanger icon, 3D arcade lip, animated gloss sweep & hover pop
 --   -> Opens the pure Right-Side Locker Room drawer (owned/free items + 1–99 Jersey Number editor, NO Shop tab)
--- - Left-side Lobby bar: vibrant "SHOP [B]" button cleanly positioned on the left hand side
+-- - Left-side Lobby bar: pop-out "ITEM SHOP [B]" button with custom shopping cart icon,
+--   3D arcade lip, pulsing glow, animated gloss sweep & hover pop
 --   -> Opens the dedicated Left-Side Item Shop drawer with bespoke 60 FPS floating item logos beside every name
 -- - Live coin reward toast notification (works on both pitch and lobby on goals/assists/tackles/MVP)
 -- - 5 Category Tabs in both menus: LOOK, KIT, BOOTS, GEAR, CELEBS
@@ -143,6 +145,22 @@ type DrawerUI = {
 	StatusBar: TextLabel,
 }
 
+type PopButtonHandle = {
+	Wrapper: Frame,
+	Button: TextButton,
+	Scale: UIScale,
+	Glow: Frame,
+	IconBadge: Frame,
+	ShineBar: Frame,
+	BasePos: UDim2,
+	Hovered: boolean,
+	Pressed: boolean,
+	CurrentScale: number,
+	CurrentLiftY: number,
+	CurrentIconRot: number,
+	Phase: number,
+}
+
 function LockerRoomController.new(
 	shopActionRemote: RemoteEvent,
 	dataSyncRemote: RemoteEvent,
@@ -183,9 +201,10 @@ function LockerRoomController.new(
 	self.PreviewingCelebrationId = nil :: string?
 	self.PreviewEndTime = 0
 
-	-- Animated gradient & floating shop logo refs
+	-- Animated gradient, floating shop logo & pop-out button refs
 	self.LegendaryGradients = {} :: { UIGradient }
 	self.FloatingIcons = {} :: { CosmeticIconBuilder.FloatingIconHandle }
+	self.PopButtons = {} :: { PopButtonHandle }
 
 	self.ToastHideAt = 0
 	self.StatusHideAt = 0
@@ -290,6 +309,204 @@ function LockerRoomController:stopCelebrationPreview(skipRebuild: boolean?)
 	if wasActive and not skipRebuild and self.IsOpen and self.ActiveTab == "Celebrations" then
 		self:_rebuildItemList()
 	end
+end
+
+-- Builds a bold, tactile 3D arcade pop-out button with a custom icon medallion,
+-- chunky extruded lip, pulsing outer glow, animated diagonal light sweep,
+-- crisp keycap badge, and smooth hover/press physics.
+function LockerRoomController:_createPopOutActionButton(config: {
+	Parent: Instance,
+	Name: string,
+	Size: UDim2,
+	Position: UDim2,
+	Title: string,
+	Subtitle: string,
+	Hotkey: string,
+	GradColors: { Color3 },
+	BorderColor: Color3,
+	GlowColor: Color3,
+	LipColor: Color3,
+	BadgeBg: Color3,
+	BadgeBorder: Color3,
+	SubColor: Color3,
+	BuildIcon: (parent: Instance) -> Frame,
+	Phase: number,
+	OnClick: () -> (),
+}): PopButtonHandle
+	local wrapper = Instance.new("Frame")
+	wrapper.Name = config.Name .. "_Wrap"
+	wrapper.AnchorPoint = Vector2.new(0.5, 0.5)
+	wrapper.Size = config.Size
+	wrapper.Position = config.Position
+	wrapper.BackgroundTransparency = 1
+	wrapper.BorderSizePixel = 0
+	wrapper.ZIndex = 5
+	wrapper.Parent = config.Parent
+
+	local uiScale = Instance.new("UIScale")
+	uiScale.Scale = 1
+	uiScale.Parent = wrapper
+
+	local btn = Instance.new("TextButton")
+	btn.Name = config.Name
+	btn.AnchorPoint = Vector2.new(0.5, 0.5)
+	btn.Size = UDim2.fromScale(1, 1)
+	btn.Position = UDim2.fromScale(0.5, 0.5)
+	btn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.Text = ""
+	btn.ZIndex = 6
+	btn.Parent = wrapper
+
+	-- Vibrant multi-stop gradient, crisp bright border, pulsing outer halo & chunky 3D extruded base lip
+	UIStyle.addCorner(btn, 15)
+	UIStyle.addTriGradient(btn, config.GradColors[1], config.GradColors[2], config.GradColors[3], 18)
+	UIStyle.addBorder(btn, config.BorderColor, 2.8, 0)
+	local glow = UIStyle.addSoftGlow(btn, config.GlowColor, 15, 7, 0.68)
+	local lip = UIStyle.addSlopShadow(btn, 15, 6, config.LipColor)
+	lip.BackgroundTransparency = 0.04
+	UIStyle.addBorder(lip, P.InkDark, 1.5, 0.25)
+
+	-- Clipped arcade racing stripes + top glossy sheen + animated diagonal light sweep
+	UIStyle.addDiagonalStripes(btn, 15, Color3.fromRGB(255, 255, 255), 0.87, 6, 16, 7)
+	UIStyle.addTopGloss(btn, 15, 5)
+
+	local shineClip = Instance.new("Frame")
+	shineClip.Name = "ShineClip"
+	shineClip.Size = UDim2.fromScale(1, 1)
+	shineClip.BackgroundTransparency = 1
+	shineClip.BorderSizePixel = 0
+	shineClip.ClipsDescendants = true
+	shineClip.Active = false
+	shineClip.ZIndex = 8
+	shineClip.Parent = btn
+	UIStyle.addCorner(shineClip, 15)
+
+	local shineBar = Instance.new("Frame")
+	shineBar.Name = "ShineSweep"
+	shineBar.AnchorPoint = Vector2.new(0.5, 0.5)
+	shineBar.Size = UDim2.new(0, 34, 2.2, 0)
+	shineBar.Position = UDim2.new(-0.4, 0, 0.5, 0)
+	shineBar.Rotation = 24
+	shineBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	shineBar.BackgroundTransparency = 0.62
+	shineBar.BorderSizePixel = 0
+	shineBar.Active = false
+	shineBar.ZIndex = 8
+	shineBar.Parent = shineClip
+
+	-- Circular pop-out icon medallion on the left side of the button
+	local iconBadge = Instance.new("Frame")
+	iconBadge.Name = "IconMedallion"
+	iconBadge.AnchorPoint = Vector2.new(0.5, 0.5)
+	iconBadge.Size = UDim2.new(0, 42, 0, 42)
+	iconBadge.Position = UDim2.new(0, 29, 0.5, 0)
+	iconBadge.BackgroundColor3 = config.BadgeBg
+	iconBadge.BorderSizePixel = 0
+	iconBadge.Active = false
+	iconBadge.ZIndex = 10
+	iconBadge.Parent = btn
+	UIStyle.addCorner(iconBadge, 21)
+	UIStyle.addGradient(iconBadge, config.BadgeBg:Lerp(Color3.fromRGB(255, 255, 255), 0.14), P.InkDark, 130)
+	UIStyle.addBorder(iconBadge, config.BadgeBorder, 2.2, 0.05)
+
+	config.BuildIcon(iconBadge)
+
+	-- Bold two-line arcade typography in the center
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Name = "Title"
+	titleLbl.Size = UDim2.new(1, -96, 0, 24)
+	titleLbl.Position = UDim2.new(0, 58, 0, 8)
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.Font = Enum.Font.GothamBlack
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+	titleLbl.Text = config.Title
+	titleLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	titleLbl.TextSize = 15
+	titleLbl.Active = false
+	titleLbl.ZIndex = 11
+	titleLbl.Parent = btn
+	UIStyle.addTextOutline(titleLbl, P.InkDark, 2.0)
+
+	local subLbl = Instance.new("TextLabel")
+	subLbl.Name = "Subtitle"
+	subLbl.Size = UDim2.new(1, -96, 0, 15)
+	subLbl.Position = UDim2.new(0, 58, 0, 31)
+	subLbl.BackgroundTransparency = 1
+	subLbl.Font = Enum.Font.GothamBlack
+	subLbl.TextXAlignment = Enum.TextXAlignment.Left
+	subLbl.Text = config.Subtitle
+	subLbl.TextColor3 = config.SubColor
+	subLbl.TextSize = 10
+	subLbl.Active = false
+	subLbl.ZIndex = 11
+	subLbl.Parent = btn
+	UIStyle.addTextOutline(subLbl, P.InkDark, 1.3)
+
+	-- Tactile keycap pill on the right edge ([B] / [L])
+	local keycap = Instance.new("Frame")
+	keycap.Name = "Keycap"
+	keycap.AnchorPoint = Vector2.new(0.5, 0.5)
+	keycap.Size = UDim2.new(0, 28, 0, 28)
+	keycap.Position = UDim2.new(1, -22, 0.5, 0)
+	keycap.BackgroundColor3 = P.InkDark
+	keycap.BackgroundTransparency = 0.14
+	keycap.BorderSizePixel = 0
+	keycap.Active = false
+	keycap.ZIndex = 10
+	keycap.Parent = btn
+	UIStyle.addCorner(keycap, 8)
+	UIStyle.addBorder(keycap, config.BorderColor, 1.8, 0.12)
+
+	local keyLbl = Instance.new("TextLabel")
+	keyLbl.Size = UDim2.fromScale(1, 1)
+	keyLbl.BackgroundTransparency = 1
+	keyLbl.Font = Enum.Font.GothamBlack
+	keyLbl.Text = config.Hotkey
+	keyLbl.TextColor3 = P.Gold
+	keyLbl.TextSize = 13
+	keyLbl.Active = false
+	keyLbl.ZIndex = 12
+	keyLbl.Parent = keycap
+	UIStyle.addTextOutline(keyLbl, P.InkDark, 1.3)
+
+	local handle: PopButtonHandle = {
+		Wrapper = wrapper,
+		Button = btn,
+		Scale = uiScale,
+		Glow = glow,
+		IconBadge = iconBadge,
+		ShineBar = shineBar,
+		BasePos = config.Position,
+		Hovered = false,
+		Pressed = false,
+		CurrentScale = 1,
+		CurrentLiftY = 0,
+		CurrentIconRot = 0,
+		Phase = config.Phase,
+	}
+
+	btn.MouseEnter:Connect(function()
+		handle.Hovered = true
+	end)
+	btn.MouseLeave:Connect(function()
+		handle.Hovered = false
+		handle.Pressed = false
+	end)
+	btn.MouseButton1Down:Connect(function()
+		handle.Pressed = true
+	end)
+	btn.MouseButton1Up:Connect(function()
+		handle.Pressed = false
+	end)
+	btn.MouseButton1Click:Connect(function()
+		handle.Pressed = false
+		config.OnClick()
+	end)
+
+	table.insert(self.PopButtons, handle)
+	return handle
 end
 
 function LockerRoomController:_buildDrawerPanel(
@@ -522,31 +739,31 @@ function LockerRoomController:_buildUI()
 	gui.Parent = playerGui
 
 	-- =========================================================================
-	-- 1A. LOBBY TOP-RIGHT BAR (Coins + LOCKER ROOM [L] button, hidden on pitch)
+	-- 1A. LOBBY TOP-RIGHT BAR (Coins + Pop-Out LOCKER ROOM [L] Button w/ Icon)
 	-- =========================================================================
 	local topBar = Instance.new("Frame")
 	topBar.Name = "LobbyTopBar"
-	topBar.Size = UDim2.new(0, 342, 0, 46)
-	topBar.Position = UDim2.new(1, -358, 0, 14)
+	topBar.Size = UDim2.new(0, 404, 0, 56)
+	topBar.Position = UDim2.new(1, -420, 0, 14)
 	topBar.BackgroundTransparency = 1
 	topBar.ZIndex = 4
 	topBar.Parent = gui
 
 	local coinPill = Instance.new("Frame")
 	coinPill.Name = "CoinPill"
-	coinPill.Size = UDim2.new(0, 144, 1, 0)
-	coinPill.Position = UDim2.new(0, 0, 0, 0)
+	coinPill.Size = UDim2.new(0, 148, 0, 46)
+	coinPill.Position = UDim2.new(0, 0, 0.5, -23)
 	coinPill.BackgroundColor3 = Color3.fromRGB(48, 32, 72)
 	coinPill.BackgroundTransparency = 0.04
 	coinPill.BorderSizePixel = 0
 	coinPill.ZIndex = 5
 	coinPill.Parent = topBar
-	UIStyle.addCorner(coinPill, 12)
+	UIStyle.addCorner(coinPill, 13)
 	UIStyle.addGradient(coinPill, Color3.fromRGB(68, 44, 96), Color3.fromRGB(32, 22, 56), 90)
 	UIStyle.addBorder(coinPill, P.Gold, 2.2)
-	UIStyle.addSoftGlow(coinPill, P.Gold, 12, 4, 0.80)
-	UIStyle.addSlopShadow(coinPill, 12, 3)
-	UIStyle.addTopGloss(coinPill, 12, 3)
+	UIStyle.addSoftGlow(coinPill, P.Gold, 13, 4, 0.80)
+	UIStyle.addSlopShadow(coinPill, 13, 4)
+	UIStyle.addTopGloss(coinPill, 13, 3)
 
 	local topCoinLabel = Instance.new("TextLabel")
 	topCoinLabel.Name = "CoinLabel"
@@ -560,67 +777,69 @@ function LockerRoomController:_buildUI()
 	topCoinLabel.Parent = coinPill
 	UIStyle.addTextOutline(topCoinLabel, P.InkDark, 1.8)
 
-	local openLockerBtn = Instance.new("TextButton")
-	openLockerBtn.Name = "OpenLockerButton"
-	openLockerBtn.Size = UDim2.new(0, 186, 1, 0)
-	openLockerBtn.Position = UDim2.new(0, 154, 0, 0)
-	openLockerBtn.BackgroundColor3 = P.Cyan
-	openLockerBtn.BorderSizePixel = 0
-	openLockerBtn.AutoButtonColor = true
-	openLockerBtn.Font = Enum.Font.GothamBlack
-	openLockerBtn.Text = "⚡ LOCKER ROOM [L]"
-	openLockerBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	openLockerBtn.TextSize = 13
-	openLockerBtn.ZIndex = 5
-	openLockerBtn.Parent = topBar
-	UIStyle.addCorner(openLockerBtn, 12)
-	UIStyle.addTriGradient(openLockerBtn, P.Pink, P.Purple, P.SkyBlue, 20)
-	UIStyle.addBorder(openLockerBtn, Color3.fromRGB(224, 244, 255), 2.2)
-	UIStyle.addSoftGlow(openLockerBtn, P.Pink, 12, 5, 0.78)
-	UIStyle.addSlopShadow(openLockerBtn, 12, 3)
-	UIStyle.addTopGloss(openLockerBtn, 12, 3)
-	UIStyle.addTextOutline(openLockerBtn, P.InkDark, 1.8)
-
-	openLockerBtn.MouseButton1Click:Connect(function()
-		self:toggle("Locker")
-	end)
+	self:_createPopOutActionButton({
+		Parent = topBar,
+		Name = "OpenLockerButton",
+		Size = UDim2.new(0, 236, 0, 54),
+		Position = UDim2.new(0, 162 + 118, 0.5, 0),
+		Title = "LOCKER ROOM",
+		Subtitle = "EQUIP KITS & GEAR",
+		Hotkey = "L",
+		GradColors = {
+			Color3.fromRGB(255, 84, 178),
+			Color3.fromRGB(146, 68, 255),
+			Color3.fromRGB(42, 168, 255),
+		},
+		BorderColor = Color3.fromRGB(214, 246, 255),
+		GlowColor = P.Cyan,
+		LipColor = Color3.fromRGB(72, 24, 118),
+		BadgeBg = Color3.fromRGB(34, 20, 68),
+		BadgeBorder = P.Cyan,
+		SubColor = Color3.fromRGB(204, 244, 255),
+		BuildIcon = CosmeticIconBuilder.createLockerIcon,
+		Phase = 1.6,
+		OnClick = function()
+			self:toggle("Locker")
+		end,
+	})
 
 	-- =========================================================================
-	-- 1B. LOBBY LEFT-HAND SIDE SHOP BUTTON (Above Controls [H], clear of Chat)
+	-- 1B. LOBBY LEFT-HAND SIDE POP-OUT ITEM SHOP [B] BUTTON (w/ Shopping Cart)
 	-- =========================================================================
 	local shopBar = Instance.new("Frame")
 	shopBar.Name = "LobbyLeftShopBar"
 	shopBar.AnchorPoint = Vector2.new(0, 0.5)
-	shopBar.Size = UDim2.new(0, 182, 0, 46)
-	shopBar.Position = UDim2.new(0, 14, 0.52, -52)
+	shopBar.Size = UDim2.new(0, 236, 0, 58)
+	shopBar.Position = UDim2.new(0, 14, 0.52, -62)
 	shopBar.BackgroundTransparency = 1
 	shopBar.ZIndex = 4
 	shopBar.Parent = gui
 
-	local openShopBtn = Instance.new("TextButton")
-	openShopBtn.Name = "OpenShopButton"
-	openShopBtn.Size = UDim2.fromScale(1, 1)
-	openShopBtn.Position = UDim2.fromScale(0, 0)
-	openShopBtn.BackgroundColor3 = P.Gold
-	openShopBtn.BorderSizePixel = 0
-	openShopBtn.AutoButtonColor = true
-	openShopBtn.Font = Enum.Font.GothamBlack
-	openShopBtn.Text = "★  ITEM SHOP  [B]"
-	openShopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	openShopBtn.TextSize = 14
-	openShopBtn.ZIndex = 5
-	openShopBtn.Parent = shopBar
-	UIStyle.addCorner(openShopBtn, 12)
-	UIStyle.addTriGradient(openShopBtn, P.Gold, P.Orange, P.Pink, 18)
-	UIStyle.addBorder(openShopBtn, Color3.fromRGB(255, 246, 198), 2.2)
-	UIStyle.addSoftGlow(openShopBtn, P.Gold, 12, 5, 0.76)
-	UIStyle.addSlopShadow(openShopBtn, 12, 3)
-	UIStyle.addTopGloss(openShopBtn, 12, 3)
-	UIStyle.addTextOutline(openShopBtn, P.InkDark, 1.8)
-
-	openShopBtn.MouseButton1Click:Connect(function()
-		self:toggle("Shop")
-	end)
+	self:_createPopOutActionButton({
+		Parent = shopBar,
+		Name = "OpenShopButton",
+		Size = UDim2.new(0, 232, 0, 54),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Title = "ITEM SHOP",
+		Subtitle = "BUY NEW COSMETICS",
+		Hotkey = "B",
+		GradColors = {
+			Color3.fromRGB(255, 214, 48),
+			Color3.fromRGB(255, 118, 36),
+			Color3.fromRGB(238, 48, 126),
+		},
+		BorderColor = Color3.fromRGB(255, 248, 204),
+		GlowColor = P.Gold,
+		LipColor = Color3.fromRGB(134, 34, 42),
+		BadgeBg = Color3.fromRGB(58, 22, 48),
+		BadgeBorder = P.Gold,
+		SubColor = Color3.fromRGB(255, 244, 186),
+		BuildIcon = CosmeticIconBuilder.createShopCartIcon,
+		Phase = 0.0,
+		OnClick = function()
+			self:toggle("Shop")
+		end,
+	})
 
 	-- =========================================================================
 	-- 2. FLOATING COIN TOAST (visible on pitch & lobby when earning/spending)
@@ -628,7 +847,7 @@ function LockerRoomController:_buildUI()
 	local toastFrame = Instance.new("Frame")
 	toastFrame.Name = "CoinToast"
 	toastFrame.Size = UDim2.new(0, 276, 0, 38)
-	toastFrame.Position = UDim2.new(1, -292, 0, 68)
+	toastFrame.Position = UDim2.new(1, -292, 0, 82)
 	toastFrame.BackgroundColor3 = Color3.fromRGB(48, 30, 84)
 	toastFrame.BackgroundTransparency = 0.04
 	toastFrame.BorderSizePixel = 0
@@ -1431,6 +1650,11 @@ function LockerRoomController:open(mode: string?)
 		return
 	end
 
+	for _, popBtn in self.PopButtons do
+		popBtn.Hovered = false
+		popBtn.Pressed = false
+	end
+
 	local wasAlreadyOpen = self.IsOpen
 	self.IsOpen = true
 	self.ActiveMode = targetMode
@@ -1596,6 +1820,52 @@ function LockerRoomController:update(dt: number)
 	local showLobbyButtons = inLobby and (not self.IsOpen) and (not showpieceOpen)
 	self.LobbyTopBar.Visible = showLobbyButtons
 	self.LobbyShopBar.Visible = showLobbyButtons
+
+	-- Eye-catching 60 FPS pop-out physics, icon wiggle, pulsing halo & shine sweep on lobby buttons
+	if showLobbyButtons then
+		local smooth = 1 - math.exp(-16 * dt)
+		for _, pop in self.PopButtons do
+			local idlePulse = math.sin(now * 2.8 + pop.Phase)
+			local targetScale = if pop.Pressed
+				then 0.95
+				elseif pop.Hovered then 1.07
+				else (1.0 + idlePulse * 0.015)
+			local targetLift = if pop.Pressed
+				then 3
+				elseif pop.Hovered then -3.5
+				else 0
+			local targetRot = if pop.Hovered
+				then -10
+				else (math.sin(now * 2.4 + pop.Phase) * 4.5)
+
+			pop.CurrentScale += (targetScale - pop.CurrentScale) * smooth
+			pop.CurrentLiftY += (targetLift - pop.CurrentLiftY) * smooth
+			pop.CurrentIconRot += (targetRot - pop.CurrentIconRot) * smooth
+
+			pop.Scale.Scale = pop.CurrentScale
+			pop.Wrapper.Position = UDim2.new(
+				pop.BasePos.X.Scale,
+				pop.BasePos.X.Offset,
+				pop.BasePos.Y.Scale,
+				math.round(pop.BasePos.Y.Offset + pop.CurrentLiftY)
+			)
+			pop.IconBadge.Rotation = pop.CurrentIconRot
+
+			-- Breathing outer halo glow (brighter on hover)
+			local baseAlpha = if pop.Hovered then 0.50 else 0.68
+			pop.Glow.BackgroundTransparency = math.clamp(baseAlpha + math.sin(now * 3.4 + pop.Phase) * 0.09, 0.35, 0.85)
+
+			-- Periodic diagonal specular shine sweep across the button
+			local cycle = (now + pop.Phase * 1.1) % 3.2
+			if cycle < 0.62 then
+				local p = cycle / 0.62
+				pop.ShineBar.Visible = true
+				pop.ShineBar.Position = UDim2.new(-0.35 + p * 1.70, 0, 0.5, 0)
+			else
+				pop.ShineBar.Visible = false
+			end
+		end
+	end
 
 	if self.IsOpen then
 		local activeDrawer = self:_getActiveDrawerUI()
