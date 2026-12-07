@@ -1,17 +1,17 @@
 --!strict
 -- Server entry point:
 -- 1. Builds the football stadium + grey-textured circular domed dressing room lobby
+--    + dedicated empty Practice Arena (no GKs, no bots, [T] drill reset)
 -- 2. Spawns TWO Goalkeepers (GoalkeeperNorth at -Z, GoalkeeperSouth at +Z),
 --    each synced to its defending team and launching catches to the farthest
 --    teammate strictly capped at the halfway line (Z = 0)
 -- 3. Loads/saves per-player Coins, Owned cosmetics, and Equipped Loadout via
 --    PlayerDataManager (including Showpiece Bundle purchases & equipping),
 --    applying live zero-respawn 3D cosmetics via CharacterBuilder
--- 4. Runs the 5-minute 2-half MatchManager (2:30 halves, side swap at halftime,
---    5s halftime stats/ratings screen, fulltime stats/ratings + Coin payouts)
--- 5. Drives the Post-Goal Scorer Celebration focus window (Tasks 20, 21, 23:
---    scorer presses G to trigger celebration & syncs all teammates even if locked)
---    followed by the 20Hz Goal Replay recorder + strike yardage + 3-phase speed
+-- 4. Runs the 4-minute 2-half MatchManager (2:00 halves running 00:00->45:00->90:00,
+--    side swap at halftime, 5s halftime stats/ratings screen, fulltime stats + Coins)
+-- 5. Drives the Post-Goal Scorer Celebration focus window followed by the 20Hz
+--    Goal Replay recorder + strike yardage + 3-phase speed curve + 75% skip voting
 -- 6. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
 --    1.5s Standing Tackle / Poke)
 
@@ -29,6 +29,7 @@ local LobbyBuilder = require(script.LobbyBuilder)
 local MatchManager = require(script.MatchManager)
 local PitchBuilder = require(script.PitchBuilder)
 local PlayerDataManager = require(script.PlayerDataManager)
+local PracticeManager = require(script.PracticeManager)
 local ReplayManager = require(script.ReplayManager)
 
 Players.CharacterAutoLoads = false
@@ -83,6 +84,17 @@ type PlayerCooldowns = {
 }
 
 local playerCooldowns: { [Player]: PlayerCooldowns } = {}
+local playerAppearances: { [Player]: CharacterBuilder.Appearance } = {}
+
+local function getOrRollAppearance(player: Player): CharacterBuilder.Appearance
+	local appearance = playerAppearances[player]
+	if not appearance then
+		appearance = CharacterBuilder.pickRandomAppearance()
+		playerAppearances[player] = appearance
+		player:SetAttribute("HairStyle", appearance.HairStyle)
+	end
+	return appearance
+end
 
 local function getCooldowns(player: Player): PlayerCooldowns
 	local cd = playerCooldowns[player]
@@ -117,12 +129,20 @@ local function refreshPlayerRigAppearance(player: Player)
 	if not char or not char.Parent then
 		return
 	end
-	local st = matchManager:ensurePlayer(player)
 	local profile = playerDataManager:getProfile(player)
-	CharacterBuilder.applyLoadout(char, profile.Loadout, st.Team)
+	local st = matchManager:ensurePlayer(player)
+	local teamSide = if player:GetAttribute("PracticeMode") == true then "Blue" else st.Team
+	CharacterBuilder.applyLoadout(char, profile.Loadout, teamSide)
+end
+
+local function isPlayerInPractice(player: Player): boolean
+	return player:GetAttribute("PracticeMode") == true
 end
 
 local function isPlayerInLobby(player: Player): boolean
+	if isPlayerInPractice(player) then
+		return false
+	end
 	local st = matchManager:ensurePlayer(player)
 	if st.Team == "Lobby" then
 		return true
@@ -135,7 +155,7 @@ end
 local function getActivePitchPlayers(): { Player }
 	local list: { Player } = {}
 	for _, p in Players:GetPlayers() do
-		if not isPlayerInLobby(p) then
+		if not isPlayerInLobby(p) and not isPlayerInPractice(p) then
 			table.insert(list, p)
 		end
 	end
@@ -163,8 +183,6 @@ local function clearGoalCelebrationState()
 	end
 end
 
--- Tasks 21 & 23: Trigger the scorer's chosen (or equipped) celebration and sync
--- every active teammate on the scoring team to perform it even if not unlocked.
 local function triggerTeamGoalCelebration(scorer: Player, requestedCelId: string?)
 	if workspace:GetAttribute("GoalCelebrationActive") ~= true then
 		return
@@ -212,13 +230,16 @@ local function getLobbySpawnCF(playerIndex: number): CFrame
 	local base = Config.Lobby.SpawnPos
 	local slotOffset = if playerIndex <= 1 then 0 else ((playerIndex % 2 == 0 and 1 or -1) * math.floor(playerIndex / 2) * 4.5)
 	local pos = Vector3.new(base.X + slotOffset, base.Y, base.Z)
-	return CFrame.lookAt(pos, Vector3.new(Config.Lobby.Center.X, base.Y, Config.Lobby.Center.Z - 14))
+	return CFrame.lookAt(pos, Vector3.new(Config.Lobby.Center.X, base.Y, Config.Lobby.Center.Z))
 end
 
 local function getPitchSpawnCF(player: Player, teamSide: string): CFrame
 	local defendSign = matchManager:getTeamDefendEndSign(teamSide)
 	local sideCount = 0
 	for _, p in Players:GetPlayers() do
+		if isPlayerInPractice(p) then
+			continue
+		end
 		local st = matchManager.PlayerStats[p]
 		if st and st.Team == teamSide then
 			sideCount += 1
@@ -241,7 +262,9 @@ end
 local function noOpFeedback(_text: string, _style: string?) end
 
 local function sendGoalFeedback(text: string)
-	FeedbackRemote:FireAllClients(text, "Goal")
+	for _, p in getActivePitchPlayers() do
+		FeedbackRemote:FireClient(p, text, "Goal")
+	end
 end
 
 local function triggerPlayerLaunch(player: Player, impulseDir: Vector3)
@@ -276,6 +299,7 @@ local function pivotRigTo(rig: Model, targetCF: CFrame, teamSide: string)
 	rig:SetAttribute("MoveSpeed", 0)
 	rig:SetAttribute("IsSprinting", false)
 	rig:SetAttribute("ChargeAlpha", 0)
+	rig:SetAttribute("CurveBias", 0)
 	rig:SetAttribute("TeamSide", teamSide)
 end
 
@@ -301,17 +325,18 @@ local function broadcastScoreAndLobbyDisplays()
 	for _, player in Players:GetPlayers() do
 		local st = matchManager:ensurePlayer(player)
 		local displayName = if player.DisplayName ~= "" then player.DisplayName else player.Name
+		local inPractice = isPlayerInPractice(player)
 		table.insert(entries, {
 			Name = displayName,
-			Team = st.Team,
+			Team = if inPractice then "PRAC" else st.Team,
 			Goals = st.Goals,
 			Touches = st.Touches,
 		})
 
-		local inLobby = (st.Team == "Lobby") or isPlayerInLobby(player)
+		local inLobby = (not inPractice) and ((st.Team == "Lobby") or isPlayerInLobby(player))
 		player:SetAttribute("InLobby", inLobby)
 
-		if not inLobby then
+		if not inLobby and not inPractice then
 			if st.Team == "Red" then
 				table.insert(redOnPitch, displayName)
 			elseif st.Team == "Blue" then
@@ -346,6 +371,9 @@ local function resetPitchForKickoff(resetCameraForLobbyToo: boolean?)
 
 	local lobbyIdx = 0
 	for _, player in Players:GetPlayers() do
+		if isPlayerInPractice(player) then
+			continue
+		end
 		local st = matchManager:ensurePlayer(player)
 		local char = player.Character
 		if st.Team == "Red" or st.Team == "Blue" then
@@ -395,10 +423,8 @@ goalManager = GoalManager.new(
 		end
 		broadcastScoreAndLobbyDisplays()
 
-		-- Task 20: Open post-goal celebration focus window on the goal scorer
-		-- before launching the clean (non-celebrating) Goal Replay.
 		local scorerPlayer: Player? = nil
-		if not goalEntry.IsOwnGoal and lastTouch and lastTouch.Parent and not isPlayerInLobby(lastTouch) then
+		if not goalEntry.IsOwnGoal and lastTouch and lastTouch.Parent and not isPlayerInLobby(lastTouch) and not isPlayerInPractice(lastTouch) then
 			local st = matchManager:ensurePlayer(lastTouch)
 			if st.Team == goalEntry.ScoringTeam then
 				scorerPlayer = lastTouch
@@ -444,12 +470,15 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 	local profile = playerDataManager:loadPlayer(player)
 	local st = matchManager:ensurePlayer(player)
 	resetPlayerCooldowns(player)
+	getOrRollAppearance(player)
 	local idx = slotIndex or #Players:GetPlayers()
-	local spawnCF = if st.Team == "Red" or st.Team == "Blue"
-		then getPitchSpawnCF(player, st.Team)
+	local inPractice = isPlayerInPractice(player)
+	local spawnCF = if inPractice
+		then PracticeManager.getSpawnCF()
+		elseif st.Team == "Red" or st.Team == "Blue" then getPitchSpawnCF(player, st.Team)
 		else getLobbySpawnCF(idx)
 
-	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player", profile.Loadout, st.Team)
+	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player", profile.Loadout, if inPractice then "Blue" else st.Team)
 	rig.Parent = workspace
 	player.Character = rig
 
@@ -465,16 +494,18 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 		noBallHit.Parent = root
 	end
 
-	player:SetAttribute("InLobby", st.Team == "Lobby")
+	player:SetAttribute("InLobby", (not inPractice) and (st.Team == "Lobby"))
 	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(spawnCF))
 	broadcastScoreAndLobbyDisplays()
 end
 
 local function enterMatchOnTeam(player: Player, teamSide: string)
+	PracticeManager.exitPlayer(player)
 	matchManager:setPlayerTeam(player, teamSide)
 	resetPlayerCooldowns(player)
 	activeSlides[player] = nil
 
+	local profile = playerDataManager:getProfile(player)
 	local spawnCF = getPitchSpawnCF(player, teamSide)
 	local char = player.Character
 	if not char or not char.Parent then
@@ -482,7 +513,7 @@ local function enterMatchOnTeam(player: Player, teamSide: string)
 		return
 	end
 
-	refreshPlayerRigAppearance(player)
+	CharacterBuilder.applyLoadout(char, profile.Loadout, teamSide)
 	pivotRigTo(char, spawnCF, teamSide)
 	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(spawnCF))
 
@@ -493,7 +524,7 @@ local function enterMatchOnTeam(player: Player, teamSide: string)
 	broadcastScoreAndLobbyDisplays()
 end
 
-local function exitMatchToLobby(player: Player)
+local function enterPracticeMode(player: Player)
 	if ballController.Owner == player then
 		ballController:releasePossession(0.25)
 	end
@@ -501,6 +532,34 @@ local function exitMatchToLobby(player: Player)
 	matchManager:setPlayerTeam(player, "Lobby")
 	resetPlayerCooldowns(player)
 
+	local profile = playerDataManager:getProfile(player)
+	local char = player.Character
+	if not char or not char.Parent then
+		player:SetAttribute("PracticeMode", true)
+		spawnFootballer(player, #Players:GetPlayers())
+		return
+	end
+
+	CharacterBuilder.applyLoadout(char, profile.Loadout, "Blue")
+	PracticeManager.enterPlayer(player)
+	local spawnCF = PracticeManager.getSpawnCF()
+	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(spawnCF))
+	MatchStateRemote:FireClient(player, "HideOverlay", {})
+	ReplayRemote:FireClient(player, "Stop", {})
+	replayManager:handleVoterPoolChange(getActivePitchPlayers())
+	broadcastScoreAndLobbyDisplays()
+end
+
+local function exitMatchToLobby(player: Player)
+	PracticeManager.exitPlayer(player)
+	if ballController.Owner == player then
+		ballController:releasePossession(0.25)
+	end
+	activeSlides[player] = nil
+	matchManager:setPlayerTeam(player, "Lobby")
+	resetPlayerCooldowns(player)
+
+	local profile = playerDataManager:getProfile(player)
 	local lobbyCF = getLobbySpawnCF(#Players:GetPlayers())
 	local char = player.Character
 	if not char or not char.Parent then
@@ -508,7 +567,7 @@ local function exitMatchToLobby(player: Player)
 		return
 	end
 
-	refreshPlayerRigAppearance(player)
+	CharacterBuilder.applyLoadout(char, profile.Loadout, "Lobby")
 	pivotRigTo(char, lobbyCF, "Lobby")
 	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(lobbyCF))
 	MatchStateRemote:FireClient(player, "HideOverlay", {})
@@ -523,10 +582,12 @@ LobbyActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any
 		return
 	end
 
-	if actionName == "SelectTeam" then
+	if actionName == "SelectTeam" and typeof(payload) == "string" then
 		if payload == "Red" or payload == "Blue" then
 			enterMatchOnTeam(player, payload)
 		end
+	elseif actionName == "EnterPractice" then
+		enterPracticeMode(player)
 	elseif actionName == "ExitToLobby" then
 		exitMatchToLobby(player)
 	end
@@ -578,6 +639,7 @@ Players.PlayerAdded:Connect(function(player: Player)
 end)
 
 Players.PlayerRemoving:Connect(function(player: Player)
+	PracticeManager.exitPlayer(player)
 	if ballController.Owner == player then
 		ballController:releasePossession(0.1)
 	end
@@ -589,6 +651,7 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	end
 	activeSlides[player] = nil
 	playerCooldowns[player] = nil
+	playerAppearances[player] = nil
 	playerDataManager:unloadPlayer(player)
 	matchManager:removePlayer(player)
 	task.defer(function()
@@ -647,11 +710,16 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	end
 	local data = if typeof(payload) == "table" then payload else {}
 
-	-- Tasks 21 & 23: Scorer triggers goal celebration (G tap or G wheel selection)
-	-- and syncs every teammate on the scoring team to perform it live
 	if actionName == "TriggerCelebration" then
 		local requestedId = if typeof(data.celebrationId) == "string" then data.celebrationId else nil
 		triggerTeamGoalCelebration(player, requestedId)
+		return
+	end
+
+	if isPlayerInPractice(player) then
+		if actionName == "ResetPlay" then
+			PracticeManager.resetDrill(player)
+		end
 		return
 	end
 
@@ -786,7 +854,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 	end
 
 	for player, slide in activeSlides do
-		if now >= slide.endTime or not player.Parent or isPlayerInLobby(player) or shouldFreezeBall then
+		if now >= slide.endTime or not player.Parent or isPlayerInLobby(player) or isPlayerInPractice(player) or shouldFreezeBall then
 			activeSlides[player] = nil
 		else
 			local char = player.Character
