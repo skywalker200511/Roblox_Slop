@@ -1,17 +1,18 @@
 --!strict
 -- Split Lobby Locker Room (Right Side [L]) & Dedicated Item Shop (Left Side [B])
--- + Live 3D Orbit Preview Camera:
+-- + Live 3D Orbit Preview Camera & Click-Card Try-On / Equip:
 -- - Right-side top-right Lobby bar: Coin balance + pop-out "LOCKER ROOM [L]" button
 --   with custom jersey-on-hanger icon, 3D arcade lip, animated gloss sweep & hover pop
---   -> Opens the pure Right-Side Locker Room drawer (owned/free items + 1–99 Jersey Number editor, NO Shop tab)
+--   -> Opens the pure Right-Side Locker Room drawer (owned/free items + 1–99 Jersey Number editor)
 -- - Left-side Lobby bar: pop-out "ITEM SHOP [B]" button with custom shopping cart icon,
 --   3D arcade lip, pulsing glow, animated gloss sweep & hover pop
---   -> Opens the dedicated Left-Side Item Shop drawer with bespoke 60 FPS floating item logos beside every name
--- - Live coin reward toast notification (works on both pitch and lobby on goals/assists/tackles/MVP)
--- - 5 Category Tabs in both menus: LOOK, KIT, BOOTS, GEAR, CELEBS
--- - Live Celebration Preview ("PREVIEW" / "REPLAY" button on every owned & locked celebration)
--- - Smooth 3D orbit preview camera automatically framing the character on the open half of the screen
---   (left viewport for Locker Room, right viewport for Shop) with drag-to-rotate and Front/Back toggle.
+--   -> Opens the dedicated Left-Side Item Shop drawer with bespoke 60 FPS floating item logos
+-- - Clicking ANY item card equips it live on your character (permanent equip for owned
+--   Locker Room items; live 3D try-on preview for locked Shop items, automatically
+--   restoring your owned outfit when closing the Shop) — same for Celebrations with
+--   no separate PREVIEW button.
+-- - Smooth 3D orbit preview camera automatically framing the character on the open half
+--   of the screen with drag-to-rotate and Front/Back toggle.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -45,6 +46,8 @@ local THEME = {
 	Green = P.Lime,
 	EquippedTop = Color3.fromRGB(32, 92, 74),
 	EquippedBottom = Color3.fromRGB(20, 56, 48),
+	PreviewTop = Color3.fromRGB(24, 72, 114),
+	PreviewBottom = Color3.fromRGB(18, 42, 76),
 	DisabledBg = Color3.fromRGB(42, 36, 68),
 }
 
@@ -172,6 +175,17 @@ function LockerRoomController.new(
 	self.DataSyncRemote = dataSyncRemote
 	self.CameraController = cameraController
 	self.LocalPlayer = Players.LocalPlayer
+	self.CosmeticPreviewRemote = nil :: RemoteEvent?
+
+	task.spawn(function()
+		local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 10)
+		if remotesFolder then
+			local re = remotesFolder:WaitForChild("CosmeticPreview", 10)
+			if re and re:IsA("RemoteEvent") then
+				self.CosmeticPreviewRemote = re
+			end
+		end
+	end)
 
 	self.IsOpen = false
 	self.WasMouseLocked = true
@@ -197,7 +211,8 @@ function LockerRoomController.new(
 	self.IsDraggingViewport = false
 	self.LastDragX = 0
 
-	-- Live celebration preview state
+	-- Live Shop try-on preview state (Slot -> itemId) + Celebration preview state
+	self.PreviewOverrides = {} :: { [string]: string }
 	self.PreviewingCelebrationId = nil :: string?
 	self.PreviewEndTime = 0
 
@@ -226,8 +241,19 @@ function LockerRoomController.new(
 			self.Loadout = payload.loadout
 		end
 
+		-- Drop any Shop try-on overrides for items that are now owned (just purchased)
+		for slotName, itemId in pairs(self.PreviewOverrides) do
+			if self:_isOwned(itemId) then
+				self.PreviewOverrides[slotName] = nil
+			end
+		end
+
 		self:_updateCoinLabels()
+		self:_updateResetPreviewButton()
 		if self.IsOpen then
+			if self.ActiveMode == "Shop" and self:_hasActivePreviewOverrides() then
+				self:_pushShopPreviewToServer()
+			end
 			self:_rebuildItemList()
 		end
 
@@ -264,11 +290,116 @@ function LockerRoomController:_isEquipped(item: CosmeticsConfig.CosmeticItem): b
 	return (self.Loadout :: any)[item.Slot] == item.Id
 end
 
+function LockerRoomController:_isTryingOn(item: CosmeticsConfig.CosmeticItem): boolean
+	if item.Slot == "Celebration" then
+		return self.PreviewingCelebrationId == item.Id
+	end
+	return self.PreviewOverrides[item.Slot] == item.Id
+end
+
+function LockerRoomController:_hasActivePreviewOverrides(): boolean
+	for _ in pairs(self.PreviewOverrides) do
+		return true
+	end
+	return false
+end
+
 function LockerRoomController:_getActiveDrawerUI(): DrawerUI
 	if self.ActiveMode == "Shop" then
 		return self.ShopDrawerUI
 	end
 	return self.LockerDrawerUI
+end
+
+function LockerRoomController:_updateResetPreviewButton()
+	if not self.ResetPreviewBtn then
+		return
+	end
+	local show = self.IsOpen and (self.ActiveMode == "Shop") and self:_hasActivePreviewOverrides()
+	self.ResetPreviewBtn.Visible = show
+end
+
+function LockerRoomController:_buildMergedPreviewLoadout(): CosmeticsConfig.PlayerLoadout
+	local merged = CosmeticsConfig.cloneDefaultLoadout()
+	local mergedAny = merged :: any
+	local baseAny = self.Loadout :: any
+	for slotName in CosmeticsConfig.ValidSlots do
+		if typeof(baseAny[slotName]) == "string" then
+			mergedAny[slotName] = baseAny[slotName]
+		end
+	end
+	merged.JerseyNumber = self.Loadout.JerseyNumber or 10
+
+	for slotName, itemId in pairs(self.PreviewOverrides) do
+		if slotName ~= "Celebration" and CosmeticsConfig.ValidSlots[slotName] then
+			mergedAny[slotName] = itemId
+		end
+	end
+	return merged
+end
+
+function LockerRoomController:_pushShopPreviewToServer()
+	if not self:_isInLobby() then
+		return
+	end
+	local remote = self.CosmeticPreviewRemote
+	if not remote then
+		local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+		local found = if remotesFolder then remotesFolder:FindFirstChild("CosmeticPreview") else nil
+		if found and found:IsA("RemoteEvent") then
+			remote = found
+			self.CosmeticPreviewRemote = found
+		end
+	end
+	if remote then
+		remote:FireServer("ApplyPreview", self:_buildMergedPreviewLoadout())
+	end
+end
+
+function LockerRoomController:_restoreRealLoadoutOnServer()
+	-- Re-equip an already-owned slot (SkinColor) so init.server.luau refreshes the
+	-- character rig straight from the authoritative PlayerDataManager profile.
+	local ownedSkin = self.Loadout.SkinColor or "skin_light_warm"
+	self.ShopActionRemote:FireServer("EquipItem", ownedSkin)
+end
+
+function LockerRoomController:clearShopPreviews(skipRebuild: boolean?)
+	local hadAny = self:_hasActivePreviewOverrides()
+	table.clear(self.PreviewOverrides)
+	self:_updateResetPreviewButton()
+	if hadAny then
+		self:_restoreRealLoadoutOnServer()
+		if not skipRebuild and self.IsOpen then
+			self:_rebuildItemList()
+		end
+	end
+end
+
+function LockerRoomController:toggleShopTryOn(item: CosmeticsConfig.CosmeticItem)
+	if item.Slot == "Celebration" then
+		self:startCelebrationPreview(item)
+		return
+	end
+
+	if self.PreviewOverrides[item.Slot] == item.Id then
+		self.PreviewOverrides[item.Slot] = nil
+		if self:_hasActivePreviewOverrides() then
+			self:_pushShopPreviewToServer()
+		else
+			self:_restoreRealLoadoutOnServer()
+		end
+		self:_setStatus("Removed " .. item.Name .. " try-on", THEME.Muted)
+	else
+		self.PreviewOverrides[item.Slot] = item.Id
+		self:_pushShopPreviewToServer()
+		local accent = if item.Rarity == "Legendary" then P.Gold else P.Cyan
+		self:_setStatus("★ Trying on " .. item.Name .. " — click BUY to unlock!", accent)
+	end
+
+	self:_updateResetPreviewButton()
+	if self.IsOpen then
+		self:_rebuildItemList()
+	end
 end
 
 function LockerRoomController:startCelebrationPreview(item: CosmeticsConfig.CosmeticItem)
@@ -285,7 +416,11 @@ function LockerRoomController:startCelebrationPreview(item: CosmeticsConfig.Cosm
 	char:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
 
 	local accent = if item.Rarity == "Legendary" then THEME.Gold else P.Cyan
-	self:_setStatus("★ Previewing " .. item.Name, accent)
+	if self:_isOwned(item.Id) then
+		self:_setStatus("★ Equipped & playing " .. item.Name, P.Lime)
+	else
+		self:_setStatus("★ Trying on " .. item.Name .. " — click BUY to unlock!", accent)
+	end
 
 	if self.IsOpen and self.ActiveTab == "Celebrations" then
 		self:_rebuildItemList()
@@ -359,7 +494,6 @@ function LockerRoomController:_createPopOutActionButton(config: {
 	btn.ZIndex = 6
 	btn.Parent = wrapper
 
-	-- Vibrant multi-stop gradient, crisp bright border, pulsing outer halo & chunky 3D extruded base lip
 	UIStyle.addCorner(btn, 15)
 	UIStyle.addTriGradient(btn, config.GradColors[1], config.GradColors[2], config.GradColors[3], 18)
 	UIStyle.addBorder(btn, config.BorderColor, 2.8, 0)
@@ -368,7 +502,6 @@ function LockerRoomController:_createPopOutActionButton(config: {
 	lip.BackgroundTransparency = 0.04
 	UIStyle.addBorder(lip, P.InkDark, 1.5, 0.25)
 
-	-- Clipped arcade racing stripes + top glossy sheen + animated diagonal light sweep
 	UIStyle.addDiagonalStripes(btn, 15, Color3.fromRGB(255, 255, 255), 0.87, 6, 16, 7)
 	UIStyle.addTopGloss(btn, 15, 5)
 
@@ -396,7 +529,6 @@ function LockerRoomController:_createPopOutActionButton(config: {
 	shineBar.ZIndex = 8
 	shineBar.Parent = shineClip
 
-	-- Circular pop-out icon medallion on the left side of the button
 	local iconBadge = Instance.new("Frame")
 	iconBadge.Name = "IconMedallion"
 	iconBadge.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -413,7 +545,6 @@ function LockerRoomController:_createPopOutActionButton(config: {
 
 	config.BuildIcon(iconBadge)
 
-	-- Bold two-line arcade typography in the center
 	local titleLbl = Instance.new("TextLabel")
 	titleLbl.Name = "Title"
 	titleLbl.Size = UDim2.new(1, -96, 0, 24)
@@ -444,7 +575,6 @@ function LockerRoomController:_createPopOutActionButton(config: {
 	subLbl.Parent = btn
 	UIStyle.addTextOutline(subLbl, P.InkDark, 1.3)
 
-	-- Tactile keycap pill on the right edge ([B] / [L])
 	local keycap = Instance.new("Frame")
 	keycap.Name = "Keycap"
 	keycap.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -622,7 +752,7 @@ function LockerRoomController:_buildDrawerPanel(
 		self:close()
 	end)
 
-	-- 5 Category Sub-Tabs right beneath header (no Mode Switcher bar!)
+	-- 5 Category Sub-Tabs right beneath header
 	local tabBar = Instance.new("Frame")
 	tabBar.Name = "TabBar"
 	tabBar.Size = UDim2.new(1, -24, 0, 36)
@@ -699,7 +829,7 @@ function LockerRoomController:_buildDrawerPanel(
 	statusBar.BackgroundColor3 = THEME.PanelDark
 	statusBar.BorderSizePixel = 0
 	statusBar.Font = Enum.Font.GothamBlack
-	statusBar.Text = "GOAL +5  •  ASSIST +5  •  TACKLE +1  •  MATCH +20  •  MVP +10"
+	statusBar.Text = "CLICK ANY ITEM TO TRY ON / EQUIP  •  GOAL +5  •  MATCH +20"
 	statusBar.TextColor3 = P.Gold
 	statusBar.TextSize = 10
 	statusBar.ZIndex = 8
@@ -884,6 +1014,32 @@ function LockerRoomController:_buildUI()
 	overlay.Visible = false
 	overlay.Parent = gui
 
+	-- Floating "RESET TRY-ON" button above OrbitBar (only visible when trying on Shop items)
+	local resetPreviewBtn = Instance.new("TextButton")
+	resetPreviewBtn.Name = "ResetTryOnButton"
+	resetPreviewBtn.Size = UDim2.new(0, 168, 0, 34)
+	resetPreviewBtn.Position = UDim2.new(1, -192, 1, -110)
+	resetPreviewBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	resetPreviewBtn.BorderSizePixel = 0
+	resetPreviewBtn.AutoButtonColor = true
+	resetPreviewBtn.Font = Enum.Font.GothamBlack
+	resetPreviewBtn.Text = "↺ RESET TRY-ON"
+	resetPreviewBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	resetPreviewBtn.TextSize = 12
+	resetPreviewBtn.Visible = false
+	resetPreviewBtn.ZIndex = 6
+	resetPreviewBtn.Parent = overlay
+	UIStyle.addCorner(resetPreviewBtn, 10)
+	UIStyle.addGradient(resetPreviewBtn, P.CoralRed, Color3.fromRGB(168, 38, 72), 90)
+	UIStyle.addBorder(resetPreviewBtn, Color3.fromRGB(255, 194, 210), 1.8)
+	UIStyle.addSoftGlow(resetPreviewBtn, P.Pink, 10, 4, 0.80)
+	UIStyle.addSlopShadow(resetPreviewBtn, 10, 3)
+	UIStyle.addTextOutline(resetPreviewBtn, P.InkDark, 1.4)
+	resetPreviewBtn.MouseButton1Click:Connect(function()
+		self:clearShopPreviews(false)
+		self:_setStatus("Restored your equipped outfit", P.Cyan)
+	end)
+
 	-- 3D Character Orbit Controls (bottom-left for Locker, bottom-right for Shop)
 	local orbitBar = Instance.new("Frame")
 	orbitBar.Name = "OrbitControls"
@@ -950,7 +1106,7 @@ function LockerRoomController:_buildUI()
 	dragHint.Parent = orbitBar
 	UIStyle.addTextOutline(dragHint, P.InkDark, 1.2)
 
-	-- Dedicated Right-Side Locker Room Drawer (NO Shop tab)
+	-- Dedicated Right-Side Locker Room Drawer (owned/free items)
 	local lockerDrawerUI = self:_buildDrawerPanel(
 		overlay,
 		"LockerDrawer",
@@ -965,7 +1121,7 @@ function LockerRoomController:_buildUI()
 		P.Cyan
 	)
 
-	-- Dedicated Left-Side Item Shop Drawer (with floating item logos)
+	-- Dedicated Left-Side Item Shop Drawer (with floating item logos + click-to-try-on)
 	local shopDrawerUI = self:_buildDrawerPanel(
 		overlay,
 		"ShopDrawer",
@@ -989,6 +1145,7 @@ function LockerRoomController:_buildUI()
 	self.ToastLabel = toastLabel
 	self.Overlay = overlay
 	self.OrbitBar = orbitBar
+	self.ResetPreviewBtn = resetPreviewBtn
 	self.LockerDrawerUI = lockerDrawerUI
 	self.ShopDrawerUI = shopDrawerUI
 
@@ -1149,7 +1306,7 @@ function LockerRoomController:_setTab(tabId: string)
 	self.ZoomOffset = 0
 	self.LocalPlayer:SetAttribute("LockerPreviewTab", tabId)
 	self:_updateTabStyles()
-	self:_rebuildItemList()
+	self:_rebuildItemList(true)
 end
 
 function LockerRoomController:_clearScrollItems(scroll: ScrollingFrame)
@@ -1354,15 +1511,18 @@ function LockerRoomController:_addItemCard(
 	local equipped = self:_isEquipped(item)
 	local canAfford = self.Coins >= item.Price
 	local isCelebration = (item.Slot == "Celebration")
-	local isPreviewing = isCelebration and (self.PreviewingCelebrationId == item.Id)
+	local isTryingOn = self:_isTryingOn(item)
 	local isLegendary = (item.Rarity == "Legendary")
 
 	local cardHeight = if isShopCard then 72 else 60
-	local card = Instance.new("Frame")
+	-- Entire card is a clickable TextButton so clicking anywhere tries on / equips the item
+	local card = Instance.new("TextButton")
 	card.Name = "Item_" .. item.Id
 	card.Size = UDim2.new(1, 0, 0, cardHeight)
 	card.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 	card.BorderSizePixel = 0
+	card.AutoButtonColor = false
+	card.Text = ""
 	card.LayoutOrder = order
 	card.ZIndex = 8
 	card.Parent = scroll
@@ -1370,6 +1530,8 @@ function LockerRoomController:_addItemCard(
 
 	if equipped then
 		UIStyle.addGradient(card, THEME.EquippedTop, THEME.EquippedBottom, 100)
+	elseif isTryingOn then
+		UIStyle.addGradient(card, THEME.PreviewTop, THEME.PreviewBottom, 100)
 	elseif isLegendary then
 		local legGrad = UIStyle.addTriGradient(
 			card,
@@ -1383,14 +1545,14 @@ function LockerRoomController:_addItemCard(
 		UIStyle.addGradient(card, rStyle.CardTop, rStyle.CardBottom, 100)
 	end
 
-	local strokeCol = if isPreviewing
+	local baseStrokeCol = if isTryingOn
 		then P.Cyan
 		elseif equipped then P.Lime
 		elseif isLegendary then P.Gold
 		else rarityCol
-	local strokeThick = if (equipped or isPreviewing or isLegendary) then 2.2 else 1.4
-	local strokeTrans = if (equipped or isPreviewing or isLegendary) then 0.04 else 0.35
-	UIStyle.addBorder(card, strokeCol, strokeThick, strokeTrans)
+	local baseStrokeThick = if (equipped or isTryingOn or isLegendary) then 2.3 else 1.4
+	local baseStrokeTrans = if (equipped or isTryingOn or isLegendary) then 0.04 else 0.35
+	local cardStroke = UIStyle.addBorder(card, baseStrokeCol, baseStrokeThick, baseStrokeTrans)
 
 	if isLegendary then
 		UIStyle.addDiagonalStripes(card, 11, P.Gold, 0.84, 7, 14, 8)
@@ -1399,6 +1561,8 @@ function LockerRoomController:_addItemCard(
 		UIStyle.addDiagonalStripes(card, 11, P.Pink, 0.87, 5, 14, 8)
 	elseif equipped then
 		UIStyle.addSpeedAccents(card, 11, P.Lime, 0.86, 8)
+	elseif isTryingOn then
+		UIStyle.addSpeedAccents(card, 11, P.Cyan, 0.82, 8)
 	else
 		UIStyle.addSpeedAccents(card, 11, rarityCol, rStyle.PatternAlpha, 8)
 	end
@@ -1407,16 +1571,15 @@ function LockerRoomController:_addItemCard(
 	local strip = Instance.new("Frame")
 	strip.Size = UDim2.new(0, 7, 1, -12)
 	strip.Position = UDim2.new(0, 6, 0, 6)
-	strip.BackgroundColor3 = rarityCol
+	strip.BackgroundColor3 = if isTryingOn then P.Cyan else rarityCol
 	strip.BorderSizePixel = 0
+	strip.Active = false
 	strip.ZIndex = 10
 	strip.Parent = card
 	UIStyle.addCorner(strip, 4)
-	UIStyle.addGradient(strip, Color3.fromRGB(255, 255, 255), rarityCol, 90)
+	UIStyle.addGradient(strip, Color3.fromRGB(255, 255, 255), if isTryingOn then P.Cyan else rarityCol, 90)
 
-	-- Visual preview beside the item name:
-	-- Shop cards ALWAYS get a bespoke 60 FPS floating visual logo of the item;
-	-- Locker cards keep the clean color swatch for color items.
+	-- Visual preview beside the item name
 	local textLeft = 20
 	if isShopCard then
 		local iconHandle = CosmeticIconBuilder.createIcon(card, item, rarityCol, order * 0.65)
@@ -1428,6 +1591,7 @@ function LockerRoomController:_addItemCard(
 		swatch.Position = UDim2.new(0, 20, 0.5, -15)
 		swatch.BackgroundColor3 = item.Color
 		swatch.BorderSizePixel = 0
+		swatch.Active = false
 		swatch.ZIndex = 10
 		swatch.Parent = card
 		UIStyle.addCorner(swatch, 15)
@@ -1435,7 +1599,8 @@ function LockerRoomController:_addItemCard(
 		textLeft = 58
 	end
 
-	local rightReserved = if isCelebration then 182 else 110
+	-- Uniform right padding (no separate PREVIEW button anymore)
+	local rightReserved = 112
 	local nameTopY = if isShopCard then 13 else 8
 	local metaTopY = if isShopCard then 38 else 32
 
@@ -1449,6 +1614,7 @@ function LockerRoomController:_addItemCard(
 	nameLbl.Text = if item.VFX then (item.Name .. "  ★") else item.Name
 	nameLbl.TextColor3 = if isLegendary then P.Gold else THEME.Text
 	nameLbl.TextSize = 13
+	nameLbl.Active = false
 	nameLbl.ZIndex = 10
 	nameLbl.Parent = card
 	UIStyle.addTextOutline(nameLbl, P.InkDark, 1.4)
@@ -1464,42 +1630,55 @@ function LockerRoomController:_addItemCard(
 	if item.VFX then
 		tagStr ..= " VFX"
 	end
-	metaLbl.Text = string.format("%s  •  %s", tagStr, item.Description)
-	metaLbl.TextColor3 = rarityCol:Lerp(THEME.Text, 0.45)
+	if isTryingOn and not owned then
+		metaLbl.Text = string.format("TRYING ON  •  %s  •  %s", tagStr, item.Description)
+		metaLbl.TextColor3 = P.Cyan
+	else
+		metaLbl.Text = string.format("%s  •  %s", tagStr, item.Description)
+		metaLbl.TextColor3 = rarityCol:Lerp(THEME.Text, 0.45)
+	end
 	metaLbl.TextSize = 10
+	metaLbl.Active = false
 	metaLbl.ZIndex = 10
 	metaLbl.Parent = card
 
-	if isCelebration then
-		local previewBtn = Instance.new("TextButton")
-		previewBtn.Name = "PreviewButton"
-		previewBtn.Size = UDim2.new(0, 68, 0, 34)
-		previewBtn.Position = UDim2.new(1, -172, 0.5, -17)
-		previewBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-		previewBtn.BorderSizePixel = 0
-		previewBtn.AutoButtonColor = true
-		previewBtn.Font = Enum.Font.GothamBlack
-		previewBtn.Text = if isPreviewing then "REPLAY" else "PREVIEW"
-		previewBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-		previewBtn.TextSize = 11
-		previewBtn.ZIndex = 10
-		previewBtn.Parent = card
-		UIStyle.addCorner(previewBtn, 9)
-		if isPreviewing then
-			UIStyle.addGradient(previewBtn, P.Pink, P.Purple, 90)
-			UIStyle.addBorder(previewBtn, Color3.fromRGB(255, 204, 234), 1.6)
-		else
-			UIStyle.addGradient(previewBtn, P.SkyBlue, Color3.fromRGB(40, 88, 178), 90)
-			UIStyle.addBorder(previewBtn, P.Cyan, 1.5)
-		end
-		UIStyle.addTextOutline(previewBtn, P.InkDark, 1.3)
+	-- Subtle hover highlight so cards clearly feel clickable
+	card.MouseEnter:Connect(function()
+		cardStroke.Color = Color3.fromRGB(255, 255, 255)
+		cardStroke.Transparency = 0.05
+	end)
+	card.MouseLeave:Connect(function()
+		cardStroke.Color = baseStrokeCol
+		cardStroke.Transparency = baseStrokeTrans
+	end)
 
-		previewBtn.MouseButton1Click:Connect(function()
+	local function equipOwnedItem()
+		if equipped then
+			if isCelebration then
+				self:startCelebrationPreview(item)
+			end
+			return
+		end
+		(self.Loadout :: any)[item.Slot] = item.Id
+		self.ShopActionRemote:FireServer("EquipItem", item.Id)
+		if isCelebration then
 			self:startCelebrationPreview(item)
-		end)
+		else
+			self:_setStatus("★ Equipped " .. item.Name, THEME.Green)
+			self:_rebuildItemList()
+		end
 	end
 
-	local actionWidth = if isCelebration then 90 else 96
+	-- Clicking the item card equips owned items (or tries on locked Shop items live on your character)
+	card.MouseButton1Click:Connect(function()
+		if owned then
+			equipOwnedItem()
+		else
+			self:toggleShopTryOn(item)
+		end
+	end)
+
+	local actionWidth = 96
 	local actionBtn = Instance.new("TextButton")
 	actionBtn.Name = "ActionButton"
 	actionBtn.Size = UDim2.new(0, actionWidth, 0, 34)
@@ -1509,7 +1688,7 @@ function LockerRoomController:_addItemCard(
 	actionBtn.AutoButtonColor = not equipped
 	actionBtn.Font = Enum.Font.GothamBlack
 	actionBtn.TextSize = 12
-	actionBtn.ZIndex = 10
+	actionBtn.ZIndex = 12
 	actionBtn.Parent = card
 	UIStyle.addCorner(actionBtn, 9)
 
@@ -1538,22 +1717,11 @@ function LockerRoomController:_addItemCard(
 	end
 
 	actionBtn.MouseButton1Click:Connect(function()
-		if equipped then
-			if isCelebration then
-				self:startCelebrationPreview(item)
-			end
-			return
-		end
 		if owned then
-			(self.Loadout :: any)[item.Slot] = item.Id
-			self.ShopActionRemote:FireServer("EquipItem", item.Id)
-			if isCelebration then
-				self:startCelebrationPreview(item)
-			else
-				self:_setStatus("★ Equipped " .. item.Name, THEME.Green)
-				self:_rebuildItemList()
-			end
+			equipOwnedItem()
 		elseif canAfford then
+			self.PreviewOverrides[item.Slot] = nil
+			self:_updateResetPreviewButton()
 			self.ShopActionRemote:FireServer("BuyItem", item.Id)
 			if isCelebration then
 				self:startCelebrationPreview(item)
@@ -1561,15 +1729,21 @@ function LockerRoomController:_addItemCard(
 				self:_setStatus("★ Purchasing " .. item.Name .. "...", THEME.Gold)
 			end
 		else
+			-- Let player preview it even if they can't afford it yet, while showing how many coins they need
+			if not isTryingOn then
+				self:toggleShopTryOn(item)
+			end
 			local need = item.Price - self.Coins
 			self:_setStatus(string.format("Need %d more coins to unlock %s", need, item.Name), P.CoralRed)
 		end
 	end)
 end
 
-function LockerRoomController:_rebuildItemList()
+function LockerRoomController:_rebuildItemList(resetScroll: boolean?)
 	local isShopMode = (self.ActiveMode == "Shop")
 	local scroll = self:_getActiveDrawerUI().ItemsScroll
+	local savedCanvasPos = if resetScroll then Vector2.zero else scroll.CanvasPosition
+
 	self:_clearScrollItems(scroll)
 	local order = 1
 
@@ -1627,6 +1801,8 @@ function LockerRoomController:_rebuildItemList()
 		empty.ZIndex = 9
 		empty.Parent = scroll
 	end
+
+	scroll.CanvasPosition = savedCanvasPos
 end
 
 function LockerRoomController:_forceCharacterVisible()
@@ -1656,6 +1832,11 @@ function LockerRoomController:open(mode: string?)
 	end
 
 	local wasAlreadyOpen = self.IsOpen
+	-- Switching from Shop -> Locker restores real outfit cleanly
+	if targetMode ~= "Shop" and self:_hasActivePreviewOverrides() then
+		self:clearShopPreviews(true)
+	end
+
 	self.IsOpen = true
 	self.ActiveMode = targetMode
 	self.IsDraggingViewport = false
@@ -1669,15 +1850,15 @@ function LockerRoomController:open(mode: string?)
 	self.LocalPlayer:SetAttribute("LockerRoomOpen", true)
 	self.LocalPlayer:SetAttribute("LockerPreviewTab", self.ActiveTab)
 
-	-- Show only the requested drawer and move Orbit Controls to the open side of the screen
 	local isShop = (targetMode == "Shop")
 	self.ShopDrawerUI.Frame.Visible = isShop
 	self.LockerDrawerUI.Frame.Visible = not isShop
 	self.OrbitBar.Position = if isShop then UDim2.new(1, -380, 1, -68) else UDim2.new(0, 24, 1, -68)
+	self:_updateResetPreviewButton()
 
 	self:_forceCharacterVisible()
 	self:_updateTabStyles()
-	self:_rebuildItemList()
+	self:_rebuildItemList(true)
 	self.Overlay.Visible = true
 	self.LobbyTopBar.Visible = false
 	self.LobbyShopBar.Visible = false
@@ -1695,11 +1876,13 @@ function LockerRoomController:close()
 	end
 
 	self:stopCelebrationPreview(true)
+	self:clearShopPreviews(true)
 	self.IsOpen = false
 	self.IsDraggingViewport = false
 	self.Overlay.Visible = false
 	self.LockerDrawerUI.Frame.Visible = false
 	self.ShopDrawerUI.Frame.Visible = false
+	self:_updateResetPreviewButton()
 	table.clear(self.FloatingIcons)
 
 	self.LocalPlayer:SetAttribute("LockerRoomOpen", false)
@@ -1776,8 +1959,6 @@ function LockerRoomController:_updatePreviewCamera(dt: number)
 	else
 		camRight = Vector3.new(1, 0, 0)
 	end
-	-- Frame character on the LEFT when Locker (right drawer) is open,
-	-- and on the RIGHT when Shop (left drawer) is open.
 	local frameSign = if self.ActiveMode == "Shop" then -1 else 1
 	local framedLook = focusPoint + camRight * (self.CurrentDist * 0.21 * frameSign)
 
@@ -1802,7 +1983,7 @@ function LockerRoomController:update(dt: number)
 
 	if self.StatusHideAt > 0 and now >= self.StatusHideAt then
 		self.StatusHideAt = 0
-		local defaultTxt = "GOAL +5  •  ASSIST +5  •  TACKLE +1  •  MATCH +20  •  MVP +10"
+		local defaultTxt = "CLICK ANY ITEM TO TRY ON / EQUIP  •  GOAL +5  •  MATCH +20"
 		self.LockerDrawerUI.StatusBar.Text = defaultTxt
 		self.LockerDrawerUI.StatusBar.TextColor3 = P.Gold
 		self.ShopDrawerUI.StatusBar.Text = defaultTxt
@@ -1851,11 +2032,9 @@ function LockerRoomController:update(dt: number)
 			)
 			pop.IconBadge.Rotation = pop.CurrentIconRot
 
-			-- Breathing outer halo glow (brighter on hover)
 			local baseAlpha = if pop.Hovered then 0.50 else 0.68
 			pop.Glow.BackgroundTransparency = math.clamp(baseAlpha + math.sin(now * 3.4 + pop.Phase) * 0.09, 0.35, 0.85)
 
-			-- Periodic diagonal specular shine sweep across the button
 			local cycle = (now + pop.Phase * 1.1) % 3.2
 			if cycle < 0.62 then
 				local p = cycle / 0.62
