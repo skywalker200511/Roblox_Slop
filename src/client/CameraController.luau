@@ -5,7 +5,8 @@
 -- directional yaw resets (for side swaps & team spawns), deterministic cursor
 -- lock control for UI modals, camera override yield during cinematic Goal
 -- Replays & Locker Room preview, impact shake on Power Shots, dual-GK raycast
--- filter, and cached character transparency updates.
+-- filter, and dynamic full-body hiding (including hair, eyebrows, shoulders,
+-- accessories, SurfaceGuis, decals, and Legendary VFX) in first-person view.
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -49,7 +50,12 @@ function CameraController.new()
 
 	self.CachedCharacter = nil :: Model?
 	self.CachedParts = {} :: { BasePart }
+	self.CachedVisuals = {} :: { Instance }
+	self.DescendantAddedConn = nil :: RBXScriptConnection?
+	self.DescendantRemovingConn = nil :: RBXScriptConnection?
+	self.CacheDirty = false
 	self.LastAppliedTransparency = -1
+	self.LastHiddenExtras = false
 	self.LastRayFilterUpdate = 0
 	self.RayParams = RaycastParams.new()
 	self.RayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -215,6 +221,10 @@ function CameraController:setOverrideActive(active: boolean)
 	self.OverrideActive = active
 	if active then
 		self:_stopRightClickLook(false)
+		-- Ensure character is fully visible whenever an external camera takes over (Locker Room / Replay / Celebration)
+		if self.CachedCharacter and self.CachedCharacter.Parent then
+			self:_applyTransparencyValue(self.CachedCharacter, 0, false)
+		end
 	else
 		self.LastAppliedTransparency = -1
 		self.Initialized = false
@@ -298,31 +308,124 @@ function CameraController:getPlanarRight(): Vector3
 	return rotCF.RightVector
 end
 
-function CameraController:_cacheCharacterParts(character: Model)
-	if self.CachedCharacter == character then
-		return
-	end
-	self.CachedCharacter = character
-	self.LastAppliedTransparency = -1
+local function isExtraHideableVisual(inst: Instance): boolean
+	return inst:IsA("SurfaceGui")
+		or inst:IsA("BillboardGui")
+		or inst:IsA("ParticleEmitter")
+		or inst:IsA("Trail")
+		or inst:IsA("Beam")
+		or inst:IsA("Decal")
+		or inst:IsA("Texture")
+end
+
+function CameraController:_rebuildCharacterCache(character: Model)
 	local parts: { BasePart } = {}
+	local visuals: { Instance } = {}
 	for _, desc in character:GetDescendants() do
 		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
 			table.insert(parts, desc)
+		elseif isExtraHideableVisual(desc) then
+			table.insert(visuals, desc)
 		end
 	end
 	self.CachedParts = parts
+	self.CachedVisuals = visuals
+	self.CacheDirty = false
+	self.LastAppliedTransparency = -1
 end
 
-function CameraController:_applyCharacterTransparency(character: Model, inFirstPerson: boolean)
+function CameraController:_cacheCharacterParts(character: Model)
+	if self.CachedCharacter == character then
+		if self.CacheDirty then
+			self:_rebuildCharacterCache(character)
+		end
+		return
+	end
+
+	if self.DescendantAddedConn then
+		self.DescendantAddedConn:Disconnect()
+		self.DescendantAddedConn = nil
+	end
+	if self.DescendantRemovingConn then
+		self.DescendantRemovingConn:Disconnect()
+		self.DescendantRemovingConn = nil
+	end
+
+	self.CachedCharacter = character
+	self:_rebuildCharacterCache(character)
+
+	-- Track dynamically welded cosmetics (hair, eyebrows, accessories, boots, VFX)
+	self.DescendantAddedConn = character.DescendantAdded:Connect(function(desc: Instance)
+		if (desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart") or isExtraHideableVisual(desc) then
+			self.CacheDirty = true
+		end
+	end)
+	self.DescendantRemovingConn = character.DescendantRemoving:Connect(function(desc: Instance)
+		if (desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart") or isExtraHideableVisual(desc) then
+			self.CacheDirty = true
+		end
+	end)
+end
+
+function CameraController:_applyTransparencyValue(character: Model, targetMod: number, hideExtras: boolean)
 	self:_cacheCharacterParts(character)
-	local targetMod = if inFirstPerson then 1 else self.ExternalTransparency
-	if math.abs(targetMod - self.LastAppliedTransparency) < 0.002 then
+	if math.abs(targetMod - self.LastAppliedTransparency) < 0.002 and hideExtras == self.LastHiddenExtras then
 		return
 	end
 	self.LastAppliedTransparency = targetMod
+	self.LastHiddenExtras = hideExtras
+
 	for _, part in self.CachedParts do
-		part.LocalTransparencyModifier = targetMod
+		if part.Parent then
+			part.LocalTransparencyModifier = targetMod
+		end
 	end
+
+	for _, vis in self.CachedVisuals do
+		if not vis.Parent then
+			continue
+		end
+		if vis:IsA("Decal") or vis:IsA("Texture") then
+			if hideExtras then
+				if vis:GetAttribute("_fpOrigTransp") == nil then
+					vis:SetAttribute("_fpOrigTransp", vis.Transparency)
+				end
+				vis.Transparency = 1
+			else
+				local orig = vis:GetAttribute("_fpOrigTransp")
+				if typeof(orig) == "number" then
+					vis.Transparency = orig
+					vis:SetAttribute("_fpOrigTransp", nil)
+				end
+			end
+		elseif
+			vis:IsA("SurfaceGui")
+			or vis:IsA("BillboardGui")
+			or vis:IsA("ParticleEmitter")
+			or vis:IsA("Trail")
+			or vis:IsA("Beam")
+		then
+			local toggleObj = vis :: any
+			if hideExtras then
+				if vis:GetAttribute("_fpOrigEnabled") == nil then
+					vis:SetAttribute("_fpOrigEnabled", toggleObj.Enabled == true)
+				end
+				toggleObj.Enabled = false
+			else
+				local orig = vis:GetAttribute("_fpOrigEnabled")
+				if orig ~= nil then
+					toggleObj.Enabled = orig == true
+					vis:SetAttribute("_fpOrigEnabled", nil)
+				end
+			end
+		end
+	end
+end
+
+function CameraController:_applyCharacterTransparency(character: Model, hideFullBody: boolean)
+	local targetMod = if hideFullBody then 1 else self.ExternalTransparency
+	local hideExtras = hideFullBody or targetMod >= 0.99
+	self:_applyTransparencyValue(character, targetMod, hideExtras)
 end
 
 function CameraController:_refreshRayFilter(character: Model, now: number)
@@ -403,8 +506,9 @@ function CameraController:update(dt: number, character: Model?)
 
 	self.CurrentDistance += (self.TargetDistance - self.CurrentDistance) * (1 - math.exp(-16 * dt))
 	local inFirstPerson = self.CurrentDistance <= cfg.FirstPersonThreshold
+	local hideFullBody = inFirstPerson or self.CurrentDistance <= 2.4
 	self.IsFirstPerson = inFirstPerson
-	self:_applyCharacterTransparency(character, inFirstPerson)
+	self:_applyCharacterTransparency(character, hideFullBody)
 
 	local baseRot = CFrame.Angles(0, self.Yaw, 0) * CFrame.Angles(self.Pitch, 0, 0)
 	local angledRot = baseRot * CFrame.Angles(0, 0, self.CurrentRollRad)

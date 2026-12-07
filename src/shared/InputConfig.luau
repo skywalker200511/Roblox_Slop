@@ -96,15 +96,6 @@ InputConfig.Bindings = {
 		UserInputTypes = {},
 		GamepadCodes = { Enum.KeyCode.ButtonL2 },
 	},
-	ResetPlay = {
-		Action = "ResetPlay",
-		Category = "Utility",
-		DisplayKey = "T",
-		Description = "Reset Ball & Kickoff",
-		KeyCodes = { Enum.KeyCode.T },
-		UserInputTypes = {},
-		GamepadCodes = { Enum.KeyCode.ButtonSelect },
-	},
 	ToggleCamera = {
 		Action = "ToggleCamera",
 		Category = "Utility",
@@ -144,7 +135,6 @@ InputConfig.DisplayOrder = {
 	"CurveRightToggle",
 	"StandingTackle",
 	"SlideTackle",
-	"ResetPlay",
 	"ToggleCamera",
 	"ToggleMouseLock",
 	"ToggleHelp",

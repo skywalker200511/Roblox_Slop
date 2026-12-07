@@ -5,7 +5,7 @@
 -- - Colorful bottom-center meters (Stamina, Shot Charge, Curve active badge, Power Shot 20s timer,
 --   contextual tilted Volley / Bicycle badge, and Slide Tackle / Poke cooldown pills)
 -- - Auto-hides cleanly in the Lobby, during Goal Replays, and during Halftime/Fulltime screens
--- - Collapsible Controls Guide (toggleable via H or click)
+-- - Collapsible Controls Guide positioned cleanly at middle-left (clear of Roblox topbar & chat, toggleable via H or click)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -422,12 +422,13 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addTextOutline(airBadge, P.InkDark, 1.5)
 
 	-- =========================================================================
-	-- 5. COLLAPSIBLE CONTROLS GUIDE (Left Side, Vibrant Border + Accent Pills)
+	-- 5. COLLAPSIBLE CONTROLS GUIDE (Middle-Left, Clear of Topbar & Chat)
 	-- =========================================================================
 	local helpContainer = Instance.new("Frame")
 	helpContainer.Name = "ControlsGuide"
+	helpContainer.AnchorPoint = Vector2.new(0, 0.5)
 	helpContainer.Size = UDim2.new(0, 238, 0, 28)
-	helpContainer.Position = UDim2.new(0, 14, 0, 16)
+	helpContainer.Position = UDim2.new(0, 14, 0.52, 0)
 	helpContainer.BackgroundColor3 = THEME.Bg
 	helpContainer.BackgroundTransparency = 0.10
 	helpContainer.BorderSizePixel = 0
@@ -464,10 +465,11 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	layout.Parent = listHolder
 
 	local rowHeight = 19
-	local orderCount = #InputConfig.DisplayOrder
+	local orderCount = 0
 	for idx, actionName in InputConfig.DisplayOrder do
 		local binding = InputConfig.getBinding(actionName)
 		if binding then
+			orderCount += 1
 			local row = Instance.new("Frame")
 			row.Name = actionName
 			row.Size = UDim2.new(1, 0, 0, rowHeight)
@@ -481,7 +483,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 			keyLbl.BackgroundTransparency = 1
 			keyLbl.Font = Enum.Font.GothamBlack
 			keyLbl.Text = binding.DisplayKey
-			keyLbl.TextColor3 = if idx % 2 == 1 then P.Cyan else P.Gold
+			keyLbl.TextColor3 = if orderCount % 2 == 1 then P.Cyan else P.Gold
 			keyLbl.TextSize = 10
 			keyLbl.TextXAlignment = Enum.TextXAlignment.Left
 			keyLbl.TextTruncate = Enum.TextTruncate.AtEnd
