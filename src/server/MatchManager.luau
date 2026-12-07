@@ -3,8 +3,9 @@
 -- - States: Waiting -> FirstHalf (2:30) -> Halftime (5s stats/ratings screen) ->
 --   SecondHalf (2:30, swapped sides & GK teams) -> Fulltime (final stats/ratings
 --   + MVP + Go to Lobby option -> auto-reset for next match)
--- - Tracks per-player Goals, Assists, Shots, Tackles, Touches, Goal Events log
---   (including shot distance in yards), computes 1.0–10.0 Player Ratings + MVP,
+-- - Tracks per-player Goals, Assists, Passes, Shots, Tackles, Interceptions,
+--   Touches, Goal Events log (including shot distance in yards), live 1.0–10.0
+--   Player Ratings (replicated via Player attributes for live HUD & TAB stats),
 --   and awards Coins (+5 Goal, +5 Assist, +1 Tackle, +20 Match Completed, +10 MVP).
 
 local Players = game:GetService("Players")
@@ -20,8 +21,10 @@ export type PlayerMatchStats = {
 	Team: string, -- "Red" | "Blue" | "Lobby"
 	Goals: number,
 	Assists: number,
+	Passes: number,
 	Shots: number,
 	Tackles: number,
+	Interceptions: number,
 	Touches: number,
 	Participated: boolean,
 }
@@ -41,8 +44,10 @@ export type RatingRow = {
 	Team: string,
 	Goals: number,
 	Assists: number,
+	Passes: number,
 	Shots: number,
 	Tackles: number,
+	Interceptions: number,
 	Touches: number,
 	Rating: number,
 }
@@ -65,9 +70,18 @@ function MatchManager.new(
 	self.GoalLog = {} :: { GoalLogEntry }
 	self.PlayerStats = {} :: { [Player]: PlayerMatchStats }
 	self.LastOverlayBroadcast = 0
+	self.LastClockAttrSecond = -1
+
+	-- Live possession chain tracking for completed passes & interceptions
+	self.LastTouchPlayer = nil :: Player?
+	self.LastTouchTime = 0
 
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", false)
+	workspace:SetAttribute("RedScore", 0)
+	workspace:SetAttribute("BlueScore", 0)
+	workspace:SetAttribute("MatchHalfLabel", self:getHalfLabel())
+	workspace:SetAttribute("MatchClockText", self:formatClock())
 	return self
 end
 
@@ -77,6 +91,58 @@ function MatchManager:_awardCoins(player: Player?, amount: number, reason: strin
 	end
 end
 
+function MatchManager:_computeSingleRating(
+	st: PlayerMatchStats,
+	includeResultBonus: boolean,
+	winner: string
+): number
+	local raw = 6.0
+		+ st.Goals * 1.35
+		+ st.Assists * 0.75
+		+ math.min(st.Passes, 15) * 0.14
+		+ math.min(st.Shots, 8) * 0.22
+		+ math.min(st.Tackles, 6) * 0.35
+		+ math.min(st.Interceptions, 6) * 0.25
+		+ math.min(st.Touches, 25) * 0.04
+
+	if includeResultBonus and winner ~= "Draw" then
+		if st.Team == winner then
+			raw += 0.45
+		elseif st.Team == "Red" or st.Team == "Blue" then
+			raw -= 0.20
+		end
+	end
+
+	return math.clamp(math.floor(raw * 10 + 0.5) / 10, 4.5, 10.0)
+end
+
+function MatchManager:_syncPlayerAttributes(player: Player)
+	if not player.Parent then
+		return
+	end
+	local st = self.PlayerStats[player]
+	if not st then
+		return
+	end
+
+	local rating = self:_computeSingleRating(st, false, "Draw")
+	player:SetAttribute("Goals", st.Goals)
+	player:SetAttribute("Assists", st.Assists)
+	player:SetAttribute("Passes", st.Passes)
+	player:SetAttribute("Shots", st.Shots)
+	player:SetAttribute("Tackles", st.Tackles)
+	player:SetAttribute("Interceptions", st.Interceptions)
+	player:SetAttribute("Touches", st.Touches)
+	player:SetAttribute("MatchRating", rating)
+end
+
+function MatchManager:_syncScoreAttributes()
+	workspace:SetAttribute("RedScore", self.RedScore)
+	workspace:SetAttribute("BlueScore", self.BlueScore)
+	workspace:SetAttribute("MatchHalfLabel", self:getHalfLabel())
+	workspace:SetAttribute("MatchClockText", self:formatClock())
+end
+
 function MatchManager:ensurePlayer(player: Player): PlayerMatchStats
 	local st = self.PlayerStats[player]
 	if not st then
@@ -84,22 +150,26 @@ function MatchManager:ensurePlayer(player: Player): PlayerMatchStats
 			Team = "Lobby",
 			Goals = 0,
 			Assists = 0,
+			Passes = 0,
 			Shots = 0,
 			Tackles = 0,
+			Interceptions = 0,
 			Touches = 0,
 			Participated = false,
 		}
 		self.PlayerStats[player] = st
 		player:SetAttribute("TeamSide", st.Team)
 		player:SetAttribute("InLobby", true)
-		player:SetAttribute("Goals", 0)
-		player:SetAttribute("Assists", 0)
-		player:SetAttribute("Touches", 0)
+		self:_syncPlayerAttributes(player)
 	end
 	return st
 end
 
 function MatchManager:removePlayer(player: Player)
+	if self.LastTouchPlayer == player then
+		self.LastTouchPlayer = nil
+		self.LastTouchTime = 0
+	end
 	self.PlayerStats[player] = nil
 end
 
@@ -111,25 +181,47 @@ function MatchManager:setPlayerTeam(player: Player, teamSide: string)
 	end
 	player:SetAttribute("TeamSide", teamSide)
 	player:SetAttribute("InLobby", teamSide == "Lobby")
+	self:_syncPlayerAttributes(player)
 end
 
 function MatchManager:recordTouch(player: Player)
 	local st = self:ensurePlayer(player)
+	local now = os.clock()
+
+	-- Detect completed passes (teammate -> teammate) and interceptions (opponent -> player)
+	local prev = self.LastTouchPlayer
+	if prev ~= nil and prev ~= player and prev.Parent and (now - self.LastTouchTime) <= 8.0 then
+		local prevSt = self.PlayerStats[prev]
+		if prevSt and (st.Team == "Red" or st.Team == "Blue") then
+			if prevSt.Team == st.Team then
+				prevSt.Passes += 1
+				self:_syncPlayerAttributes(prev)
+			elseif prevSt.Team == "Red" or prevSt.Team == "Blue" then
+				st.Interceptions += 1
+			end
+		end
+	end
+
+	self.LastTouchPlayer = player
+	self.LastTouchTime = now
+
 	st.Touches += 1
 	st.Participated = true
-	player:SetAttribute("Touches", st.Touches)
+	self:_syncPlayerAttributes(player)
 end
 
 function MatchManager:recordShot(player: Player)
 	local st = self:ensurePlayer(player)
 	st.Shots += 1
 	st.Participated = true
+	self:_syncPlayerAttributes(player)
 end
 
 function MatchManager:recordTackle(player: Player)
 	local st = self:ensurePlayer(player)
 	st.Tackles += 1
 	st.Participated = true
+	self:_syncPlayerAttributes(player)
 	self:_awardCoins(player, CosmeticsConfig.CoinRewards.Tackle, "Tackle")
 end
 
@@ -204,6 +296,9 @@ function MatchManager:recordGoal(
 		self.BlueScore += 1
 	end
 
+	self.LastTouchPlayer = nil
+	self.LastTouchTime = 0
+
 	local scorerName = if scoringTeam == "Red" then "RED SQUAD" else "BLUE SQUAD"
 	local assistName: string? = nil
 	local isOwnGoal = false
@@ -215,14 +310,14 @@ function MatchManager:recordGoal(
 
 		if st.Team == scoringTeam then
 			st.Goals += 1
-			lastTouchPlayer:SetAttribute("Goals", st.Goals)
+			self:_syncPlayerAttributes(lastTouchPlayer)
 			self:_awardCoins(lastTouchPlayer, CosmeticsConfig.CoinRewards.Goal, "Goal")
 
 			if prevTouchPlayer and prevTouchPlayer ~= lastTouchPlayer and prevTouchPlayer.Parent and prevTouchAge <= 8.0 then
 				local pSt = self:ensurePlayer(prevTouchPlayer)
 				if pSt.Team == scoringTeam then
 					pSt.Assists += 1
-					prevTouchPlayer:SetAttribute("Assists", pSt.Assists)
+					self:_syncPlayerAttributes(prevTouchPlayer)
 					assistName = if prevTouchPlayer.DisplayName ~= "" then prevTouchPlayer.DisplayName else prevTouchPlayer.Name
 					self:_awardCoins(prevTouchPlayer, CosmeticsConfig.CoinRewards.Assist, "Assist")
 				end
@@ -231,6 +326,8 @@ function MatchManager:recordGoal(
 			isOwnGoal = true
 		end
 	end
+
+	self:_syncScoreAttributes()
 
 	local entry: GoalLogEntry = {
 		ScoringTeam = scoringTeam,
@@ -258,22 +355,7 @@ function MatchManager:computePlayerRatings(includeResultBonus: boolean): ({ Rati
 	for _, player in Players:GetPlayers() do
 		local st = self.PlayerStats[player]
 		if st and (st.Participated or st.Team == "Red" or st.Team == "Blue") then
-			local raw = 6.0
-				+ st.Goals * 1.35
-				+ st.Assists * 0.75
-				+ math.min(st.Shots, 8) * 0.22
-				+ math.min(st.Tackles, 6) * 0.35
-				+ math.min(st.Touches, 25) * 0.04
-
-			if includeResultBonus and winner ~= "Draw" then
-				if st.Team == winner then
-					raw += 0.45
-				elseif st.Team == "Red" or st.Team == "Blue" then
-					raw -= 0.20
-				end
-			end
-
-			local rating = math.clamp(math.floor(raw * 10 + 0.5) / 10, 4.5, 10.0)
+			local rating = self:_computeSingleRating(st, includeResultBonus, winner)
 			table.insert(entries, {
 				player = player,
 				row = {
@@ -281,8 +363,10 @@ function MatchManager:computePlayerRatings(includeResultBonus: boolean): ({ Rati
 					Team = st.Team,
 					Goals = st.Goals,
 					Assists = st.Assists,
+					Passes = st.Passes,
 					Shots = st.Shots,
 					Tackles = st.Tackles,
+					Interceptions = st.Interceptions,
 					Touches = st.Touches,
 					Rating = rating,
 				},
@@ -315,16 +399,19 @@ function MatchManager:buildSummaryPayload(): { [string]: any }
 	local ratings, mvp = self:computePlayerRatings(isFulltime)
 
 	local redShots, blueShots = 0, 0
+	local redPasses, bluePasses = 0, 0
 	local redTackles, blueTackles = 0, 0
 	local redTouches, blueTouches = 0, 0
 
 	for _, r in ratings do
 		if r.Team == "Red" then
 			redShots += r.Shots
+			redPasses += r.Passes
 			redTackles += r.Tackles
 			redTouches += r.Touches
 		elseif r.Team == "Blue" then
 			blueShots += r.Shots
+			bluePasses += r.Passes
 			blueTackles += r.Tackles
 			blueTouches += r.Touches
 		end
@@ -350,6 +437,8 @@ function MatchManager:buildSummaryPayload(): { [string]: any }
 		teamStats = {
 			redShots = redShots,
 			blueShots = blueShots,
+			redPasses = redPasses,
+			bluePasses = bluePasses,
 			redTackles = redTackles,
 			blueTackles = blueTackles,
 			redTouches = redTouches,
@@ -376,28 +465,35 @@ function MatchManager:resetMatchStats(keepActiveTeams: boolean)
 	self.Half = 1
 	self.TimeRemaining = Config.Match.HalfDuration or 150
 	self.BreakRemaining = 0
+	self.LastTouchPlayer = nil
+	self.LastTouchTime = 0
 
 	for player, st in self.PlayerStats do
 		st.Goals = 0
 		st.Assists = 0
+		st.Passes = 0
 		st.Shots = 0
 		st.Tackles = 0
+		st.Interceptions = 0
 		st.Touches = 0
 		st.Participated = keepActiveTeams and (st.Team == "Red" or st.Team == "Blue")
 		if player.Parent then
-			player:SetAttribute("Goals", 0)
-			player:SetAttribute("Assists", 0)
-			player:SetAttribute("Touches", 0)
+			self:_syncPlayerAttributes(player)
 		end
 	end
+
+	self:_syncScoreAttributes()
 end
 
 function MatchManager:startFirstHalf(onStartHalf: () -> ())
 	self.Phase = "FirstHalf"
 	self.Half = 1
 	self.TimeRemaining = Config.Match.HalfDuration or 150
+	self.LastTouchPlayer = nil
+	self.LastTouchTime = 0
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", false)
+	self:_syncScoreAttributes()
 	self:hideOverlay()
 	onStartHalf()
 end
@@ -409,6 +505,7 @@ function MatchManager:enterHalftime(onFreeze: () -> ())
 	self.LastOverlayBroadcast = os.clock()
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", true)
+	self:_syncScoreAttributes()
 	onFreeze()
 	self:broadcastOverlay()
 end
@@ -417,8 +514,11 @@ function MatchManager:startSecondHalf(onSwapAndKickoff: () -> ())
 	self.Phase = "SecondHalf"
 	self.Half = 2
 	self.TimeRemaining = Config.Match.HalfDuration or 150
+	self.LastTouchPlayer = nil
+	self.LastTouchTime = 0
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", false)
+	self:_syncScoreAttributes()
 	self:hideOverlay()
 	onSwapAndKickoff()
 end
@@ -430,6 +530,7 @@ function MatchManager:enterFulltime(onFreeze: () -> ())
 	self.LastOverlayBroadcast = os.clock()
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", true)
+	self:_syncScoreAttributes()
 	onFreeze()
 
 	-- Award Match Completed (+20) to all participating players and MVP Bonus (+10) to top rating
@@ -471,6 +572,7 @@ function MatchManager:step(
 		self:resetMatchStats(false)
 		workspace:SetAttribute("MatchPhase", self.Phase)
 		workspace:SetAttribute("MatchFrozen", false)
+		self:_syncScoreAttributes()
 		self:hideOverlay()
 		callbacks.onNextMatchReset()
 		return
@@ -479,6 +581,11 @@ function MatchManager:step(
 	if self.Phase == "FirstHalf" then
 		if not isReplayBusy then
 			self.TimeRemaining = math.max(0, self.TimeRemaining - dt)
+			local ceilSec = math.ceil(self.TimeRemaining)
+			if ceilSec ~= self.LastClockAttrSecond then
+				self.LastClockAttrSecond = ceilSec
+				self:_syncScoreAttributes()
+			end
 			if self.TimeRemaining <= 0 then
 				self:enterHalftime(callbacks.onFreeze)
 			end
@@ -496,6 +603,11 @@ function MatchManager:step(
 	elseif self.Phase == "SecondHalf" then
 		if not isReplayBusy then
 			self.TimeRemaining = math.max(0, self.TimeRemaining - dt)
+			local ceilSec = math.ceil(self.TimeRemaining)
+			if ceilSec ~= self.LastClockAttrSecond then
+				self.LastClockAttrSecond = ceilSec
+				self:_syncScoreAttributes()
+			end
 			if self.TimeRemaining <= 0 then
 				self:enterFulltime(callbacks.onFreeze)
 			end

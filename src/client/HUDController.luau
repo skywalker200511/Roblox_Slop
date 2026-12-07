@@ -1,11 +1,13 @@
 --!strict
--- Client 2D HUD & Controls Guide (Tasks 7–9 Colorful Border + Slight Glow + Playful "Slop" Style):
--- - Vibrant broadcast Scoreboard (RED [score] - [score] BLUE | 1ST/2ND clock) with crisp cyan/purple border & soft glow
+-- Client 2D HUD & Controls Guide:
+-- - Vibrant broadcast Scoreboard (RED [score] - [score] BLUE | 1ST/2ND clock)
 -- - Compact top-right chunky "EXIT TO LOBBY" button during active match play
+-- - Compact right-side Live Player Rating + Goals & Assists card (click or press TAB for full FIFA Match Stats)
 -- - Colorful bottom-center meters (Stamina, Shot Charge, Curve active badge, Power Shot 20s timer,
 --   contextual tilted Volley / Bicycle badge, and Slide Tackle / Poke cooldown pills)
--- - Auto-hides cleanly in the Lobby, during Goal Replays, and during Halftime/Fulltime screens
--- - Collapsible Controls Guide positioned cleanly at middle-right (clear of left-side Item Shop, top-right buttons & PlayerList, toggleable via H or click)
+-- - Collapsible Controls Guide positioned on the LEFT side (top-anchored below Item Shop [B] in the Lobby
+--   so expanding downward NEVER touches or hides behind the Shop button; centered cleanly on the left on Pitch)
+-- - Auto-hides match HUD cleanly in the Lobby, during Goal Replays, and during Halftime/Fulltime screens.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -45,6 +47,17 @@ local THEME = {
 	ExitLobbyBgDark = Color3.fromRGB(164, 38, 86),
 	ExitLobbyStroke = Color3.fromRGB(255, 186, 212),
 }
+
+local function getRatingColor(rating: number): Color3
+	if rating >= 8.5 then
+		return P.Gold
+	elseif rating >= 7.2 then
+		return P.Lime
+	elseif rating >= 6.0 then
+		return P.Cyan
+	end
+	return P.Orange
+end
 
 function HUDController.new(onExitToLobby: (() -> ())?)
 	local self = setmetatable({}, HUDController)
@@ -228,6 +241,132 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	end)
 
 	-- =========================================================================
+	-- 2B. RIGHT-SIDE LIVE PLAYER RATING + GOALS & ASSISTS CARD (FIFA-Style)
+	-- =========================================================================
+	local ratingCard = Instance.new("TextButton")
+	ratingCard.Name = "LivePlayerRatingCard"
+	ratingCard.AnchorPoint = Vector2.new(1, 0)
+	ratingCard.Size = UDim2.new(0, 198, 0, 82)
+	ratingCard.Position = UDim2.new(1, -16, 0, 66)
+	ratingCard.BackgroundColor3 = THEME.Bg
+	ratingCard.BackgroundTransparency = 0.06
+	ratingCard.BorderSizePixel = 0
+	ratingCard.AutoButtonColor = false
+	ratingCard.Text = ""
+	ratingCard.Visible = false
+	ratingCard.ZIndex = 5
+	ratingCard.Parent = gui
+
+	UIStyle.addCorner(ratingCard, 13)
+	UIStyle.addGradient(ratingCard, Color3.fromRGB(38, 26, 78), Color3.fromRGB(20, 16, 46), 90)
+	local ratingCardStroke = UIStyle.addBorder(ratingCard, P.Cyan, 2.0, 0.08)
+	UIStyle.addSoftGlow(ratingCard, P.Purple, 13, 4, 0.82)
+	UIStyle.addSlopShadow(ratingCard, 13, 3)
+	UIStyle.addTopGloss(ratingCard, 13, 3)
+
+	-- Left Rating Pill (e.g. 6.0 / 7.8 / 9.2)
+	local ratingBadge = Instance.new("Frame")
+	ratingBadge.Name = "RatingBadge"
+	ratingBadge.Size = UDim2.new(0, 66, 0, 50)
+	ratingBadge.Position = UDim2.new(0, 9, 0, 8)
+	ratingBadge.BackgroundColor3 = Color3.fromRGB(24, 20, 48)
+	ratingBadge.BorderSizePixel = 0
+	ratingBadge.Active = false
+	ratingBadge.ZIndex = 6
+	ratingBadge.Parent = ratingCard
+	UIStyle.addCorner(ratingBadge, 10)
+	local ratingBadgeStroke = UIStyle.addBorder(ratingBadge, P.Cyan, 1.8, 0.05)
+
+	local ratingHeader = Instance.new("TextLabel")
+	ratingHeader.Size = UDim2.new(1, 0, 0, 14)
+	ratingHeader.Position = UDim2.new(0, 0, 0, 4)
+	ratingHeader.BackgroundTransparency = 1
+	ratingHeader.Font = Enum.Font.GothamBlack
+	ratingHeader.Text = "RATING"
+	ratingHeader.TextColor3 = THEME.Muted
+	ratingHeader.TextSize = 9
+	ratingHeader.Active = false
+	ratingHeader.ZIndex = 7
+	ratingHeader.Parent = ratingBadge
+
+	local ratingValueLbl = Instance.new("TextLabel")
+	ratingValueLbl.Name = "RatingValue"
+	ratingValueLbl.Size = UDim2.new(1, 0, 0, 30)
+	ratingValueLbl.Position = UDim2.new(0, 0, 0, 17)
+	ratingValueLbl.BackgroundTransparency = 1
+	ratingValueLbl.Font = Enum.Font.GothamBlack
+	ratingValueLbl.Text = "6.0"
+	ratingValueLbl.TextColor3 = P.Cyan
+	ratingValueLbl.TextSize = 23
+	ratingValueLbl.Active = false
+	ratingValueLbl.ZIndex = 7
+	ratingValueLbl.Parent = ratingBadge
+	UIStyle.addTextOutline(ratingValueLbl, P.InkDark, 1.8)
+
+	local function makeMiniStatBox(name: string, xPos: number, labelTxt: string, accentCol: Color3): TextLabel
+		local box = Instance.new("Frame")
+		box.Name = name
+		box.Size = UDim2.new(0, 53, 0, 50)
+		box.Position = UDim2.new(0, xPos, 0, 8)
+		box.BackgroundColor3 = Color3.fromRGB(28, 22, 56)
+		box.BorderSizePixel = 0
+		box.Active = false
+		box.ZIndex = 6
+		box.Parent = ratingCard
+		UIStyle.addCorner(box, 9)
+		UIStyle.addBorder(box, accentCol, 1.4, 0.32)
+
+		local topLbl = Instance.new("TextLabel")
+		topLbl.Size = UDim2.new(1, 0, 0, 14)
+		topLbl.Position = UDim2.new(0, 0, 0, 4)
+		topLbl.BackgroundTransparency = 1
+		topLbl.Font = Enum.Font.GothamBlack
+		topLbl.Text = labelTxt
+		topLbl.TextColor3 = accentCol
+		topLbl.TextSize = 9
+		topLbl.Active = false
+		topLbl.ZIndex = 7
+		topLbl.Parent = box
+
+		local valLbl = Instance.new("TextLabel")
+		valLbl.Name = "Value"
+		valLbl.Size = UDim2.new(1, 0, 0, 28)
+		valLbl.Position = UDim2.new(0, 0, 0, 18)
+		valLbl.BackgroundTransparency = 1
+		valLbl.Font = Enum.Font.GothamBlack
+		valLbl.Text = "0"
+		valLbl.TextColor3 = THEME.Text
+		valLbl.TextSize = 20
+		valLbl.Active = false
+		valLbl.ZIndex = 7
+		valLbl.Parent = box
+		UIStyle.addTextOutline(valLbl, P.InkDark, 1.6)
+		return valLbl
+	end
+
+	local goalsValueLbl = makeMiniStatBox("GoalsBox", 81, "GOALS", P.Gold)
+	local assistsValueLbl = makeMiniStatBox("AssistsBox", 138, "ASSISTS", P.Cyan)
+
+	local tabHintLbl = Instance.new("TextLabel")
+	tabHintLbl.Name = "TabHint"
+	tabHintLbl.Size = UDim2.new(1, -16, 0, 16)
+	tabHintLbl.Position = UDim2.new(0, 8, 1, -19)
+	tabHintLbl.BackgroundTransparency = 1
+	tabHintLbl.Font = Enum.Font.GothamBlack
+	tabHintLbl.Text = "★ [TAB] FULL MATCH STATS"
+	tabHintLbl.TextColor3 = P.Gold
+	tabHintLbl.TextSize = 9
+	tabHintLbl.Active = false
+	tabHintLbl.ZIndex = 7
+	tabHintLbl.Parent = ratingCard
+	UIStyle.addTextOutline(tabHintLbl, P.InkDark, 1.1)
+
+	ratingCard.MouseButton1Click:Connect(function()
+		local curOpen = player:GetAttribute("MatchStatsOpen") == true
+		player:SetAttribute("MatchStatsOpen", not curOpen)
+	end)
+
+	-- =========================================================================
 	-- 3. GOAL CELEBRATION BANNER (Punchy Tilted "Slop" Pop + Glow)
 	-- =========================================================================
 	local bannerFrame = Instance.new("Frame")
@@ -362,7 +501,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addCorner(powerBadge, 6)
 	local powerStroke = UIStyle.addBorder(powerBadge, P.Orange, 1.3, 0.25)
 
-	-- Compact cooldown pills for Slide Tackle (3s) & Poke (1.5s)
 	local tackleCooldownRow = Instance.new("Frame")
 	tackleCooldownRow.Name = "TackleCooldownRow"
 	tackleCooldownRow.Size = UDim2.new(0, 232, 0, 24)
@@ -400,7 +538,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	local slideCooldownPill = makeCooldownPill("SlideCooldownPill")
 	local pokeCooldownPill = makeCooldownPill("PokeCooldownPill")
 
-	-- Contextual Volley / Bicycle badge (playful tilt + soft glow)
 	local airBadge = Instance.new("TextLabel")
 	airBadge.Name = "AirBadge"
 	airBadge.Size = UDim2.new(0, 200, 0, 28)
@@ -422,13 +559,14 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addTextOutline(airBadge, P.InkDark, 1.5)
 
 	-- =========================================================================
-	-- 5. COLLAPSIBLE CONTROLS GUIDE (Middle-Right, Clear of Item Shop & Topbar)
+	-- 5. COLLAPSIBLE CONTROLS GUIDE (Left Side, Top-Anchored so it expands
+	--    downward cleanly below ITEM SHOP [B] in Lobby with zero overlap!)
 	-- =========================================================================
 	local helpContainer = Instance.new("Frame")
 	helpContainer.Name = "ControlsGuide"
-	helpContainer.AnchorPoint = Vector2.new(1, 0.5)
-	helpContainer.Size = UDim2.new(0, 238, 0, 28)
-	helpContainer.Position = UDim2.new(1, -14, 0.56, 0)
+	helpContainer.AnchorPoint = Vector2.new(0, 0)
+	helpContainer.Size = UDim2.new(0, 236, 0, 28)
+	helpContainer.Position = UDim2.new(0, 14, 0.52, -14)
 	helpContainer.BackgroundColor3 = THEME.Bg
 	helpContainer.BackgroundTransparency = 0.10
 	helpContainer.BorderSizePixel = 0
@@ -464,7 +602,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = listHolder
 
-	local rowHeight = 19
+	local rowHeight = 18
 	local orderCount = 0
 	for idx, actionName in InputConfig.DisplayOrder do
 		local binding = InputConfig.getBinding(actionName)
@@ -513,6 +651,12 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.HalfBadge = halfBadge
 	self.TimerText = timerText
 	self.ExitButton = exitBtn
+	self.RatingCard = ratingCard
+	self.RatingCardStroke = ratingCardStroke
+	self.RatingBadgeStroke = ratingBadgeStroke
+	self.RatingValueLabel = ratingValueLbl
+	self.GoalsValueLabel = goalsValueLbl
+	self.AssistsValueLabel = assistsValueLbl
 	self.BannerFrame = bannerFrame
 	self.BannerLabel = bannerLabel
 	self.MeterCluster = meterCluster
@@ -534,6 +678,9 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.BannerHideAt = 0
 	self.BannerShownAt = 0
 	self.LastSentCharge = -1
+	self.LastDisplayedRating = -1
+	self.LastDisplayedGoals = -1
+	self.LastDisplayedAssists = -1
 
 	toggleBtn.MouseButton1Click:Connect(function()
 		self:toggleHelp()
@@ -557,11 +704,46 @@ function HUDController:_shouldHideMatchHUD(): boolean
 	return workspace:GetAttribute("ReplayPlaying") == true or workspace:GetAttribute("MatchFrozen") == true
 end
 
+function HUDController:_syncLiveRatingCard()
+	if not self.Player then
+		return
+	end
+	local rating = (self.Player:GetAttribute("MatchRating") :: number?) or 6.0
+	local goals = (self.Player:GetAttribute("Goals") :: number?) or 0
+	local assists = (self.Player:GetAttribute("Assists") :: number?) or 0
+
+	if rating ~= self.LastDisplayedRating then
+		self.LastDisplayedRating = rating
+		local rCol = getRatingColor(rating)
+		self.RatingValueLabel.Text = string.format("%.1f", rating)
+		self.RatingValueLabel.TextColor3 = rCol
+		self.RatingBadgeStroke.Color = rCol
+		self.RatingCardStroke.Color = rCol
+	end
+	if goals ~= self.LastDisplayedGoals then
+		self.LastDisplayedGoals = goals
+		self.GoalsValueLabel.Text = tostring(goals)
+	end
+	if assists ~= self.LastDisplayedAssists then
+		self.LastDisplayedAssists = assists
+		self.AssistsValueLabel.Text = tostring(assists)
+	end
+end
+
 function HUDController:_syncVisibility()
+	local inLobby = self:_isInLobby()
 	local hideHUD = self:_shouldHideMatchHUD()
 	self.ScoreFrame.Visible = not hideHUD
 	self.ExitButton.Visible = not hideHUD
+	self.RatingCard.Visible = not hideHUD
 	self.MeterCluster.Visible = not hideHUD
+
+	-- Position ControlsGuide cleanly on the left side:
+	-- - In Lobby: top-anchored 15px BELOW the ITEM SHOP [B] button (expands downward, never collides!)
+	-- - On Pitch: comfortable middle-left below chat
+	self.HelpContainer.Position = if inLobby
+		then UDim2.new(0, 14, 0.52, -14)
+		else UDim2.new(0, 14, 0.36, 0)
 
 	local modalOpen = self.Player ~= nil
 		and (self.Player:GetAttribute("LockerRoomOpen") == true or self.Player:GetAttribute("ShowpieceModalOpen") == true)
@@ -571,17 +753,19 @@ function HUDController:_syncVisibility()
 		self.AirBadge.Visible = false
 		self.SlideCooldownPill.Visible = false
 		self.PokeCooldownPill.Visible = false
-		if self:_isInLobby() or workspace:GetAttribute("ReplayPlaying") == true then
+		if inLobby or workspace:GetAttribute("ReplayPlaying") == true then
 			self.BannerFrame.Visible = false
 		end
+	else
+		self:_syncLiveRatingCard()
 	end
 end
 
 function HUDController:toggleHelp()
 	self.HelpOpen = not self.HelpOpen
 	self.HelpContainer.Size = if self.HelpOpen
-		then UDim2.new(0, 238, 0, self.ExpandedHeight)
-		else UDim2.new(0, 238, 0, 28)
+		then UDim2.new(0, 236, 0, self.ExpandedHeight)
+		else UDim2.new(0, 236, 0, 28)
 	self.ToggleBtn.Text = if self.HelpOpen then "★ HIDE CONTROLS  [H]" else "★ CONTROLS  [H]"
 	self.ToggleBtn.TextColor3 = if self.HelpOpen then P.Gold else P.Cyan
 end
@@ -748,7 +932,6 @@ function HUDController:updateFrame(_ball: BasePart?, _character: Model?)
 		if now >= self.BannerHideAt then
 			self.BannerFrame.Visible = false
 		else
-			-- Subtle playful wobble on the GOAL banner
 			local t = now - self.BannerShownAt
 			self.BannerFrame.Rotation = -1.6 + math.sin(t * 10) * 1.4
 		end

@@ -114,6 +114,15 @@ InputConfig.Bindings = {
 		UserInputTypes = {},
 		GamepadCodes = {},
 	},
+	ToggleMatchStats = {
+		Action = "ToggleMatchStats",
+		Category = "Utility",
+		DisplayKey = "Tab",
+		Description = "Match Stats & Rating",
+		KeyCodes = { Enum.KeyCode.Tab },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.ButtonSelect },
+	},
 	ToggleHelp = {
 		Action = "ToggleHelp",
 		Category = "Utility",
@@ -137,6 +146,7 @@ InputConfig.DisplayOrder = {
 	"SlideTackle",
 	"ToggleCamera",
 	"ToggleMouseLock",
+	"ToggleMatchStats",
 	"ToggleHelp",
 }
 
