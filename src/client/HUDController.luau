@@ -5,7 +5,7 @@
 -- - Colorful bottom-center meters (Stamina, Shot Charge, Curve active badge, Power Shot 20s timer,
 --   contextual tilted Volley / Bicycle badge, and Slide Tackle / Poke cooldown pills)
 -- - Auto-hides cleanly in the Lobby, during Goal Replays, and during Halftime/Fulltime screens
--- - Collapsible Controls Guide positioned cleanly at middle-left (clear of Roblox topbar & chat, toggleable via H or click)
+-- - Collapsible Controls Guide positioned cleanly at middle-right (clear of left-side Item Shop, top-right buttons & PlayerList, toggleable via H or click)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -422,13 +422,13 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addTextOutline(airBadge, P.InkDark, 1.5)
 
 	-- =========================================================================
-	-- 5. COLLAPSIBLE CONTROLS GUIDE (Middle-Left, Clear of Topbar & Chat)
+	-- 5. COLLAPSIBLE CONTROLS GUIDE (Middle-Right, Clear of Item Shop & Topbar)
 	-- =========================================================================
 	local helpContainer = Instance.new("Frame")
 	helpContainer.Name = "ControlsGuide"
-	helpContainer.AnchorPoint = Vector2.new(0, 0.5)
+	helpContainer.AnchorPoint = Vector2.new(1, 0.5)
 	helpContainer.Size = UDim2.new(0, 238, 0, 28)
-	helpContainer.Position = UDim2.new(0, 14, 0.52, 0)
+	helpContainer.Position = UDim2.new(1, -14, 0.56, 0)
 	helpContainer.BackgroundColor3 = THEME.Bg
 	helpContainer.BackgroundTransparency = 0.10
 	helpContainer.BorderSizePixel = 0
@@ -562,6 +562,11 @@ function HUDController:_syncVisibility()
 	self.ScoreFrame.Visible = not hideHUD
 	self.ExitButton.Visible = not hideHUD
 	self.MeterCluster.Visible = not hideHUD
+
+	local modalOpen = self.Player ~= nil
+		and (self.Player:GetAttribute("LockerRoomOpen") == true or self.Player:GetAttribute("ShowpieceModalOpen") == true)
+	self.HelpContainer.Visible = not modalOpen
+
 	if hideHUD then
 		self.AirBadge.Visible = false
 		self.SlideCooldownPill.Visible = false
