@@ -1,8 +1,9 @@
 --!strict
 -- Builds a coherent, lean ~6.8-stud athletic footballer rig with full articulated
 -- joints (Waist, Neck, Shoulders, Elbows, Wrists/Hands, Hips, Knees, Ankles/Feet),
--- dual-cap seamless joint transitions, paired BallSocketConstraint ragdoll sockets,
--- and live zero-respawn 3D cosmetic rendering via CharacterBuilder.applyLoadout():
+-- dual-cap seamless joint transitions, multi-part sculpted football cleats with
+-- flat soleplates & studs, paired BallSocketConstraint ragdoll sockets, and live
+-- zero-respawn 3D cosmetic rendering via CharacterBuilder.applyLoadout():
 -- - 8 Skin tones & 6 Facial Hair styles
 -- - 17 Sculpted Hairstyles (including Legendary Ember/Frost/Solar VFX) & 10 Hair Colors
 -- - Live 1–99 Jersey Numbers, 5 Sleeve/Collar fits, 3 Sock fits
@@ -683,6 +684,11 @@ local function buildBootVFX(boot: BasePart, vfxKind: string)
 	pe.Parent = a0
 end
 
+-- Sculpted multi-part football cleat mounted cleanly on the articulated LeftFoot / RightFoot:
+-- - Low-profile knitted ankle collar wrapping the ankle socket (Y = +0.12, Z = +0.14)
+-- - Contoured heel cup, arched midfoot upper, sloped instep with laces, and tapered toe box
+-- - Flat rigid soleplate (bottom at Y = -0.14) + 6 visible athletic cleat studs (bottom at Y = -0.19)
+-- - Total ankle-pivot-to-stud-bottom drop is an exact 0.31 studs for clean ground planting.
 local function buildBootOnFoot(
 	footPart: BasePart,
 	sideSign: number,
@@ -691,93 +697,274 @@ local function buildBootOnFoot(
 	patternId: string
 )
 	local goldColor = Color3.fromRGB(224, 184, 66)
-	local darkSole = Color3.fromRGB(34, 38, 46)
+	local darkSole = Color3.fromRGB(28, 32, 40)
+	local carbonDark = Color3.fromRGB(46, 52, 62)
 	local bootName = if sideSign < 0 then "LeftBoot" else "RightBoot"
 
 	local actualUpper = bootColor
 	local actualAccent = secondaryColor
+	local toeUpperColor = bootColor
+	local heelCupColor = bootColor:Lerp(darkSole, 0.14)
+	local collarColor = bootColor:Lerp(secondaryColor, 0.35)
+	local laceColor = secondaryColor
 	local upperMat = Enum.Material.Leather
+	local heelMat = Enum.Material.Leather
 	local soleColor = darkSole
 	local soleMat = Enum.Material.SmoothPlastic
+	local studColor = Color3.fromRGB(224, 228, 236)
+	local studMat = Enum.Material.Metal
 
 	if patternId == "bpat_mismatched" then
 		actualUpper = if sideSign < 0 then Config.Lobby.RedColor else Config.Lobby.BlueColor
-		actualAccent = Color3.fromRGB(242, 244, 248)
+		actualAccent = Color3.fromRGB(246, 248, 252)
+		toeUpperColor = actualUpper
+		heelCupColor = actualUpper:Lerp(darkSole, 0.18)
+		collarColor = actualAccent
+		laceColor = actualAccent
+		studColor = actualAccent
 	elseif patternId == "bpat_golden_boots" then
 		actualUpper = goldColor
-		actualAccent = Color3.fromRGB(252, 236, 170)
+		actualAccent = Color3.fromRGB(255, 242, 184)
+		toeUpperColor = goldColor
+		heelCupColor = Color3.fromRGB(198, 152, 38)
+		collarColor = actualAccent
+		laceColor = Color3.fromRGB(255, 248, 212)
 		upperMat = Enum.Material.Metal
-		soleColor = Color3.fromRGB(196, 152, 42)
+		heelMat = Enum.Material.Metal
+		soleColor = Color3.fromRGB(186, 138, 28)
 		soleMat = Enum.Material.Metal
+		studColor = actualAccent
 	elseif patternId == "bpat_gold_sole" then
+		heelCupColor = goldColor
+		heelMat = Enum.Material.Metal
 		soleColor = goldColor
 		soleMat = Enum.Material.Metal
+		studColor = Color3.fromRGB(252, 232, 152)
+	elseif patternId == "bpat_half" then
+		toeUpperColor = actualAccent
+		laceColor = actualUpper
+	elseif patternId == "bpat_heel_counter" then
+		heelCupColor = actualAccent
+		collarColor = actualAccent
+		studColor = actualAccent
 	elseif patternId == "bpat_carbon" then
-		actualAccent = Color3.fromRGB(48, 54, 64)
+		actualAccent = carbonDark
+		heelCupColor = carbonDark
+		heelMat = Enum.Material.Slate
+		collarColor = carbonDark
+		soleColor = Color3.fromRGB(34, 38, 46)
+		studColor = secondaryColor
 	elseif patternId == "bpat_blaze_runners" then
-		actualAccent = Color3.fromRGB(244, 134, 48)
-		soleColor = Color3.fromRGB(198, 68, 36)
+		actualAccent = Color3.fromRGB(255, 136, 42)
+		heelCupColor = Color3.fromRGB(196, 52, 28)
+		collarColor = actualAccent
+		laceColor = Color3.fromRGB(255, 206, 78)
+		soleColor = Color3.fromRGB(186, 56, 26)
+		studColor = Color3.fromRGB(255, 194, 62)
 	elseif patternId == "bpat_volt_phantoms" then
-		actualAccent = Color3.fromRGB(118, 224, 255)
-		soleColor = Color3.fromRGB(228, 212, 62)
+		actualAccent = Color3.fromRGB(96, 224, 255)
+		heelCupColor = Color3.fromRGB(28, 52, 92)
+		collarColor = actualAccent
+		laceColor = Color3.fromRGB(238, 230, 72)
+		soleColor = Color3.fromRGB(218, 212, 54)
+		studColor = actualAccent
 	elseif patternId == "bpat_frost_striders" then
-		actualAccent = Color3.fromRGB(178, 226, 250)
-		soleColor = Color3.fromRGB(98, 168, 224)
+		actualAccent = Color3.fromRGB(184, 234, 255)
+		heelCupColor = Color3.fromRGB(118, 192, 240)
+		collarColor = Color3.fromRGB(232, 248, 255)
+		laceColor = Color3.fromRGB(238, 250, 255)
+		soleColor = Color3.fromRGB(92, 168, 224)
+		studColor = Color3.fromRGB(224, 246, 255)
 	end
 
-	-- Mounted directly on the articulated LeftFoot / RightFoot part so the boot
-	-- pivots cleanly at the ankle joint (sole bottom aligns flush at Y = -0.15 local)
+	-- 1. Core midfoot cleat upper (anchor for VFX & pattern trims)
 	local boot = weldVisual(
 		footPart,
 		bootName,
-		Vector3.new(0.46, 0.30, 0.90),
-		CFrame.new(0, 0.02, -0.04),
+		Vector3.new(0.42, 0.22, 0.44),
+		CFrame.new(0, 0.01, -0.02),
 		actualUpper,
+		nil,
+		nil,
+		upperMat,
+		true
+	)
+
+	-- 2. Sculpted rounded heel cup (wraps around the rear of the foot, bottom at Y = -0.10)
+	weldVisual(
+		boot,
+		"BootHeelCupBase",
+		Vector3.new(0.43, 0.22, 0.30),
+		CFrame.new(0, 0.00, 0.22),
+		heelCupColor,
+		nil,
+		Enum.MeshType.Sphere,
+		heelMat,
+		true
+	)
+
+	-- 3. Low-profile knitted ankle collar hugging the ankle socket cleanly
+	weldVisual(
+		boot,
+		"BootAnkleCollar",
+		Vector3.new(0.41, 0.13, 0.40),
+		CFrame.new(0, 0.13, 0.16),
+		collarColor,
+		nil,
+		Enum.MeshType.Head,
+		Enum.Material.Fabric,
+		true
+	)
+
+	-- 4. Tapered low-profile strike toe box (sleek rounded front, bottom flush with soleplate)
+	weldVisual(
+		boot,
+		"BootToeBox",
+		Vector3.new(0.40, 0.16, 0.38),
+		CFrame.new(0, -0.03, -0.26),
+		toeUpperColor,
 		nil,
 		Enum.MeshType.Sphere,
 		upperMat,
 		true
 	)
 
-	-- Clean soleplate under every boot
-	weldVisual(boot, "BootSole", Vector3.new(0.42, 0.06, 0.78), CFrame.new(0, -0.14, 0.02), soleColor, nil, nil, soleMat, true)
+	-- 5. Sloped forefoot instep / tongue + crisp cross-laces
+	local instep = weldVisual(
+		boot,
+		"BootInstep",
+		Vector3.new(0.32, 0.12, 0.34),
+		CFrame.new(0, 0.06, -0.09) * CFrame.Angles(math.rad(-22), 0, 0),
+		toeUpperColor:Lerp(actualUpper, 0.5),
+		nil,
+		Enum.MeshType.Sphere,
+		upperMat,
+		true
+	)
+	for i = -1, 1 do
+		weldVisual(
+			instep,
+			"BootLace_" .. tostring(i + 2),
+			Vector3.new(0.20, 0.026, 0.036),
+			CFrame.new(0, 0.052, i * 0.075),
+			laceColor,
+			nil,
+			nil,
+			Enum.Material.Fabric,
+			true
+		)
+	end
 
+	-- 6. Flat rigid soleplate (heel-to-toe chassis, flat bottom at boot-local Y = -0.15 -> foot-local Y = -0.14)
+	weldVisual(
+		boot,
+		"BootSoleMain",
+		Vector3.new(0.40, 0.05, 0.62),
+		CFrame.new(0, -0.125, 0.03),
+		soleColor,
+		nil,
+		nil,
+		soleMat,
+		true
+	)
+	weldVisual(
+		boot,
+		"BootSoleToe",
+		Vector3.new(0.36, 0.05, 0.24),
+		CFrame.new(0, -0.125, -0.29),
+		soleColor,
+		nil,
+		Enum.MeshType.Head,
+		soleMat,
+		true
+	)
+
+	-- 7. Six sculpted athletic cleat studs (4 forefoot + 2 heel, bottom at foot-local Y = -0.19)
+	local studPositions = {
+		Vector3.new(-0.12, -0.175, -0.31),
+		Vector3.new(0.12, -0.175, -0.31),
+		Vector3.new(-0.13, -0.175, -0.13),
+		Vector3.new(0.13, -0.175, -0.13),
+		Vector3.new(-0.12, -0.175, 0.24),
+		Vector3.new(0.12, -0.175, 0.24),
+	}
+	for idx, sPos in studPositions do
+		weldVisual(
+			boot,
+			"BootStud_" .. tostring(idx),
+			Vector3.new(0.055, 0.055, 0.055),
+			CFrame.new(sPos),
+			studColor,
+			nil,
+			Enum.MeshType.Head,
+			studMat,
+			true
+		)
+	end
+
+	-- 8. Pattern-specific surface detailing across all 13 Boot Patterns
 	if patternId == "bpat_stripes" or patternId == "bpat_blaze_runners" then
-		for i = -1, 1 do
-			weldVisual(
-				boot,
-				"BootStripe_" .. tostring(i + 2),
-				Vector3.new(0.48, 0.20, 0.08),
-				CFrame.new(0, 0.01, i * 0.16) * CFrame.Angles(math.rad(24), 0, 0),
-				actualAccent,
-				nil,
-				nil,
-				Enum.Material.SmoothPlastic,
-				true
-			)
+		for _, flank in { -1, 1 } do
+			for i = -1, 1 do
+				weldVisual(
+					boot,
+					"BootStripe_" .. tostring(flank) .. "_" .. tostring(i + 2),
+					Vector3.new(0.03, 0.17, 0.065),
+					CFrame.new(flank * 0.212, -0.01, i * 0.12 - 0.02) * CFrame.Angles(math.rad(24), 0, 0),
+					actualAccent,
+					nil,
+					nil,
+					Enum.Material.SmoothPlastic,
+					true
+				)
+			end
 		end
 	elseif patternId == "bpat_half" then
-		weldVisual(boot, "BootToeSplit", Vector3.new(0.45, 0.28, 0.46), CFrame.new(0, -0.01, -0.23), actualAccent, nil, Enum.MeshType.Sphere, Enum.Material.Leather, true)
+		weldVisual(
+			boot,
+			"BootSplitSeam",
+			Vector3.new(0.435, 0.20, 0.045),
+			CFrame.new(0, -0.01, -0.12),
+			actualUpper:Lerp(Color3.fromRGB(255, 255, 255), 0.45),
+			nil,
+			nil,
+			Enum.Material.SmoothPlastic,
+			true
+		)
 	elseif patternId == "bpat_heel_counter" or patternId == "bpat_gold_sole" or patternId == "bpat_frost_striders" then
-		local heelCol = if patternId == "bpat_gold_sole" then goldColor else actualAccent
-		local heelMat = if patternId == "bpat_gold_sole" then Enum.Material.Metal else Enum.Material.SmoothPlastic
-		weldVisual(boot, "BootHeelCup", Vector3.new(0.47, 0.24, 0.34), CFrame.new(0, 0.02, 0.25), heelCol, nil, Enum.MeshType.Sphere, heelMat, true)
-		weldVisual(boot, "BootCollarTrim", Vector3.new(0.44, 0.10, 0.44), CFrame.new(0, 0.15, 0.18), heelCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		local trimCol = if patternId == "bpat_gold_sole" then goldColor else actualAccent
+		local trimMat = if patternId == "bpat_gold_sole" then Enum.Material.Metal else Enum.Material.SmoothPlastic
+		weldVisual(
+			boot,
+			"BootHeelClip",
+			Vector3.new(0.445, 0.11, 0.24),
+			CFrame.new(0, -0.04, 0.22),
+			trimCol,
+			nil,
+			nil,
+			trimMat,
+			true
+		)
 	elseif patternId == "bpat_camo" then
 		local camoA = actualUpper:Lerp(Color3.fromRGB(58, 68, 52), 0.55)
 		local camoB = actualUpper:Lerp(Color3.fromRGB(98, 92, 72), 0.48)
-		weldVisual(boot, "BootCamo1", Vector3.new(0.47, 0.14, 0.24), CFrame.new(0, 0.04, -0.18) * CFrame.Angles(0, math.rad(14), 0), camoA, nil, nil, Enum.Material.Fabric, true)
-		weldVisual(boot, "BootCamo2", Vector3.new(0.47, 0.14, 0.26), CFrame.new(0, -0.02, 0.14) * CFrame.Angles(0, math.rad(-18), 0), camoB, nil, nil, Enum.Material.Fabric, true)
-		weldVisual(boot, "BootCamo3", Vector3.new(0.30, 0.10, 0.22), CFrame.new(0, 0.11, -0.02), camoA, nil, nil, Enum.Material.Fabric, true)
+		weldVisual(boot, "BootCamo1", Vector3.new(0.435, 0.12, 0.20), CFrame.new(0, 0.02, -0.15) * CFrame.Angles(0, math.rad(10), 0), camoA, nil, nil, Enum.Material.Fabric, true)
+		weldVisual(boot, "BootCamo2", Vector3.new(0.435, 0.12, 0.22), CFrame.new(0, -0.03, 0.11) * CFrame.Angles(0, math.rad(-12), 0), camoB, nil, nil, Enum.Material.Fabric, true)
+		weldVisual(boot, "BootCamo3", Vector3.new(0.30, 0.09, 0.18), CFrame.new(0, 0.08, 0.02), camoA, nil, nil, Enum.Material.Fabric, true)
 	elseif patternId == "bpat_lightning" or patternId == "bpat_volt_phantoms" then
-		local outerX = sideSign * 0.23
-		weldVisual(boot, "BootBoltA", Vector3.new(0.06, 0.09, 0.34), CFrame.new(outerX, 0.04, -0.10) * CFrame.Angles(math.rad(-22), 0, 0), actualAccent, nil, nil, Enum.Material.SmoothPlastic, true)
-		weldVisual(boot, "BootBoltB", Vector3.new(0.06, 0.09, 0.32), CFrame.new(outerX, -0.02, 0.12) * CFrame.Angles(math.rad(28), 0, 0), actualAccent, nil, nil, Enum.Material.SmoothPlastic, true)
+		local outerX = sideSign * 0.215
+		weldVisual(boot, "BootBoltA", Vector3.new(0.035, 0.075, 0.26), CFrame.new(outerX, 0.03, -0.10) * CFrame.Angles(math.rad(-22), 0, 0), actualAccent, nil, nil, Enum.Material.SmoothPlastic, true)
+		weldVisual(boot, "BootBoltB", Vector3.new(0.035, 0.075, 0.24), CFrame.new(outerX, -0.02, 0.09) * CFrame.Angles(math.rad(26), 0, 0), actualAccent, nil, nil, Enum.Material.SmoothPlastic, true)
 	elseif patternId == "bpat_carbon" then
-		weldVisual(boot, "BootCarbonFrame", Vector3.new(0.48, 0.18, 0.60), CFrame.new(0, -0.03, 0.12), Color3.fromRGB(48, 54, 64), nil, nil, Enum.Material.Slate, true)
-		weldVisual(boot, "BootCarbonTrim", Vector3.new(0.49, 0.06, 0.70), CFrame.new(0, 0.06, -0.02), secondaryColor, nil, nil, Enum.Material.SmoothPlastic, true)
+		weldVisual(boot, "BootCarbonCage", Vector3.new(0.44, 0.14, 0.48), CFrame.new(0, -0.04, 0.04), carbonDark, nil, nil, Enum.Material.Slate, true)
+		weldVisual(boot, "BootCarbonTrim", Vector3.new(0.445, 0.045, 0.56), CFrame.new(0, 0.04, -0.02), secondaryColor, nil, nil, Enum.Material.SmoothPlastic, true)
 	elseif patternId == "bpat_mismatched" then
-		weldVisual(boot, "BootMismatchCollar", Vector3.new(0.44, 0.10, 0.44), CFrame.new(0, 0.15, 0.18), actualAccent, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		local outerX = sideSign * 0.215
+		weldVisual(boot, "BootMismatchSwoosh", Vector3.new(0.03, 0.07, 0.38), CFrame.new(outerX, 0.00, -0.02) * CFrame.Angles(math.rad(-10), 0, 0), actualAccent, nil, nil, Enum.Material.SmoothPlastic, true)
+	elseif patternId == "bpat_golden_boots" then
+		for _, flank in { -1, 1 } do
+			weldVisual(boot, "BootGoldSwoosh_" .. tostring(flank), Vector3.new(0.03, 0.065, 0.38), CFrame.new(flank * 0.215, 0.00, -0.02) * CFrame.Angles(math.rad(-10), 0, 0), actualAccent, nil, nil, Enum.Material.Metal, true)
+		end
 	end
 
 	local patItem = CosmeticsConfig.getItem(patternId)
@@ -1217,7 +1404,7 @@ function CharacterBuilder.applyLoadout(rig: Model, loadout: CosmeticsConfig.Play
 		end
 	end
 
-	-- 6. Boots mounted onto the articulated LeftFoot / RightFoot parts
+	-- 6. Multi-part sculpted cleats mounted onto the articulated LeftFoot / RightFoot parts
 	if leftFoot then
 		buildBootOnFoot(leftFoot, -1, bootColor, bootSecondary, loadout.BootPattern)
 	elseif leftLowerLeg then
