@@ -1,8 +1,8 @@
 --!strict
 -- Shared authoritative ragdoll utility for both client-owned player rigs and
--- server-owned NPC rigs (OpponentDummy). Enables real limb mass, collisions,
--- BallSocketConstraints, and Humanoid.PlatformStand while releasing limb
--- Motor6Ds so head, arms, torso, and legs tumble physically and recover cleanly.
+-- server-owned NPC rigs. Enables real limb mass, collisions, BallSocketConstraints,
+-- and Humanoid.PlatformStand while releasing limb Motor6Ds (including wrists &
+-- ankles) so head, arms, hands, torso, legs, and feet tumble physically and recover cleanly.
 
 local RagdollUtil = {}
 
@@ -12,12 +12,16 @@ local LIMB_NAMES: { [string]: boolean } = {
 	Head = true,
 	LeftUpperArm = true,
 	LeftLowerArm = true,
+	LeftHand = true,
 	RightUpperArm = true,
 	RightLowerArm = true,
+	RightHand = true,
 	LeftUpperLeg = true,
 	LeftLowerLeg = true,
+	LeftFoot = true,
 	RightUpperLeg = true,
 	RightLowerLeg = true,
+	RightFoot = true,
 }
 
 function RagdollUtil.setRagdoll(
@@ -49,7 +53,7 @@ function RagdollUtil.setRagdoll(
 	end
 
 	-- Keep RootJoint active so HumanoidRootPart stays bonded to LowerTorso (pelvis)
-	-- while all other limbs/torso/head swing freely on their BallSocketConstraints.
+	-- while all other limbs/torso/head/hands/feet swing freely on BallSocketConstraints.
 	for _, desc in character:GetDescendants() do
 		if desc:IsA("BallSocketConstraint") and desc.Name:match("^Ragdoll_") then
 			desc.Enabled = enabled
@@ -67,13 +71,13 @@ function RagdollUtil.setRagdoll(
 		end
 	end
 
-	for _, child in character:GetChildren() do
-		if child:IsA("BasePart") and LIMB_NAMES[child.Name] then
-			child.Massless = not enabled
-			child.CanCollide = enabled
+	for _, desc in character:GetDescendants() do
+		if desc:IsA("BasePart") and LIMB_NAMES[desc.Name] then
+			desc.Massless = not enabled
+			desc.CanCollide = enabled
 			if enabled then
 				if linearVelocity then
-					child.AssemblyLinearVelocity = linearVelocity
+					desc.AssemblyLinearVelocity = linearVelocity
 				end
 				if angularVelocity then
 					local jitter = Vector3.new(
@@ -81,11 +85,11 @@ function RagdollUtil.setRagdoll(
 						(math.random() - 0.5) * 6,
 						(math.random() - 0.5) * 6
 					)
-					child.AssemblyAngularVelocity = angularVelocity + jitter
+					desc.AssemblyAngularVelocity = angularVelocity + jitter
 				end
 			else
-				child.AssemblyLinearVelocity = Vector3.zero
-				child.AssemblyAngularVelocity = Vector3.zero
+				desc.AssemblyLinearVelocity = Vector3.zero
+				desc.AssemblyAngularVelocity = Vector3.zero
 			end
 		end
 	end

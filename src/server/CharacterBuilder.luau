@@ -1,7 +1,8 @@
 --!strict
--- Builds a coherent, lean ~6.8-stud athletic footballer rig with securely
--- seated shoulder, hip, elbow, knee, and neck joints plus live, zero-respawn
--- 3D cosmetic rendering via CharacterBuilder.applyLoadout():
+-- Builds a coherent, lean ~6.8-stud athletic footballer rig with full articulated
+-- joints (Waist, Neck, Shoulders, Elbows, Wrists/Hands, Hips, Knees, Ankles/Feet),
+-- dual-cap seamless joint transitions, paired BallSocketConstraint ragdoll sockets,
+-- and live zero-respawn 3D cosmetic rendering via CharacterBuilder.applyLoadout():
 -- - 8 Skin tones & 6 Facial Hair styles
 -- - 17 Sculpted Hairstyles (including Legendary Ember/Frost/Solar VFX) & 10 Hair Colors
 -- - Live 1–99 Jersey Numbers, 5 Sleeve/Collar fits, 3 Sock fits
@@ -119,6 +120,7 @@ local function makeBodyPart(
 	p.CanCollide = if canCollide ~= nil then canCollide else false
 	p.Massless = (name ~= "HumanoidRootPart")
 	p.CollisionGroup = "Character"
+	p.CustomPhysicalProperties = PhysicalProperties.new(0.85, 0.42, 0.10, 1.0, 1.0)
 	if meshType then
 		local mesh = Instance.new("SpecialMesh")
 		mesh.MeshType = meshType
@@ -182,6 +184,49 @@ local function createMotor(name: string, part0: BasePart, part1: BasePart, c0: C
 	m.C1 = c1
 	m.Parent = part0
 	return m
+end
+
+local function createNoCollision(part0: BasePart, part1: BasePart)
+	local nc = Instance.new("NoCollisionConstraint")
+	nc.Part0 = part0
+	nc.Part1 = part1
+	nc.Parent = part0
+end
+
+local function createRagdollJoint(
+	name: string,
+	part0: BasePart,
+	part1: BasePart,
+	c0: CFrame,
+	c1: CFrame,
+	upperAngleDeg: number,
+	twistAngleDeg: number
+): BallSocketConstraint
+	local att0 = Instance.new("Attachment")
+	att0.Name = name .. "Att0"
+	att0.CFrame = c0
+	att0.Parent = part0
+
+	local att1 = Instance.new("Attachment")
+	att1.Name = name .. "Att1"
+	att1.CFrame = c1
+	att1.Parent = part1
+
+	local socket = Instance.new("BallSocketConstraint")
+	socket.Name = "Ragdoll_" .. name
+	socket.Attachment0 = att0
+	socket.Attachment1 = att1
+	socket.LimitsEnabled = true
+	socket.UpperAngle = upperAngleDeg
+	socket.TwistLimitsEnabled = true
+	socket.TwistLowerAngle = -twistAngleDeg
+	socket.TwistUpperAngle = twistAngleDeg
+	socket.Restitution = 0.06
+	socket.Enabled = false
+	socket.Parent = part0
+
+	createNoCollision(part0, part1)
+	return socket
 end
 
 local function makeDynamicAttachment(parent: BasePart, name: string, pos: Vector3): Attachment
@@ -421,7 +466,6 @@ local function buildHairStyle(head: BasePart, styleId: string, hairColor: Color3
 				weldVisual(head, "HairLocTip_" .. tostring(idx), Vector3.new(0.21, 0.22, 0.21), cf * CFrame.new(0, -loc.len * 0.36, 0), locTipColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, isDynamic)
 			end
 		end
-		-- Crown locs draping from the top
 		for i = -2, 2 do
 			weldVisual(
 				head,
@@ -452,13 +496,11 @@ local function buildHairStyle(head: BasePart, styleId: string, hairColor: Color3
 			addLegendaryHairVFX(head, "HairSolar")
 		end
 	elseif styleId == "hair_mullet" then
-		-- Tapered temples + textured crown + longer sculpted nape/mullet back
 		weldVisual(head, "HairMulletFade", Vector3.new(1.08, 0.62, 1.00), CFrame.new(0, 0.28, 0.06), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 		weldVisual(head, "HairMulletTop", Vector3.new(0.92, 0.42, 0.96), CFrame.new(0, 0.52, -0.02), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 		weldVisual(head, "HairMulletBackUpper", Vector3.new(0.96, 0.64, 0.54), CFrame.new(0, 0.22, 0.40), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 		weldVisual(head, "HairMulletBackTail", Vector3.new(0.86, 0.62, 0.42), CFrame.new(0, -0.14, 0.48) * CFrame.Angles(math.rad(14), 0, 0), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 	elseif styleId == "hair_manbun" then
-		-- Pulled-back sleek crown + tapered fade sides + tied top knot bun
 		weldVisual(head, "HairBunFade", Vector3.new(1.08, 0.62, 1.02), CFrame.new(0, 0.26, 0.08), fadeColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 		weldVisual(head, "HairBunCrown", Vector3.new(1.04, 0.46, 1.02), CFrame.new(0, 0.46, 0.06) * CFrame.Angles(math.rad(-8), 0, 0), hairColor, nil, Enum.MeshType.Sphere, Enum.Material.Fabric, isDynamic)
 		weldVisual(head, "HairBunTie", Vector3.new(0.32, 0.14, 0.32), CFrame.new(0, 0.68, 0.28) * CFrame.Angles(math.rad(24), 0, 0), Color3.fromRGB(36, 40, 48), nil, Enum.MeshType.Head, Enum.Material.Fabric, isDynamic)
@@ -641,8 +683,8 @@ local function buildBootVFX(boot: BasePart, vfxKind: string)
 	pe.Parent = a0
 end
 
-local function buildBootOnLeg(
-	lowerLeg: BasePart,
+local function buildBootOnFoot(
+	footPart: BasePart,
 	sideSign: number,
 	bootColor: Color3,
 	secondaryColor: Color3,
@@ -683,11 +725,13 @@ local function buildBootOnLeg(
 		soleColor = Color3.fromRGB(98, 168, 224)
 	end
 
+	-- Mounted directly on the articulated LeftFoot / RightFoot part so the boot
+	-- pivots cleanly at the ankle joint (sole bottom aligns flush at Y = -0.15 local)
 	local boot = weldVisual(
-		lowerLeg,
+		footPart,
 		bootName,
-		Vector3.new(0.48, 0.36, 0.92),
-		CFrame.new(0, -0.68, -0.18),
+		Vector3.new(0.46, 0.30, 0.90),
+		CFrame.new(0, 0.02, -0.04),
 		actualUpper,
 		nil,
 		Enum.MeshType.Sphere,
@@ -696,14 +740,14 @@ local function buildBootOnLeg(
 	)
 
 	-- Clean soleplate under every boot
-	weldVisual(boot, "BootSole", Vector3.new(0.42, 0.08, 0.80), CFrame.new(0, -0.16, 0.02), soleColor, nil, nil, soleMat, true)
+	weldVisual(boot, "BootSole", Vector3.new(0.42, 0.06, 0.78), CFrame.new(0, -0.14, 0.02), soleColor, nil, nil, soleMat, true)
 
 	if patternId == "bpat_stripes" or patternId == "bpat_blaze_runners" then
 		for i = -1, 1 do
 			weldVisual(
 				boot,
 				"BootStripe_" .. tostring(i + 2),
-				Vector3.new(0.50, 0.22, 0.08),
+				Vector3.new(0.48, 0.20, 0.08),
 				CFrame.new(0, 0.01, i * 0.16) * CFrame.Angles(math.rad(24), 0, 0),
 				actualAccent,
 				nil,
@@ -713,32 +757,46 @@ local function buildBootOnLeg(
 			)
 		end
 	elseif patternId == "bpat_half" then
-		weldVisual(boot, "BootToeSplit", Vector3.new(0.47, 0.33, 0.48), CFrame.new(0, -0.01, -0.24), actualAccent, nil, Enum.MeshType.Sphere, Enum.Material.Leather, true)
+		weldVisual(boot, "BootToeSplit", Vector3.new(0.45, 0.28, 0.46), CFrame.new(0, -0.01, -0.23), actualAccent, nil, Enum.MeshType.Sphere, Enum.Material.Leather, true)
 	elseif patternId == "bpat_heel_counter" or patternId == "bpat_gold_sole" or patternId == "bpat_frost_striders" then
 		local heelCol = if patternId == "bpat_gold_sole" then goldColor else actualAccent
 		local heelMat = if patternId == "bpat_gold_sole" then Enum.Material.Metal else Enum.Material.SmoothPlastic
-		weldVisual(boot, "BootHeelCup", Vector3.new(0.49, 0.28, 0.36), CFrame.new(0, 0.02, 0.26), heelCol, nil, Enum.MeshType.Sphere, heelMat, true)
-		weldVisual(boot, "BootCollarTrim", Vector3.new(0.46, 0.10, 0.46), CFrame.new(0, 0.17, 0.18), heelCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		weldVisual(boot, "BootHeelCup", Vector3.new(0.47, 0.24, 0.34), CFrame.new(0, 0.02, 0.25), heelCol, nil, Enum.MeshType.Sphere, heelMat, true)
+		weldVisual(boot, "BootCollarTrim", Vector3.new(0.44, 0.10, 0.44), CFrame.new(0, 0.15, 0.18), heelCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 	elseif patternId == "bpat_camo" then
 		local camoA = actualUpper:Lerp(Color3.fromRGB(58, 68, 52), 0.55)
 		local camoB = actualUpper:Lerp(Color3.fromRGB(98, 92, 72), 0.48)
-		weldVisual(boot, "BootCamo1", Vector3.new(0.49, 0.16, 0.24), CFrame.new(0, 0.04, -0.18) * CFrame.Angles(0, math.rad(14), 0), camoA, nil, nil, Enum.Material.Fabric, true)
-		weldVisual(boot, "BootCamo2", Vector3.new(0.49, 0.16, 0.26), CFrame.new(0, -0.02, 0.14) * CFrame.Angles(0, math.rad(-18), 0), camoB, nil, nil, Enum.Material.Fabric, true)
-		weldVisual(boot, "BootCamo3", Vector3.new(0.32, 0.12, 0.22), CFrame.new(0, 0.13, -0.02), camoA, nil, nil, Enum.Material.Fabric, true)
+		weldVisual(boot, "BootCamo1", Vector3.new(0.47, 0.14, 0.24), CFrame.new(0, 0.04, -0.18) * CFrame.Angles(0, math.rad(14), 0), camoA, nil, nil, Enum.Material.Fabric, true)
+		weldVisual(boot, "BootCamo2", Vector3.new(0.47, 0.14, 0.26), CFrame.new(0, -0.02, 0.14) * CFrame.Angles(0, math.rad(-18), 0), camoB, nil, nil, Enum.Material.Fabric, true)
+		weldVisual(boot, "BootCamo3", Vector3.new(0.30, 0.10, 0.22), CFrame.new(0, 0.11, -0.02), camoA, nil, nil, Enum.Material.Fabric, true)
 	elseif patternId == "bpat_lightning" or patternId == "bpat_volt_phantoms" then
-		local outerX = sideSign * 0.24
-		weldVisual(boot, "BootBoltA", Vector3.new(0.06, 0.10, 0.36), CFrame.new(outerX, 0.04, -0.10) * CFrame.Angles(math.rad(-22), 0, 0), actualAccent, nil, nil, Enum.Material.SmoothPlastic, true)
-		weldVisual(boot, "BootBoltB", Vector3.new(0.06, 0.10, 0.34), CFrame.new(outerX, -0.02, 0.12) * CFrame.Angles(math.rad(28), 0, 0), actualAccent, nil, nil, Enum.Material.SmoothPlastic, true)
+		local outerX = sideSign * 0.23
+		weldVisual(boot, "BootBoltA", Vector3.new(0.06, 0.09, 0.34), CFrame.new(outerX, 0.04, -0.10) * CFrame.Angles(math.rad(-22), 0, 0), actualAccent, nil, nil, Enum.Material.SmoothPlastic, true)
+		weldVisual(boot, "BootBoltB", Vector3.new(0.06, 0.09, 0.32), CFrame.new(outerX, -0.02, 0.12) * CFrame.Angles(math.rad(28), 0, 0), actualAccent, nil, nil, Enum.Material.SmoothPlastic, true)
 	elseif patternId == "bpat_carbon" then
-		weldVisual(boot, "BootCarbonFrame", Vector3.new(0.50, 0.20, 0.62), CFrame.new(0, -0.04, 0.12), Color3.fromRGB(48, 54, 64), nil, nil, Enum.Material.Slate, true)
-		weldVisual(boot, "BootCarbonTrim", Vector3.new(0.51, 0.07, 0.72), CFrame.new(0, 0.07, -0.02), secondaryColor, nil, nil, Enum.Material.SmoothPlastic, true)
+		weldVisual(boot, "BootCarbonFrame", Vector3.new(0.48, 0.18, 0.60), CFrame.new(0, -0.03, 0.12), Color3.fromRGB(48, 54, 64), nil, nil, Enum.Material.Slate, true)
+		weldVisual(boot, "BootCarbonTrim", Vector3.new(0.49, 0.06, 0.70), CFrame.new(0, 0.06, -0.02), secondaryColor, nil, nil, Enum.Material.SmoothPlastic, true)
 	elseif patternId == "bpat_mismatched" then
-		weldVisual(boot, "BootMismatchCollar", Vector3.new(0.46, 0.10, 0.46), CFrame.new(0, 0.17, 0.18), actualAccent, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		weldVisual(boot, "BootMismatchCollar", Vector3.new(0.44, 0.10, 0.44), CFrame.new(0, 0.15, 0.18), actualAccent, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 	end
 
 	local patItem = CosmeticsConfig.getItem(patternId)
 	if patItem and patItem.VFX then
 		buildBootVFX(boot, patItem.VFX)
+	end
+end
+
+local function styleArticulatedHand(hand: BasePart?, color: Color3, material: Enum.Material)
+	if not hand then
+		return
+	end
+	hand.Color = color
+	hand.Material = material
+	for _, child in hand:GetChildren() do
+		if child:IsA("BasePart") then
+			child.Color = color
+			child.Material = material
+		end
 	end
 end
 
@@ -815,7 +873,7 @@ local function buildAccessories(
 		end
 	end
 
-	-- 2. ARMWEAR & HANDS
+	-- 2. ARMWEAR & ARTICULATED HANDS
 	local accArms = loadout.AccessoryArms
 	local wearingGloves = (accArms == "accarm_gloves")
 	local handColor = if wearingGloves then Color3.fromRGB(46, 50, 58) else skinColor
@@ -825,31 +883,28 @@ local function buildAccessories(
 		if armPart then
 			local handName = if armPart == leftLowerArm then "LeftHand" else "RightHand"
 			local hand = armPart:FindFirstChild(handName) :: BasePart?
-			if hand then
-				hand.Color = handColor
-				hand.Material = handMat
-			end
+			styleArticulatedHand(hand, handColor, handMat)
 		end
 	end
 
 	if accArms == "accarm_wrist_tape" then
 		if leftLowerArm then
-			weldVisual(leftLowerArm, "AccWristTapeL", Vector3.new(0.43, 0.22, 0.43), CFrame.new(0, -0.44, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			weldVisual(leftLowerArm, "AccWristTapeL", Vector3.new(0.40, 0.22, 0.40), CFrame.new(0, -0.44, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 		end
 		if rightLowerArm then
-			weldVisual(rightLowerArm, "AccWristTapeR", Vector3.new(0.43, 0.22, 0.43), CFrame.new(0, -0.44, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			weldVisual(rightLowerArm, "AccWristTapeR", Vector3.new(0.40, 0.22, 0.40), CFrame.new(0, -0.44, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 		end
 	elseif accArms == "accarm_forearm_sleeve" and rightLowerArm then
-		weldVisual(rightLowerArm, "AccForearmSleeveR", Vector3.new(0.43, 1.02, 0.43), CFrame.new(0, 0.04, 0), carbonDark, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+		weldVisual(rightLowerArm, "AccForearmSleeveR", Vector3.new(0.42, 0.98, 0.42), CFrame.new(0, 0.04, 0), carbonDark, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 	elseif accArms == "accarm_captain" and leftUpperArm then
 		weldVisual(leftUpperArm, "AccCaptainBand", Vector3.new(0.51, 0.24, 0.51), CFrame.new(0, -0.10, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 		weldVisual(leftUpperArm, "AccCaptainStripe", Vector3.new(0.52, 0.06, 0.52), CFrame.new(0, -0.10, 0), Color3.fromRGB(32, 36, 44), nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 	elseif accArms == "accarm_gold_bands" then
 		if leftLowerArm then
-			weldVisual(leftLowerArm, "AccGoldWristL", Vector3.new(0.44, 0.22, 0.44), CFrame.new(0, -0.44, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Metal, true)
+			weldVisual(leftLowerArm, "AccGoldWristL", Vector3.new(0.41, 0.22, 0.41), CFrame.new(0, -0.44, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Metal, true)
 		end
 		if rightLowerArm then
-			weldVisual(rightLowerArm, "AccGoldWristR", Vector3.new(0.44, 0.22, 0.44), CFrame.new(0, -0.44, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Metal, true)
+			weldVisual(rightLowerArm, "AccGoldWristR", Vector3.new(0.41, 0.22, 0.41), CFrame.new(0, -0.44, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Metal, true)
 		end
 	elseif accArms == "accarm_gold_captain" and leftUpperArm then
 		local band = weldVisual(leftUpperArm, "AccGoldCaptainBand", Vector3.new(0.52, 0.26, 0.52), CFrame.new(0, -0.10, 0), goldColor, nil, Enum.MeshType.Head, Enum.Material.Metal, true)
@@ -874,13 +929,13 @@ local function buildAccessories(
 		weldVisual(upperTorso, "AccNeckSnood", Vector3.new(0.76, 0.36, 0.76), CFrame.new(0, 0.80, 0), carbonDark, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 	end
 
-	-- 4. LEG TAPE
+	-- 4. LEG TAPE (cleanly seated above the articulated ankle joint)
 	if loadout.AccessoryLegs == "accleg_ankle_tape" then
 		if leftLowerLeg then
-			weldVisual(leftLowerLeg, "AccAnkleTapeL", Vector3.new(0.49, 0.20, 0.49), CFrame.new(0, -0.48, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			weldVisual(leftLowerLeg, "AccAnkleTapeL", Vector3.new(0.46, 0.20, 0.46), CFrame.new(0, -0.50, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 		end
 		if rightLowerLeg then
-			weldVisual(rightLowerLeg, "AccAnkleTapeR", Vector3.new(0.49, 0.20, 0.49), CFrame.new(0, -0.48, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			weldVisual(rightLowerLeg, "AccAnkleTapeR", Vector3.new(0.46, 0.20, 0.46), CFrame.new(0, -0.50, 0), tapeWhite, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 		end
 	end
 end
@@ -930,8 +985,10 @@ function CharacterBuilder.applyLoadout(rig: Model, loadout: CosmeticsConfig.Play
 	local leftLowerLeg = rig:FindFirstChild("LeftLowerLeg") :: BasePart?
 	local rightUpperLeg = rig:FindFirstChild("RightUpperLeg") :: BasePart?
 	local rightLowerLeg = rig:FindFirstChild("RightLowerLeg") :: BasePart?
+	local leftFoot = if leftLowerLeg then (leftLowerLeg:FindFirstChild("LeftFoot") :: BasePart?) else nil
+	local rightFoot = if rightLowerLeg then (rightLowerLeg:FindFirstChild("RightFoot") :: BasePart?) else nil
 
-	-- 2. Apply skin tone to base limbs & skin joints
+	-- 2. Apply skin tone to base limbs & skin joint caps
 	for _, p in { head, leftUpperArm, leftLowerArm, rightUpperArm, rightLowerArm, leftUpperLeg, rightUpperLeg } do
 		if p then
 			p.Color = skinColor
@@ -941,6 +998,18 @@ function CharacterBuilder.applyLoadout(rig: Model, loadout: CosmeticsConfig.Play
 		local neckCol = upperTorso:FindFirstChild("NeckColumn") :: BasePart?
 		if neckCol then
 			neckCol.Color = skinColor
+		end
+	end
+	if leftLowerArm then
+		local wc = leftLowerArm:FindFirstChild("WristCapL") :: BasePart?
+		if wc then
+			wc.Color = skinColor
+		end
+	end
+	if rightLowerArm then
+		local wc = rightLowerArm:FindFirstChild("WristCapR") :: BasePart?
+		if wc then
+			wc.Color = skinColor
 		end
 	end
 	if leftUpperLeg then
@@ -1018,22 +1087,24 @@ function CharacterBuilder.applyLoadout(rig: Model, loadout: CosmeticsConfig.Play
 		end
 	end
 
-	-- 4. Sleeves & Collar Fit
+	-- 4. Sleeves & Collar Fit (with dual elbow caps synced seamlessly)
 	local sleeveStyle = loadout.SleeveStyle
 	local elbowColor = skinColor
+	local elbowMat = Enum.Material.SmoothPlastic
 	if sleeveStyle == "sleeve_long" then
 		elbowColor = jerseyColor
+		elbowMat = Enum.Material.Fabric
 		if leftUpperArm then
-			weldVisual(leftUpperArm, "SleeveL", Vector3.new(0.48, 1.24, 0.48), CFrame.new(0, 0, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			weldVisual(leftUpperArm, "SleeveL", Vector3.new(0.48, 1.20, 0.48), CFrame.new(0, 0.02, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 		end
 		if rightUpperArm then
-			weldVisual(rightUpperArm, "SleeveR", Vector3.new(0.48, 1.24, 0.48), CFrame.new(0, 0, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			weldVisual(rightUpperArm, "SleeveR", Vector3.new(0.48, 1.20, 0.48), CFrame.new(0, 0.02, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 		end
 		if leftLowerArm then
-			weldVisual(leftLowerArm, "LongSleeveL", Vector3.new(0.43, 0.90, 0.43), CFrame.new(0, 0.14, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			weldVisual(leftLowerArm, "LongSleeveL", Vector3.new(0.42, 0.88, 0.42), CFrame.new(0, 0.12, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 		end
 		if rightLowerArm then
-			weldVisual(rightLowerArm, "LongSleeveR", Vector3.new(0.43, 0.90, 0.43), CFrame.new(0, 0.14, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+			weldVisual(rightLowerArm, "LongSleeveR", Vector3.new(0.42, 0.88, 0.42), CFrame.new(0, 0.12, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 		end
 	else
 		if leftUpperArm then
@@ -1046,17 +1117,18 @@ function CharacterBuilder.applyLoadout(rig: Model, loadout: CosmeticsConfig.Play
 		if sleeveStyle == "sleeve_comp_black" or sleeveStyle == "sleeve_comp_white" then
 			local compCol = if sleeveStyle == "sleeve_comp_white" then Color3.fromRGB(232, 236, 242) else Color3.fromRGB(30, 34, 42)
 			elbowColor = compCol
+			elbowMat = Enum.Material.Fabric
 			if leftUpperArm then
-				weldVisual(leftUpperArm, "UndersleeveUpperL", Vector3.new(0.45, 0.72, 0.45), CFrame.new(0, -0.26, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+				weldVisual(leftUpperArm, "UndersleeveUpperL", Vector3.new(0.44, 0.72, 0.44), CFrame.new(0, -0.26, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 			end
 			if rightUpperArm then
-				weldVisual(rightUpperArm, "UndersleeveUpperR", Vector3.new(0.45, 0.72, 0.45), CFrame.new(0, -0.26, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+				weldVisual(rightUpperArm, "UndersleeveUpperR", Vector3.new(0.44, 0.72, 0.44), CFrame.new(0, -0.26, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 			end
 			if leftLowerArm then
-				weldVisual(leftLowerArm, "UndersleeveLowerL", Vector3.new(0.41, 0.94, 0.41), CFrame.new(0, 0.12, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+				weldVisual(leftLowerArm, "UndersleeveLowerL", Vector3.new(0.40, 0.90, 0.40), CFrame.new(0, 0.10, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 			end
 			if rightLowerArm then
-				weldVisual(rightLowerArm, "UndersleeveLowerR", Vector3.new(0.41, 0.94, 0.41), CFrame.new(0, 0.12, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+				weldVisual(rightLowerArm, "UndersleeveLowerR", Vector3.new(0.40, 0.90, 0.40), CFrame.new(0, 0.10, 0), compCol, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 			end
 		elseif sleeveStyle == "sleeve_retro_collar" and upperTorso then
 			weldVisual(upperTorso, "RetroCollarFlapL", Vector3.new(0.38, 0.14, 0.48), CFrame.new(-0.28, 0.76, -0.14) * CFrame.Angles(math.rad(18), 0, math.rad(16)), jerseyAccent, nil, nil, Enum.Material.Fabric, true)
@@ -1069,44 +1141,92 @@ function CharacterBuilder.applyLoadout(rig: Model, loadout: CosmeticsConfig.Play
 		local el = leftUpperArm:FindFirstChild("ElbowCapL") :: BasePart?
 		if el then
 			el.Color = elbowColor
+			el.Material = elbowMat
 		end
 	end
 	if rightUpperArm then
 		local er = rightUpperArm:FindFirstChild("ElbowCapR") :: BasePart?
 		if er then
 			er.Color = elbowColor
+			er.Material = elbowMat
+		end
+	end
+	if leftLowerArm then
+		local fel = leftLowerArm:FindFirstChild("ForearmElbowCapL") :: BasePart?
+		if fel then
+			fel.Color = elbowColor
+			fel.Material = elbowMat
+		end
+	end
+	if rightLowerArm then
+		local fer = rightLowerArm:FindFirstChild("ForearmElbowCapR") :: BasePart?
+		if fer then
+			fer.Color = elbowColor
+			fer.Material = elbowMat
 		end
 	end
 
-	-- 5. Sock Style
+	-- 5. Sock Style (with articulated ShinKneeCap & AnkleCap synced cleanly)
 	local sockStyle = loadout.SockStyle
 	local whiteSock = Color3.fromRGB(246, 248, 255)
 	for _, leg in { leftLowerLeg, rightLowerLeg } do
 		if leg then
+			local isLeft = (leg == leftLowerLeg)
+			local shinCap = leg:FindFirstChild(if isLeft then "ShinKneeCapL" else "ShinKneeCapR") :: BasePart?
+			local ankleCap = leg:FindFirstChild(if isLeft then "AnkleCapL" else "AnkleCapR") :: BasePart?
+
 			if sockStyle == "sock_lowcut" then
 				leg.Color = skinColor
 				leg.Material = Enum.Material.SmoothPlastic
-				weldVisual(leg, "LowSockCuff", Vector3.new(0.48, 0.44, 0.48), CFrame.new(0, -0.38, 0), whiteSock, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
-				weldVisual(leg, "LowSockRim", Vector3.new(0.49, 0.09, 0.49), CFrame.new(0, -0.18, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+				if shinCap then
+					shinCap.Color = skinColor
+					shinCap.Material = Enum.Material.SmoothPlastic
+				end
+				if ankleCap then
+					ankleCap.Color = whiteSock
+					ankleCap.Material = Enum.Material.Fabric
+				end
+				weldVisual(leg, "LowSockCuff", Vector3.new(0.46, 0.42, 0.46), CFrame.new(0, -0.40, 0), whiteSock, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+				weldVisual(leg, "LowSockRim", Vector3.new(0.47, 0.09, 0.47), CFrame.new(0, -0.20, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 			elseif sockStyle == "sock_grip" then
 				leg.Color = whiteSock
 				leg.Material = Enum.Material.Fabric
-				weldVisual(leg, "GripUpperSleeve", Vector3.new(0.49, 0.88, 0.49), CFrame.new(0, 0.24, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
-				weldVisual(leg, "GripSeparationTape", Vector3.new(0.50, 0.14, 0.50), CFrame.new(0, -0.22, 0), whiteSock, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+				if shinCap then
+					shinCap.Color = jerseyColor
+					shinCap.Material = Enum.Material.Fabric
+				end
+				if ankleCap then
+					ankleCap.Color = whiteSock
+					ankleCap.Material = Enum.Material.Fabric
+				end
+				weldVisual(leg, "GripUpperSleeve", Vector3.new(0.47, 0.80, 0.47), CFrame.new(0, 0.24, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+				weldVisual(leg, "GripSeparationTape", Vector3.new(0.48, 0.14, 0.48), CFrame.new(0, -0.22, 0), whiteSock, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 			else
 				leg.Color = whiteSock
 				leg.Material = Enum.Material.Fabric
-				weldVisual(leg, "SockTrim", Vector3.new(0.49, 0.18, 0.49), CFrame.new(0, 0.62, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
+				if shinCap then
+					shinCap.Color = jerseyColor
+					shinCap.Material = Enum.Material.Fabric
+				end
+				if ankleCap then
+					ankleCap.Color = whiteSock
+					ankleCap.Material = Enum.Material.Fabric
+				end
+				weldVisual(leg, "SockTrim", Vector3.new(0.47, 0.18, 0.47), CFrame.new(0, 0.56, 0), jerseyColor, nil, Enum.MeshType.Head, Enum.Material.Fabric, true)
 			end
 		end
 	end
 
-	-- 6. Boots (Color + Pattern + Legendary Sprint Trail)
-	if leftLowerLeg then
-		buildBootOnLeg(leftLowerLeg, -1, bootColor, bootSecondary, loadout.BootPattern)
+	-- 6. Boots mounted onto the articulated LeftFoot / RightFoot parts
+	if leftFoot then
+		buildBootOnFoot(leftFoot, -1, bootColor, bootSecondary, loadout.BootPattern)
+	elseif leftLowerLeg then
+		buildBootOnFoot(leftLowerLeg, -1, bootColor, bootSecondary, loadout.BootPattern)
 	end
-	if rightLowerLeg then
-		buildBootOnLeg(rightLowerLeg, 1, bootColor, bootSecondary, loadout.BootPattern)
+	if rightFoot then
+		buildBootOnFoot(rightFoot, 1, bootColor, bootSecondary, loadout.BootPattern)
+	elseif rightLowerLeg then
+		buildBootOnFoot(rightLowerLeg, 1, bootColor, bootSecondary, loadout.BootPattern)
 	end
 
 	-- 7. Hairstyle + Facial Hair
@@ -1167,6 +1287,29 @@ local function attachMovementVFX(root: BasePart)
 	dustPuff.Parent = footAttachment
 end
 
+-- Builds a sculpted articulated hand (palm + subtle thumb & fingers) on a real Wrist Motor6D
+local function createArticulatedHand(
+	lowerArm: BasePart,
+	handName: string,
+	sideSign: number,
+	isGloved: boolean,
+	handColor: Color3,
+	handMat: Enum.Material
+): Part
+	local palmSize = if isGloved then Vector3.new(0.32, 0.36, 0.40) else Vector3.new(0.22, 0.30, 0.30)
+	local hand = makeBodyPart(handName, palmSize, handColor, lowerArm, false, Enum.MeshType.Sphere, Vector3.new(1.0, 1.05, 1.05), handMat)
+
+	local fingerSize = if isGloved then Vector3.new(0.28, 0.24, 0.32) else Vector3.new(0.18, 0.20, 0.24)
+	weldVisual(hand, "Fingers", fingerSize, CFrame.new(0, -0.14, -0.04) * CFrame.Angles(math.rad(12), 0, 0), handColor, nil, Enum.MeshType.Sphere, handMat)
+
+	local thumbSize = if isGloved then Vector3.new(0.18, 0.20, 0.20) else Vector3.new(0.12, 0.16, 0.14)
+	-- Thumb sits on the inward/front side of each palm
+	local thumbX = -sideSign * (if isGloved then 0.14 else 0.10)
+	weldVisual(hand, "Thumb", thumbSize, CFrame.new(thumbX, -0.02, -0.12) * CFrame.Angles(math.rad(-18), 0, math.rad(sideSign * 22)), handColor, nil, Enum.MeshType.Sphere, handMat)
+
+	return hand
+end
+
 function CharacterBuilder.createRig(
 	name: string,
 	isGoalkeeper: boolean,
@@ -1191,34 +1334,60 @@ function CharacterBuilder.createRig(
 	local upperTorso = makeBodyPart("UpperTorso", Vector3.new(1.64, 1.48, 0.88), kit.Jersey, model, false, nil, nil, Enum.Material.Fabric)
 	local head = makeBodyPart("Head", Vector3.new(1.10, 1.20, 1.12), kit.Skin, model, false, Enum.MeshType.Sphere)
 
-	local leftUpperArm = makeBodyPart("LeftUpperArm", Vector3.new(0.44, 1.28, 0.44), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.05, 1))
-	local leftLowerArm = makeBodyPart("LeftLowerArm", Vector3.new(0.39, 1.22, 0.39), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.05, 1))
-	local rightUpperArm = makeBodyPart("RightUpperArm", Vector3.new(0.44, 1.28, 0.44), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.05, 1))
-	local rightLowerArm = makeBodyPart("RightLowerArm", Vector3.new(0.39, 1.22, 0.39), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.05, 1))
+	-- Cleanly proportioned arms (tapered upper/lower segments seated into dual spherical joint caps)
+	local leftUpperArm = makeBodyPart("LeftUpperArm", Vector3.new(0.43, 1.18, 0.43), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.02, 1))
+	local leftLowerArm = makeBodyPart("LeftLowerArm", Vector3.new(0.36, 1.12, 0.36), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.02, 1))
+	local rightUpperArm = makeBodyPart("RightUpperArm", Vector3.new(0.43, 1.18, 0.43), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.02, 1))
+	local rightLowerArm = makeBodyPart("RightLowerArm", Vector3.new(0.36, 1.12, 0.36), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.02, 1))
 
-	local leftUpperLeg = makeBodyPart("LeftUpperLeg", Vector3.new(0.55, 1.64, 0.55), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.05, 1))
-	local leftLowerLeg = makeBodyPart("LeftLowerLeg", Vector3.new(0.46, 1.58, 0.46), kit.Socks, model, false, Enum.MeshType.Head, Vector3.new(1, 1.05, 1), Enum.Material.Fabric)
-	local rightUpperLeg = makeBodyPart("RightUpperLeg", Vector3.new(0.55, 1.64, 0.55), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.05, 1))
-	local rightLowerLeg = makeBodyPart("RightLowerLeg", Vector3.new(0.46, 1.58, 0.46), kit.Socks, model, false, Enum.MeshType.Head, Vector3.new(1, 1.05, 1), Enum.Material.Fabric)
+	-- Cleanly proportioned legs: lower leg length (1.42) ends right at the ankle socket so it never pokes through shoes
+	local leftUpperLeg = makeBodyPart("LeftUpperLeg", Vector3.new(0.54, 1.54, 0.54), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.02, 1))
+	local leftLowerLeg = makeBodyPart("LeftLowerLeg", Vector3.new(0.44, 1.42, 0.44), kit.Socks, model, false, Enum.MeshType.Head, Vector3.new(1, 1.0, 1), Enum.Material.Fabric)
+	local rightUpperLeg = makeBodyPart("RightUpperLeg", Vector3.new(0.54, 1.54, 0.54), kit.Skin, model, false, Enum.MeshType.Head, Vector3.new(1, 1.02, 1))
+	local rightLowerLeg = makeBodyPart("RightLowerLeg", Vector3.new(0.44, 1.42, 0.44), kit.Socks, model, false, Enum.MeshType.Head, Vector3.new(1, 1.0, 1), Enum.Material.Fabric)
 
+	-- Articulated Hand parts (parented under LowerArm so existing cosmetics/VFX lookups work cleanly)
+	local handColor = kit.Gloves or kit.Skin
+	local handMat = if kit.Gloves then Enum.Material.Leather else Enum.Material.SmoothPlastic
+	local leftHand = createArticulatedHand(leftLowerArm, "LeftHand", -1, kit.Gloves ~= nil, handColor, handMat)
+	local rightHand = createArticulatedHand(rightLowerArm, "RightHand", 1, kit.Gloves ~= nil, handColor, handMat)
+
+	-- Articulated Foot core parts (parented under LowerLeg so LegendaryBootVFX scanning works automatically)
+	local leftFoot = makeBodyPart("LeftFoot", Vector3.new(0.44, 0.26, 0.86), kit.Boots, leftLowerLeg, false, nil, nil, Enum.Material.SmoothPlastic)
+	leftFoot.Transparency = 1
+	local rightFoot = makeBodyPart("RightFoot", Vector3.new(0.44, 0.26, 0.86), kit.Boots, rightLowerLeg, false, nil, nil, Enum.Material.SmoothPlastic)
+	rightFoot.Transparency = 1
+
+	-- Seamless torso, shoulder, elbow, wrist, hip, knee, and ankle spherical joint caps
 	weldVisual(upperTorso, "NeckColumn", Vector3.new(0.48, 0.42, 0.48), CFrame.new(0, 0.80, 0), kit.Skin, nil, Enum.MeshType.Head)
 	weldVisual(upperTorso, "Collar", Vector3.new(0.74, 0.18, 0.74), CFrame.new(0, 0.74, 0), kit.JerseyAccent, nil, Enum.MeshType.Head, Enum.Material.Fabric)
 	weldVisual(lowerTorso, "WaistBridge", Vector3.new(1.52, 0.36, 0.86), CFrame.new(0, 0.36, 0), kit.Jersey, nil, nil, Enum.Material.Fabric)
 
-	weldVisual(upperTorso, "ShoulderSocketL", Vector3.new(0.54, 0.54, 0.54), CFrame.new(-0.82, 0.52, 0), kit.Jersey, Enum.PartType.Ball, nil, Enum.Material.Fabric)
-	weldVisual(upperTorso, "ShoulderSocketR", Vector3.new(0.54, 0.54, 0.54), CFrame.new(0.82, 0.52, 0), kit.Jersey, Enum.PartType.Ball, nil, Enum.Material.Fabric)
+	weldVisual(upperTorso, "ShoulderSocketL", Vector3.new(0.56, 0.56, 0.56), CFrame.new(-0.82, 0.52, 0), kit.Jersey, Enum.PartType.Ball, nil, Enum.Material.Fabric)
+	weldVisual(upperTorso, "ShoulderSocketR", Vector3.new(0.56, 0.56, 0.56), CFrame.new(0.82, 0.52, 0), kit.Jersey, Enum.PartType.Ball, nil, Enum.Material.Fabric)
 	weldVisual(leftUpperArm, "ShoulderCapL", Vector3.new(0.52, 0.52, 0.52), CFrame.new(0, 0.54, 0), kit.Jersey, Enum.PartType.Ball, nil, Enum.Material.Fabric)
 	weldVisual(rightUpperArm, "ShoulderCapR", Vector3.new(0.52, 0.52, 0.52), CFrame.new(0, 0.54, 0), kit.Jersey, Enum.PartType.Ball, nil, Enum.Material.Fabric)
 
-	weldVisual(lowerTorso, "HipSocketL", Vector3.new(0.62, 0.62, 0.62), CFrame.new(-0.38, -0.22, 0), kit.Shorts, Enum.PartType.Ball, nil, Enum.Material.Fabric)
-	weldVisual(lowerTorso, "HipSocketR", Vector3.new(0.62, 0.62, 0.62), CFrame.new(0.38, -0.22, 0), kit.Shorts, Enum.PartType.Ball, nil, Enum.Material.Fabric)
+	local elbowCol = if isGoalkeeper then kit.Jersey else kit.Skin
+	local elbowMat = if isGoalkeeper then Enum.Material.Fabric else Enum.Material.SmoothPlastic
+	weldVisual(leftUpperArm, "ElbowCapL", Vector3.new(0.42, 0.42, 0.42), CFrame.new(0, -0.56, 0), elbowCol, Enum.PartType.Ball, nil, elbowMat)
+	weldVisual(rightUpperArm, "ElbowCapR", Vector3.new(0.42, 0.42, 0.42), CFrame.new(0, -0.56, 0), elbowCol, Enum.PartType.Ball, nil, elbowMat)
+	weldVisual(leftLowerArm, "ForearmElbowCapL", Vector3.new(0.39, 0.39, 0.39), CFrame.new(0, 0.52, 0), elbowCol, Enum.PartType.Ball, nil, elbowMat)
+	weldVisual(rightLowerArm, "ForearmElbowCapR", Vector3.new(0.39, 0.39, 0.39), CFrame.new(0, 0.52, 0), elbowCol, Enum.PartType.Ball, nil, elbowMat)
+	weldVisual(leftLowerArm, "WristCapL", Vector3.new(0.31, 0.31, 0.31), CFrame.new(0, -0.54, 0), kit.Skin, Enum.PartType.Ball)
+	weldVisual(rightLowerArm, "WristCapR", Vector3.new(0.31, 0.31, 0.31), CFrame.new(0, -0.54, 0), kit.Skin, Enum.PartType.Ball)
+
+	weldVisual(lowerTorso, "HipSocketL", Vector3.new(0.64, 0.64, 0.64), CFrame.new(-0.38, -0.22, 0), kit.Shorts, Enum.PartType.Ball, nil, Enum.Material.Fabric)
+	weldVisual(lowerTorso, "HipSocketR", Vector3.new(0.64, 0.64, 0.64), CFrame.new(0.38, -0.22, 0), kit.Shorts, Enum.PartType.Ball, nil, Enum.Material.Fabric)
 	weldVisual(leftUpperLeg, "HipCapL", Vector3.new(0.60, 0.60, 0.60), CFrame.new(0, 0.68, 0), kit.Shorts, Enum.PartType.Ball, nil, Enum.Material.Fabric)
 	weldVisual(rightUpperLeg, "HipCapR", Vector3.new(0.60, 0.60, 0.60), CFrame.new(0, 0.68, 0), kit.Shorts, Enum.PartType.Ball, nil, Enum.Material.Fabric)
 
-	weldVisual(leftUpperArm, "ElbowCapL", Vector3.new(0.42, 0.42, 0.42), CFrame.new(0, -0.56, 0), if isGoalkeeper then kit.Jersey else kit.Skin, Enum.PartType.Ball)
-	weldVisual(rightUpperArm, "ElbowCapR", Vector3.new(0.42, 0.42, 0.42), CFrame.new(0, -0.56, 0), if isGoalkeeper then kit.Jersey else kit.Skin, Enum.PartType.Ball)
 	weldVisual(leftUpperLeg, "KneeCapL", Vector3.new(0.50, 0.50, 0.50), CFrame.new(0, -0.74, 0), kit.Skin, Enum.PartType.Ball)
 	weldVisual(rightUpperLeg, "KneeCapR", Vector3.new(0.50, 0.50, 0.50), CFrame.new(0, -0.74, 0), kit.Skin, Enum.PartType.Ball)
+	weldVisual(leftLowerLeg, "ShinKneeCapL", Vector3.new(0.45, 0.45, 0.45), CFrame.new(0, 0.66, 0), kit.Socks, Enum.PartType.Ball, nil, Enum.Material.Fabric)
+	weldVisual(rightLowerLeg, "ShinKneeCapR", Vector3.new(0.45, 0.45, 0.45), CFrame.new(0, 0.66, 0), kit.Socks, Enum.PartType.Ball, nil, Enum.Material.Fabric)
+	weldVisual(leftLowerLeg, "AnkleCapL", Vector3.new(0.37, 0.37, 0.37), CFrame.new(0, -0.68, 0), kit.Socks, Enum.PartType.Ball, nil, Enum.Material.Fabric)
+	weldVisual(rightLowerLeg, "AnkleCapR", Vector3.new(0.37, 0.37, 0.37), CFrame.new(0, -0.68, 0), kit.Socks, Enum.PartType.Ball, nil, Enum.Material.Fabric)
 
 	weldVisual(upperTorso, "JerseyStripeFront", Vector3.new(0.34, 1.44, 0.08), CFrame.new(0, 0, -0.43), kit.JerseyAccent, nil, nil, Enum.Material.Fabric)
 	local numPlate = weldVisual(upperTorso, "NumberPlate", Vector3.new(0.95, 0.95, 0.04), CFrame.new(0, 0.06, 0.45), kit.Jersey)
@@ -1237,31 +1406,56 @@ function CharacterBuilder.createRig(
 	numLabel.TextScaled = true
 	numLabel.Parent = backGui
 
-	local handSize = if kit.Gloves then Vector3.new(0.48, 0.50, 0.50) else Vector3.new(0.35, 0.37, 0.37)
-	local handColor = kit.Gloves or kit.Skin
-	local handMat = if kit.Gloves then Enum.Material.Leather else Enum.Material.SmoothPlastic
-	weldVisual(leftLowerArm, "LeftHand", handSize, CFrame.new(0, -0.62, 0), handColor, Enum.PartType.Ball, nil, handMat)
-	weldVisual(rightLowerArm, "RightHand", handSize, CFrame.new(0, -0.62, 0), handColor, Enum.PartType.Ball, nil, handMat)
-
 	weldVisual(leftUpperLeg, "ShortLegL", Vector3.new(0.62, 0.94, 0.62), CFrame.new(0, 0.34, 0), kit.Shorts, nil, Enum.MeshType.Head, Enum.Material.Fabric)
 	weldVisual(rightUpperLeg, "ShortLegR", Vector3.new(0.62, 0.94, 0.62), CFrame.new(0, 0.34, 0), kit.Shorts, nil, Enum.MeshType.Head, Enum.Material.Fabric)
 
 	weldVisual(head, "LeftEye", Vector3.new(0.15, 0.19, 0.11), CFrame.new(-0.23, 0.06, -0.52), Color3.fromRGB(22, 26, 34), Enum.PartType.Ball)
 	weldVisual(head, "RightEye", Vector3.new(0.15, 0.19, 0.11), CFrame.new(0.23, 0.06, -0.52), Color3.fromRGB(22, 26, 34), Enum.PartType.Ball)
 
+	-- Full articulated Motor6D skeleton (including Wrists & Ankles)
 	createMotor("RootJoint", root, lowerTorso, CFrame.new(0, -0.22, 0), CFrame.new(0, 0, 0))
-	createMotor("Waist", lowerTorso, upperTorso, CFrame.new(0, 0.34, 0), CFrame.new(0, -0.70, 0))
-	createMotor("Neck", upperTorso, head, CFrame.new(0, 0.78, 0), CFrame.new(0, -0.54, 0))
+	local mWaist = createMotor("Waist", lowerTorso, upperTorso, CFrame.new(0, 0.34, 0), CFrame.new(0, -0.70, 0))
+	local mNeck = createMotor("Neck", upperTorso, head, CFrame.new(0, 0.78, 0), CFrame.new(0, -0.54, 0))
 
-	createMotor("LeftShoulder", upperTorso, leftUpperArm, CFrame.new(-0.88, 0.52, 0), CFrame.new(0, 0.54, 0))
-	createMotor("LeftElbow", leftUpperArm, leftLowerArm, CFrame.new(0, -0.56, 0), CFrame.new(0, 0.52, 0))
-	createMotor("RightShoulder", upperTorso, rightUpperArm, CFrame.new(0.88, 0.52, 0), CFrame.new(0, 0.54, 0))
-	createMotor("RightElbow", rightUpperArm, rightLowerArm, CFrame.new(0, -0.56, 0), CFrame.new(0, 0.52, 0))
+	local mLShoulder = createMotor("LeftShoulder", upperTorso, leftUpperArm, CFrame.new(-0.88, 0.52, 0), CFrame.new(0, 0.54, 0))
+	local mLElbow = createMotor("LeftElbow", leftUpperArm, leftLowerArm, CFrame.new(0, -0.56, 0), CFrame.new(0, 0.52, 0))
+	local mLWrist = createMotor("LeftWrist", leftLowerArm, leftHand, CFrame.new(0, -0.56, 0), CFrame.new(0, 0.14, 0))
 
-	createMotor("LeftHip", lowerTorso, leftUpperLeg, CFrame.new(-0.38, -0.22, 0), CFrame.new(0, 0.68, 0))
-	createMotor("LeftKnee", leftUpperLeg, leftLowerLeg, CFrame.new(0, -0.74, 0), CFrame.new(0, 0.68, 0))
-	createMotor("RightHip", lowerTorso, rightUpperLeg, CFrame.new(0.38, -0.22, 0), CFrame.new(0, 0.68, 0))
-	createMotor("RightKnee", rightUpperLeg, rightLowerLeg, CFrame.new(0, -0.74, 0), CFrame.new(0, 0.68, 0))
+	local mRShoulder = createMotor("RightShoulder", upperTorso, rightUpperArm, CFrame.new(0.88, 0.52, 0), CFrame.new(0, 0.54, 0))
+	local mRElbow = createMotor("RightElbow", rightUpperArm, rightLowerArm, CFrame.new(0, -0.56, 0), CFrame.new(0, 0.52, 0))
+	local mRWrist = createMotor("RightWrist", rightLowerArm, rightHand, CFrame.new(0, -0.56, 0), CFrame.new(0, 0.14, 0))
+
+	local mLHip = createMotor("LeftHip", lowerTorso, leftUpperLeg, CFrame.new(-0.38, -0.22, 0), CFrame.new(0, 0.68, 0))
+	local mLKnee = createMotor("LeftKnee", leftUpperLeg, leftLowerLeg, CFrame.new(0, -0.74, 0), CFrame.new(0, 0.68, 0))
+	local mLAnkle = createMotor("LeftAnkle", leftLowerLeg, leftFoot, CFrame.new(0, -0.70, 0), CFrame.new(0, 0.12, 0.14))
+
+	local mRHip = createMotor("RightHip", lowerTorso, rightUpperLeg, CFrame.new(0.38, -0.22, 0), CFrame.new(0, 0.68, 0))
+	local mRKnee = createMotor("RightKnee", rightUpperLeg, rightLowerLeg, CFrame.new(0, -0.74, 0), CFrame.new(0, 0.68, 0))
+	local mRAnkle = createMotor("RightAnkle", rightLowerLeg, rightFoot, CFrame.new(0, -0.70, 0), CFrame.new(0, 0.12, 0.14))
+
+	-- Paired BallSocketConstraints for physical ragdoll on launches/impacts
+	createRagdollJoint("Waist", mWaist.Part0 :: BasePart, mWaist.Part1 :: BasePart, mWaist.C0, mWaist.C1, 35, 25)
+	createRagdollJoint("Neck", mNeck.Part0 :: BasePart, mNeck.Part1 :: BasePart, mNeck.C0, mNeck.C1, 45, 35)
+	createRagdollJoint("LeftShoulder", mLShoulder.Part0 :: BasePart, mLShoulder.Part1 :: BasePart, mLShoulder.C0, mLShoulder.C1, 85, 55)
+	createRagdollJoint("LeftElbow", mLElbow.Part0 :: BasePart, mLElbow.Part1 :: BasePart, mLElbow.C0, mLElbow.C1, 75, 20)
+	createRagdollJoint("LeftWrist", mLWrist.Part0 :: BasePart, mLWrist.Part1 :: BasePart, mLWrist.C0, mLWrist.C1, 40, 25)
+	createRagdollJoint("RightShoulder", mRShoulder.Part0 :: BasePart, mRShoulder.Part1 :: BasePart, mRShoulder.C0, mRShoulder.C1, 85, 55)
+	createRagdollJoint("RightElbow", mRElbow.Part0 :: BasePart, mRElbow.Part1 :: BasePart, mRElbow.C0, mRElbow.C1, 75, 20)
+	createRagdollJoint("RightWrist", mRWrist.Part0 :: BasePart, mRWrist.Part1 :: BasePart, mRWrist.C0, mRWrist.C1, 40, 25)
+	createRagdollJoint("LeftHip", mLHip.Part0 :: BasePart, mLHip.Part1 :: BasePart, mLHip.C0, mLHip.C1, 75, 35)
+	createRagdollJoint("LeftKnee", mLKnee.Part0 :: BasePart, mLKnee.Part1 :: BasePart, mLKnee.C0, mLKnee.C1, 85, 15)
+	createRagdollJoint("LeftAnkle", mLAnkle.Part0 :: BasePart, mLAnkle.Part1 :: BasePart, mLAnkle.C0, mLAnkle.C1, 35, 18)
+	createRagdollJoint("RightHip", mRHip.Part0 :: BasePart, mRHip.Part1 :: BasePart, mRHip.C0, mRHip.C1, 75, 35)
+	createRagdollJoint("RightKnee", mRKnee.Part0 :: BasePart, mRKnee.Part1 :: BasePart, mRKnee.C0, mRKnee.C1, 85, 15)
+	createRagdollJoint("RightAnkle", mRAnkle.Part0 :: BasePart, mRAnkle.Part1 :: BasePart, mRAnkle.C0, mRAnkle.C1, 35, 18)
+
+	createNoCollision(root, lowerTorso)
+	createNoCollision(root, upperTorso)
+	createNoCollision(root, leftUpperLeg)
+	createNoCollision(root, rightUpperLeg)
+	createNoCollision(leftUpperLeg, rightUpperLeg)
+	createNoCollision(upperTorso, leftUpperLeg)
+	createNoCollision(upperTorso, rightUpperLeg)
 
 	local humanoid = Instance.new("Humanoid")
 	humanoid.Name = "Humanoid"
@@ -1284,20 +1478,21 @@ function CharacterBuilder.createRig(
 	model:SetAttribute("AnimDir", 0)
 	model:SetAttribute("IsSprinting", false)
 	model:SetAttribute("IsGoalkeeper", isGoalkeeper)
+	model:SetAttribute("IsRagdolled", false)
 	model:SetAttribute("ChargeAlpha", 0)
 	model:SetAttribute("CurveBias", 0)
 	model:SetAttribute("MoveSpeed", 0)
 
 	if isGoalkeeper then
 		local gkAppearance = CharacterBuilder.pickRandomAppearance()
-		weldVisual(leftUpperArm, "SleeveL", Vector3.new(0.48, 1.24, 0.48), CFrame.new(0, 0, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-		weldVisual(rightUpperArm, "SleeveR", Vector3.new(0.48, 1.24, 0.48), CFrame.new(0, 0, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-		weldVisual(leftLowerArm, "LongSleeveL", Vector3.new(0.43, 0.90, 0.43), CFrame.new(0, 0.14, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-		weldVisual(rightLowerArm, "LongSleeveR", Vector3.new(0.43, 0.90, 0.43), CFrame.new(0, 0.14, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-		weldVisual(leftLowerLeg, "SockTrimL", Vector3.new(0.49, 0.18, 0.49), CFrame.new(0, 0.62, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-		weldVisual(rightLowerLeg, "SockTrimR", Vector3.new(0.49, 0.18, 0.49), CFrame.new(0, 0.62, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
-		weldVisual(leftLowerLeg, "LeftBoot", Vector3.new(0.48, 0.36, 0.92), CFrame.new(0, -0.68, -0.18), kit.Boots, nil, Enum.MeshType.Sphere, Enum.Material.Leather)
-		weldVisual(rightLowerLeg, "RightBoot", Vector3.new(0.48, 0.36, 0.92), CFrame.new(0, -0.68, -0.18), kit.Boots, nil, Enum.MeshType.Sphere, Enum.Material.Leather)
+		weldVisual(leftUpperArm, "SleeveL", Vector3.new(0.48, 1.20, 0.48), CFrame.new(0, 0.02, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		weldVisual(rightUpperArm, "SleeveR", Vector3.new(0.48, 1.20, 0.48), CFrame.new(0, 0.02, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		weldVisual(leftLowerArm, "LongSleeveL", Vector3.new(0.42, 0.88, 0.42), CFrame.new(0, 0.12, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		weldVisual(rightLowerArm, "LongSleeveR", Vector3.new(0.42, 0.88, 0.42), CFrame.new(0, 0.12, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		weldVisual(leftLowerLeg, "SockTrimL", Vector3.new(0.47, 0.18, 0.47), CFrame.new(0, 0.56, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		weldVisual(rightLowerLeg, "SockTrimR", Vector3.new(0.47, 0.18, 0.47), CFrame.new(0, 0.56, 0), kit.Jersey, nil, Enum.MeshType.Head, Enum.Material.Fabric)
+		buildBootOnFoot(leftFoot, -1, kit.Boots, Color3.fromRGB(34, 38, 46), "bpat_solid")
+		buildBootOnFoot(rightFoot, 1, kit.Boots, Color3.fromRGB(34, 38, 46), "bpat_solid")
 		buildHairStyle(head, gkAppearance.HairStyle, gkAppearance.HairColor, kit.Skin, false)
 		model:SetAttribute("HairStyle", gkAppearance.HairStyle)
 	else
