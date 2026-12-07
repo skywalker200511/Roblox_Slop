@@ -1,12 +1,13 @@
 --!strict
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Includes pitch/stadium geometry, grey-textured circular domed dressing room
--- lobby with vibrant Red & Blue team palette, 5-minute 2-half match, post-goal
--- celebration focus window, skippable goal replay rules, calmer movement &
--- dribbling, time-scaled ball physics, speed-scaled flick-ups, quick-tap
--- knock-on push touches, loose-ball shot/volley pre-loading with W ball-homing,
--- balanced action cooldowns, and angle-covering dual Goalkeeper AI with capped
--- box rush and wide spread stance.
+-- lobby with vibrant Red & Blue team palette, 4-minute 2-half FIFA-clock match
+-- (2:00 real-time halves running 00:00 -> 45:00 -> 90:00), post-goal celebration
+-- focus window, skippable goal replay rules, calmer movement & dribbling,
+-- time-scaled ball physics, speed-scaled flick-ups, quick-tap knock-on push
+-- touches, loose-ball shot/volley pre-loading with W ball-homing, balanced
+-- action cooldowns, and angle-covering dual Goalkeeper AI with capped box rush
+-- and wide spread stance.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -94,10 +95,10 @@ local Config = {
 		JumpVelocity = 19.0,
 		StandingJumpVelocity = 20.0,
 		JumpGravity = 58,
-		JumpCooldown = 0.42,
-		JumpHorizontalCarry = 0.56,
+		JumpCooldown = 0.38,
+		JumpHorizontalCarry = 0.50,
 		JumpMaxHorizontalSpeed = 9.8,
-		JumpStandingMaxAirSpeed = 4.0,
+		JumpStandingMaxAirSpeed = 4.2,
 		JumpAirControlAccel = 11,
 	},
 
@@ -333,7 +334,6 @@ local Config = {
 		FastShotExtraDelay = 0.08,
 		DiveTriggerDistZ = 42,
 		JumpTriggerDistZ = 38,
-		AutoDiveWindow = 0.48,
 		AutoJumpWindow = 0.48,
 		ClearPower = 60,
 		ClearUpward = 14.5,
@@ -341,10 +341,13 @@ local Config = {
 		MinDistributionDist = 28,
 	},
 
-	-- 5-minute playable match (2:30 per half), 5s halftime stats/ratings screen,
-	-- fulltime summary screen, post-goal celebration window, and skippable cinematic goal replays
+	-- 4-minute playable match (2:00 real seconds per half = 22.5x FIFA clock:
+	-- 2.67 real seconds per match minute, counting 00:00 -> 45:00 -> 90:00),
+	-- 5s halftime stats/ratings screen, fulltime summary, post-goal celebration,
+	-- and skippable cinematic goal replays (75% vote threshold).
 	Match = {
-		HalfDuration = 150, -- 2:30 per half (5:00 total)
+		HalfDuration = 120, -- 2:00 real-time per half (4:00 total match)
+		MatchHalfMinutes = 45, -- 45 FIFA match minutes per half (90 min full match, 2.67s/min)
 		HalftimeDuration = 5.0, -- 5s halftime stats & ratings break before swapping sides
 		FulltimeDuration = 15.0, -- Auto-starts next match after 15s (players can Go To Lobby anytime)
 		GoalResetDelay = 3.0,
