@@ -3,9 +3,10 @@
 -- - Disables default Roblox PlayerList so TAB cleanly opens/closes this panel
 -- - Displays smooth live FIFA 90-min clock (00:00 -> 45:00 -> 90:00) in header
 -- - Top Section ("YOUR MATCH PERFORMANCE"): Hero Rating badge + 8-tile FIFA stat
---   breakdown (Goals, Assists, Passes, Shots, Tackles, Interceptions, Touches, Match Rank)
+--   breakdown (Goals, Assists, Passes, Shots (On Target), Tackles, Bad Passes,
+--   Possession Lost, Pitch Rank)
 -- - Bottom Section ("LIVE SQUAD RATINGS"): Full Red & Blue squad leaderboard sorted
---   by Match Rating showing G, A, PAS, SHT, TCK, INT, TCH, and color-coded RTG
+--   by Match Rating showing G, A, PAS, SHT, SOT, TCK, ERR, and color-coded RTG
 -- - Auto-closes cleanly if Locker Room, Item Shop, Showpiece modal, Goal Replay,
 --   or Halftime/Fulltime screens open.
 
@@ -42,8 +43,10 @@ local function getRatingColor(rating: number): Color3
 		return P.Lime
 	elseif rating >= 6.0 then
 		return P.Cyan
+	elseif rating >= 5.0 then
+		return P.Orange
 	end
-	return P.Orange
+	return P.CoralRed
 end
 
 local function evaluateLiveClockText(): string
@@ -264,13 +267,13 @@ heroTeamPill.Parent = heroRatingBox
 UIStyle.addCorner(heroTeamPill, 6)
 
 local statTileSpecs = {
-	{ Key = "Goals", Label = "GOALS", Color = P.Gold, Col = 0, Row = 0 },
-	{ Key = "Assists", Label = "ASSISTS", Color = P.Cyan, Col = 1, Row = 0 },
-	{ Key = "Passes", Label = "PASSES", Color = P.Lime, Col = 2, Row = 0 },
-	{ Key = "Shots", Label = "SHOTS", Color = P.Orange, Col = 3, Row = 0 },
-	{ Key = "Tackles", Label = "TACKLES", Color = P.Pink, Col = 0, Row = 1 },
-	{ Key = "Interceptions", Label = "INTERCEPTS", Color = Color3.fromRGB(168, 134, 255), Col = 1, Row = 1 },
-	{ Key = "Touches", Label = "TOUCHES", Color = Color3.fromRGB(132, 214, 255), Col = 2, Row = 1 },
+	{ Key = "Goals", Label = "GOALS (+1.0)", Color = P.Gold, Col = 0, Row = 0 },
+	{ Key = "Assists", Label = "ASSISTS (+0.5)", Color = P.Cyan, Col = 1, Row = 0 },
+	{ Key = "Passes", Label = "PASSES (+0.1)", Color = P.Lime, Col = 2, Row = 0 },
+	{ Key = "Shots", Label = "SHOTS (SOT)", Color = P.Orange, Col = 3, Row = 0 },
+	{ Key = "Tackles", Label = "TACKLES (+0.2)", Color = P.Pink, Col = 0, Row = 1 },
+	{ Key = "BadPasses", Label = "BAD PASS (-0.2)", Color = P.CoralRed, Col = 1, Row = 1 },
+	{ Key = "PossLost", Label = "POSS LOST (-0.2)", Color = Color3.fromRGB(255, 118, 126), Col = 2, Row = 1 },
 	{ Key = "Rank", Label = "PITCH RANK", Color = P.Gold, Col = 3, Row = 1 },
 }
 
@@ -294,13 +297,13 @@ for _, spec in statTileSpecs do
 	UIStyle.addBorder(tile, spec.Color, 1.4, 0.35)
 
 	local sLbl = Instance.new("TextLabel")
-	sLbl.Size = UDim2.new(1, -10, 0, 16)
-	sLbl.Position = UDim2.new(0, 5, 0, 5)
+	sLbl.Size = UDim2.new(1, -8, 0, 15)
+	sLbl.Position = UDim2.new(0, 4, 0, 5)
 	sLbl.BackgroundTransparency = 1
 	sLbl.Font = Enum.Font.GothamBlack
 	sLbl.Text = spec.Label
 	sLbl.TextColor3 = spec.Color
-	sLbl.TextSize = 10
+	sLbl.TextSize = 9
 	sLbl.ZIndex = 10
 	sLbl.Parent = tile
 
@@ -312,7 +315,7 @@ for _, spec in statTileSpecs do
 	vLbl.Font = Enum.Font.GothamBlack
 	vLbl.Text = if spec.Key == "Rank" then "-" else "0"
 	vLbl.TextColor3 = P.Text
-	vLbl.TextSize = 22
+	vLbl.TextSize = 21
 	vLbl.ZIndex = 10
 	vLbl.Parent = tile
 	UIStyle.addTextOutline(vLbl, P.InkDark, 1.6)
@@ -346,16 +349,16 @@ colHeader.Parent = tableBox
 UIStyle.addCorner(colHeader, 7)
 
 local COLUMNS = {
-	{ Key = "Player", Title = "PLAYER", X = 10, W = 198, Align = Enum.TextXAlignment.Left },
-	{ Key = "Team", Title = "TEAM", X = 212, W = 68, Align = Enum.TextXAlignment.Center },
-	{ Key = "Goals", Title = "G", X = 286, W = 44, Align = Enum.TextXAlignment.Center },
-	{ Key = "Assists", Title = "A", X = 334, W = 44, Align = Enum.TextXAlignment.Center },
-	{ Key = "Passes", Title = "PAS", X = 382, W = 50, Align = Enum.TextXAlignment.Center },
-	{ Key = "Shots", Title = "SHT", X = 436, W = 50, Align = Enum.TextXAlignment.Center },
-	{ Key = "Tackles", Title = "TCK", X = 490, W = 50, Align = Enum.TextXAlignment.Center },
-	{ Key = "Interceptions", Title = "INT", X = 544, W = 50, Align = Enum.TextXAlignment.Center },
-	{ Key = "Touches", Title = "TCH", X = 598, W = 50, Align = Enum.TextXAlignment.Center },
-	{ Key = "Rating", Title = "RTG", X = 652, W = 54, Align = Enum.TextXAlignment.Center },
+	{ Key = "Player", Title = "PLAYER", X = 10, W = 194, Align = Enum.TextXAlignment.Left },
+	{ Key = "Team", Title = "TEAM", X = 208, W = 68, Align = Enum.TextXAlignment.Center },
+	{ Key = "Goals", Title = "G", X = 282, W = 42, Align = Enum.TextXAlignment.Center },
+	{ Key = "Assists", Title = "A", X = 328, W = 42, Align = Enum.TextXAlignment.Center },
+	{ Key = "Passes", Title = "PAS", X = 374, W = 48, Align = Enum.TextXAlignment.Center },
+	{ Key = "Shots", Title = "SHT", X = 426, W = 48, Align = Enum.TextXAlignment.Center },
+	{ Key = "SOT", Title = "SOT", X = 478, W = 48, Align = Enum.TextXAlignment.Center },
+	{ Key = "Tackles", Title = "TCK", X = 530, W = 48, Align = Enum.TextXAlignment.Center },
+	{ Key = "Errors", Title = "ERR", X = 582, W = 52, Align = Enum.TextXAlignment.Center },
+	{ Key = "Rating", Title = "RTG", X = 642, W = 60, Align = Enum.TextXAlignment.Center },
 }
 
 for _, col in COLUMNS do
@@ -365,7 +368,11 @@ for _, col in COLUMNS do
 	hLbl.BackgroundTransparency = 1
 	hLbl.Font = Enum.Font.GothamBlack
 	hLbl.Text = col.Title
-	hLbl.TextColor3 = if col.Key == "Rating" then P.Gold elseif col.Key == "Player" then P.Cyan else P.Muted
+	hLbl.TextColor3 = if col.Key == "Rating"
+		then P.Gold
+		elseif col.Key == "Player" then P.Cyan
+		elseif col.Key == "Errors" then P.CoralRed
+		else P.Muted
 	hLbl.TextSize = 11
 	hLbl.TextXAlignment = col.Align
 	hLbl.ZIndex = 10
@@ -436,10 +443,13 @@ local function refreshStatsUI()
 		Goals: number,
 		Assists: number,
 		Passes: number,
+		BadPasses: number,
 		Shots: number,
+		ShotsOnTarget: number,
 		Tackles: number,
-		Interceptions: number,
-		Touches: number,
+		PossessionLost: number,
+		OwnGoals: number,
+		ErrorsLeadingToGoal: number,
 		Rating: number,
 		OnPitch: boolean,
 	}
@@ -455,10 +465,13 @@ local function refreshStatsUI()
 			Goals = (p:GetAttribute("Goals") :: number?) or 0,
 			Assists = (p:GetAttribute("Assists") :: number?) or 0,
 			Passes = (p:GetAttribute("Passes") :: number?) or 0,
+			BadPasses = (p:GetAttribute("BadPasses") :: number?) or 0,
 			Shots = (p:GetAttribute("Shots") :: number?) or 0,
+			ShotsOnTarget = (p:GetAttribute("ShotsOnTarget") :: number?) or 0,
 			Tackles = (p:GetAttribute("Tackles") :: number?) or 0,
-			Interceptions = (p:GetAttribute("Interceptions") :: number?) or 0,
-			Touches = (p:GetAttribute("Touches") :: number?) or 0,
+			PossessionLost = (p:GetAttribute("PossessionLost") :: number?) or 0,
+			OwnGoals = (p:GetAttribute("OwnGoals") :: number?) or 0,
+			ErrorsLeadingToGoal = (p:GetAttribute("ErrorsLeadingToGoal") :: number?) or 0,
 			Rating = (p:GetAttribute("MatchRating") :: number?) or 6.0,
 			OnPitch = onPitch,
 		})
@@ -512,10 +525,10 @@ local function refreshStatsUI()
 		personalStatLabels.Goals.Text = tostring(localEntry.Goals)
 		personalStatLabels.Assists.Text = tostring(localEntry.Assists)
 		personalStatLabels.Passes.Text = tostring(localEntry.Passes)
-		personalStatLabels.Shots.Text = tostring(localEntry.Shots)
+		personalStatLabels.Shots.Text = string.format("%d (%d)", localEntry.Shots, localEntry.ShotsOnTarget)
 		personalStatLabels.Tackles.Text = tostring(localEntry.Tackles)
-		personalStatLabels.Interceptions.Text = tostring(localEntry.Interceptions)
-		personalStatLabels.Touches.Text = tostring(localEntry.Touches)
+		personalStatLabels.BadPasses.Text = tostring(localEntry.BadPasses)
+		personalStatLabels.PossLost.Text = tostring(localEntry.PossessionLost)
 		personalStatLabels.Rank.Text = if localPitchRank > 0
 			then string.format("#%d / %d", localPitchRank, pitchCount)
 			else "LOBBY"
@@ -582,19 +595,21 @@ local function refreshStatsUI()
 		teamBadge.Parent = row
 		UIStyle.addCorner(teamBadge, 6)
 
+		local errTotal = e.BadPasses + e.PossessionLost + e.OwnGoals + e.ErrorsLeadingToGoal
+
 		addCell(3, tostring(e.Goals), if e.Goals > 0 then P.Gold else P.Text, e.Goals > 0)
 		addCell(4, tostring(e.Assists), if e.Assists > 0 then P.Cyan else P.Text, e.Assists > 0)
 		addCell(5, tostring(e.Passes), if e.Passes > 0 then P.Lime else P.Text, false)
 		addCell(6, tostring(e.Shots), P.Text, false)
-		addCell(7, tostring(e.Tackles), P.Text, false)
-		addCell(8, tostring(e.Interceptions), P.Text, false)
-		addCell(9, tostring(e.Touches), P.Muted, false)
+		addCell(7, tostring(e.ShotsOnTarget), if e.ShotsOnTarget > 0 then P.Orange else P.Muted, false)
+		addCell(8, tostring(e.Tackles), P.Text, false)
+		addCell(9, tostring(errTotal), if errTotal > 0 then P.CoralRed else P.Muted, errTotal > 0)
 
 		local rColDef = COLUMNS[10]
 		local rColor = getRatingColor(e.Rating)
 		local rPill = Instance.new("TextLabel")
-		rPill.Size = UDim2.new(0, 46, 0, 22)
-		rPill.Position = UDim2.new(0, rColDef.X + 4, 0.5, -11)
+		rPill.Size = UDim2.new(0, 48, 0, 22)
+		rPill.Position = UDim2.new(0, rColDef.X + 6, 0.5, -11)
 		rPill.BackgroundColor3 = Color3.fromRGB(20, 16, 44)
 		rPill.BorderSizePixel = 0
 		rPill.Font = Enum.Font.GothamBlack

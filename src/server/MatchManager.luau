@@ -4,18 +4,21 @@
 -- counting up 00:00 -> 45:00 in 1ST half and 45:00 -> 90:00 in 2ND half):
 -- - States: Waiting -> FirstHalf (2:00 / 00:00–45:00) -> Halftime (5s stats) ->
 --   SecondHalf (2:00 / 45:00–90:00, swapped sides & GKs) -> Fulltime (final stats + MVP)
--- - Publishes smooth clock interpolation attributes (MatchClockBaseSeconds,
---   MatchClockBaseTime, MatchClockSpeed, MatchClockMaxSeconds) so client scoreboards
---   tick at 60 FPS with zero network spam
--- - Tracks per-player Goals, Assists, Passes, Shots, Tackles, Interceptions,
---   Touches, Goal Events log (with FIFA minute stamps like 23' & shot yardage),
---   live 1.0–10.0 Player Ratings, and Coin rewards.
+-- - Balanced FIFA Rating Formula (starts at 6.0, clamped 1.0–10.0):
+--     +0.1 Completed Pass | +0.1 Shot (Off Target) | +0.2 Shot On Target
+--     +0.2 Tackle         | +0.5 Assist            | +1.0 Goal
+--     -0.2 Possession Lost| -0.2 Bad Pass          | -0.7 Error Leading to Opp Goal
+--     -1.0 Own Goal
+-- - Replicates RatingEventSeq / RatingEventDelta / RatingEventReason attributes
+--   on every rating change so client HUD triggers green/red rating wave VFX.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local CosmeticsConfig = require(ReplicatedStorage.Shared.CosmeticsConfig)
+local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 
 local MatchManager = {}
 MatchManager.__index = MatchManager
@@ -25,10 +28,16 @@ export type PlayerMatchStats = {
 	Goals: number,
 	Assists: number,
 	Passes: number,
+	BadPasses: number,
 	Shots: number,
+	ShotsOnTarget: number,
 	Tackles: number,
 	Interceptions: number,
+	PossessionLost: number,
+	OwnGoals: number,
+	ErrorsLeadingToGoal: number,
 	Touches: number,
+	RatingEventSeq: number,
 	Participated: boolean,
 }
 
@@ -48,11 +57,38 @@ export type RatingRow = {
 	Goals: number,
 	Assists: number,
 	Passes: number,
+	BadPasses: number,
 	Shots: number,
+	ShotsOnTarget: number,
 	Tackles: number,
 	Interceptions: number,
+	PossessionLost: number,
+	OwnGoals: number,
+	ErrorsLeadingToGoal: number,
 	Touches: number,
 	Rating: number,
+}
+
+type KickRecord = {
+	Player: Player,
+	Team: string,
+	Time: number,
+	CountedAsShot: boolean,
+	OnTarget: boolean,
+}
+
+local RATING_WEIGHTS = {
+	Base = 6.0,
+	Pass = 0.1,
+	ShotOffTarget = 0.1,
+	ShotOnTarget = 0.2,
+	Tackle = 0.2,
+	Assist = 0.5,
+	Goal = 1.0,
+	PossessionLost = -0.2,
+	BadPass = -0.2,
+	ErrorLeadingToGoal = -0.7,
+	OwnGoal = -1.0,
 }
 
 function MatchManager.new(
@@ -76,9 +112,15 @@ function MatchManager.new(
 	self.LastClockSyncAt = 0
 	self.WasClockPaused = true
 
-	-- Live possession chain tracking for completed passes & interceptions
+	-- Live possession / pass / turnover tracking
 	self.LastTouchPlayer = nil :: Player?
 	self.LastTouchTime = 0
+	self.LastKick = nil :: KickRecord?
+	self.LastPossLostPlayer = nil :: Player?
+	self.LastPossLostTime = 0
+	self.LastErrorPlayer = nil :: Player?
+	self.LastErrorTeam = ""
+	self.LastErrorTime = 0
 
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", false)
@@ -125,32 +167,41 @@ function MatchManager:getMatchSeconds(): number
 	end
 end
 
+-- Balanced FIFA rating formula (1.0–10.0)
 function MatchManager:_computeSingleRating(
 	st: PlayerMatchStats,
 	includeResultBonus: boolean,
 	winner: string
 ): number
-	local raw = 6.0
-		+ st.Goals * 1.35
-		+ st.Assists * 0.75
-		+ math.min(st.Passes, 15) * 0.14
-		+ math.min(st.Shots, 8) * 0.22
-		+ math.min(st.Tackles, 6) * 0.35
-		+ math.min(st.Interceptions, 6) * 0.25
-		+ math.min(st.Touches, 25) * 0.04
+	local shotsOff = math.max(0, st.Shots - st.ShotsOnTarget)
+	local raw = RATING_WEIGHTS.Base
+		+ st.Passes * RATING_WEIGHTS.Pass
+		+ shotsOff * RATING_WEIGHTS.ShotOffTarget
+		+ st.ShotsOnTarget * RATING_WEIGHTS.ShotOnTarget
+		+ st.Tackles * RATING_WEIGHTS.Tackle
+		+ st.Assists * RATING_WEIGHTS.Assist
+		+ st.Goals * RATING_WEIGHTS.Goal
+		+ st.PossessionLost * RATING_WEIGHTS.PossessionLost
+		+ st.BadPasses * RATING_WEIGHTS.BadPass
+		+ st.ErrorsLeadingToGoal * RATING_WEIGHTS.ErrorLeadingToGoal
+		+ st.OwnGoals * RATING_WEIGHTS.OwnGoal
 
 	if includeResultBonus and winner ~= "Draw" then
 		if st.Team == winner then
-			raw += 0.45
+			raw += 0.3
 		elseif st.Team == "Red" or st.Team == "Blue" then
-			raw -= 0.20
+			raw -= 0.2
 		end
 	end
 
-	return math.clamp(math.floor(raw * 10 + 0.5) / 10, 4.5, 10.0)
+	return math.clamp(math.floor(raw * 10 + 0.5) / 10, 1.0, 10.0)
 end
 
-function MatchManager:_syncPlayerAttributes(player: Player)
+function MatchManager:_syncPlayerAttributes(
+	player: Player,
+	ratingDelta: number?,
+	ratingReason: string?
+)
 	if not player.Parent then
 		return
 	end
@@ -163,11 +214,23 @@ function MatchManager:_syncPlayerAttributes(player: Player)
 	player:SetAttribute("Goals", st.Goals)
 	player:SetAttribute("Assists", st.Assists)
 	player:SetAttribute("Passes", st.Passes)
+	player:SetAttribute("BadPasses", st.BadPasses)
 	player:SetAttribute("Shots", st.Shots)
+	player:SetAttribute("ShotsOnTarget", st.ShotsOnTarget)
 	player:SetAttribute("Tackles", st.Tackles)
 	player:SetAttribute("Interceptions", st.Interceptions)
+	player:SetAttribute("PossessionLost", st.PossessionLost)
+	player:SetAttribute("OwnGoals", st.OwnGoals)
+	player:SetAttribute("ErrorsLeadingToGoal", st.ErrorsLeadingToGoal)
 	player:SetAttribute("Touches", st.Touches)
 	player:SetAttribute("MatchRating", rating)
+
+	if ratingDelta ~= nil and math.abs(ratingDelta) >= 0.01 then
+		st.RatingEventSeq += 1
+		player:SetAttribute("RatingEventDelta", ratingDelta)
+		player:SetAttribute("RatingEventReason", ratingReason or "")
+		player:SetAttribute("RatingEventSeq", st.RatingEventSeq)
+	end
 end
 
 function MatchManager:_syncScoreAttributes(isClockPaused: boolean?)
@@ -188,6 +251,66 @@ function MatchManager:_syncScoreAttributes(isClockPaused: boolean?)
 	workspace:SetAttribute("MatchClockMaxSeconds", maxSec)
 end
 
+-- Evaluates the current football trajectory right after a kick to classify
+-- whether it is a Shot On Target, Off-Target Shot, or Pass/Clearance.
+function MatchManager:_classifyKickTrajectory(teamSide: string): (boolean, boolean)
+	if teamSide ~= "Red" and teamSide ~= "Blue" then
+		return false, false
+	end
+
+	local ball = Workspace:FindFirstChild("Football") :: BasePart?
+	if not ball then
+		return true, false
+	end
+
+	local origin = ball.Position
+	local vel = ball.AssemblyLinearVelocity
+	local attackSign = -self:getTeamDefendEndSign(teamSide) -- -1 = AwayGoal (-190), +1 = HomeGoal (+190)
+	local goalZ = if attackSign < 0 then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
+
+	local velTowardGoal = vel.Z * attackSign
+	if velTowardGoal <= 4.0 then
+		return false, false
+	end
+
+	local halfW = Config.Goal.Width * 0.5
+	local goalH = Config.Goal.Height
+	local rawSpinY = math.clamp(ball.AssemblyAngularVelocity.Y / 0.75, -55, 55)
+	local points = ShotPhysics.sampleTrajectory(origin, vel, Vector3.new(0, rawSpinY, 0), 3.6, 36)
+
+	for i = 1, #points - 1 do
+		local p0 = points[i]
+		local p1 = points[i + 1]
+		local d0 = (goalZ - p0.Z) * attackSign
+		local d1 = (goalZ - p1.Z) * attackSign
+		if d0 >= 0 and d1 <= 0 then
+			local span = math.max(d0 - d1, 0.001)
+			local frac = math.clamp(d0 / span, 0, 1)
+			local hitPos = p0:Lerp(p1, frac)
+			local absX = math.abs(hitPos.X)
+
+			if absX <= (halfW + 0.65) and hitPos.Y >= 0 and hitPos.Y <= (goalH + 0.65) then
+				return true, true -- Shot On Target (+0.2)
+			elseif absX <= (halfW + 24.0) and hitPos.Y <= (goalH + 16.0) then
+				return true, false -- Shot Off Target (+0.1)
+			end
+			return false, false
+		end
+	end
+
+	-- Close-range low shot that may roll slightly short due to turf drag
+	local distToGoalZ = (goalZ - origin.Z) * attackSign
+	if distToGoalZ > 0 and distToGoalZ <= 95 and velTowardGoal >= 18 then
+		local tGoal = distToGoalZ / velTowardGoal
+		local projX = math.abs(origin.X + vel.X * tGoal)
+		if projX <= (halfW + 14.0) then
+			return true, false
+		end
+	end
+
+	return false, false
+end
+
 function MatchManager:ensurePlayer(player: Player): PlayerMatchStats
 	local st = self.PlayerStats[player]
 	if not st then
@@ -196,15 +319,24 @@ function MatchManager:ensurePlayer(player: Player): PlayerMatchStats
 			Goals = 0,
 			Assists = 0,
 			Passes = 0,
+			BadPasses = 0,
 			Shots = 0,
+			ShotsOnTarget = 0,
 			Tackles = 0,
 			Interceptions = 0,
+			PossessionLost = 0,
+			OwnGoals = 0,
+			ErrorsLeadingToGoal = 0,
 			Touches = 0,
+			RatingEventSeq = 0,
 			Participated = false,
 		}
 		self.PlayerStats[player] = st
 		player:SetAttribute("TeamSide", st.Team)
 		player:SetAttribute("InLobby", true)
+		player:SetAttribute("RatingEventSeq", 0)
+		player:SetAttribute("RatingEventDelta", 0)
+		player:SetAttribute("RatingEventReason", "")
 		self:_syncPlayerAttributes(player)
 	end
 	return st
@@ -214,6 +346,16 @@ function MatchManager:removePlayer(player: Player)
 	if self.LastTouchPlayer == player then
 		self.LastTouchPlayer = nil
 		self.LastTouchTime = 0
+	end
+	if self.LastKick and self.LastKick.Player == player then
+		self.LastKick = nil
+	end
+	if self.LastPossLostPlayer == player then
+		self.LastPossLostPlayer = nil
+	end
+	if self.LastErrorPlayer == player then
+		self.LastErrorPlayer = nil
+		self.LastErrorTeam = ""
 	end
 	self.PlayerStats[player] = nil
 end
@@ -233,16 +375,53 @@ function MatchManager:recordTouch(player: Player)
 	local st = self:ensurePlayer(player)
 	local now = os.clock()
 
-	-- Detect completed passes (teammate -> teammate) and interceptions (opponent -> player)
 	local prev = self.LastTouchPlayer
-	if prev ~= nil and prev ~= player and prev.Parent and (now - self.LastTouchTime) <= 8.0 then
+	if prev ~= nil and prev ~= player and prev.Parent and (now - self.LastTouchTime) <= 7.5 then
 		local prevSt = self.PlayerStats[prev]
-		if prevSt and (st.Team == "Red" or st.Team == "Blue") then
+		if prevSt and (st.Team == "Red" or st.Team == "Blue") and (prevSt.Team == "Red" or prevSt.Team == "Blue") then
+			local kickRec = self.LastKick
+			local prevKickedRecently = (kickRec ~= nil)
+				and (kickRec.Player == prev)
+				and ((now - kickRec.Time) <= 6.5)
+
 			if prevSt.Team == st.Team then
-				prevSt.Passes += 1
-				self:_syncPlayerAttributes(prev)
-			elseif prevSt.Team == "Red" or prevSt.Team == "Blue" then
+				-- Completed pass to a teammate (+0.1)
+				if prevKickedRecently and kickRec and kickRec.CountedAsShot and not kickRec.OnTarget then
+					-- Reclassify a low/angled pass near goal from Shot -> Pass without double-awarding +0.1
+					prevSt.Shots = math.max(0, prevSt.Shots - 1)
+					prevSt.Passes += 1
+					self:_syncPlayerAttributes(prev)
+				else
+					prevSt.Passes += 1
+					self:_syncPlayerAttributes(prev, RATING_WEIGHTS.Pass, "PASS")
+				end
+				self.LastKick = nil
+			else
+				-- Ball changed from opposing team to this player
 				st.Interceptions += 1
+				if prevKickedRecently then
+					-- Opposing player intercepted prev's pass/kick (don't penalize on-target shots blocked/deflected)
+					if not (kickRec and kickRec.OnTarget) then
+						prevSt.BadPasses += 1
+						self:_syncPlayerAttributes(prev, RATING_WEIGHTS.BadPass, "BAD PASS")
+						self.LastErrorPlayer = prev
+						self.LastErrorTeam = prevSt.Team
+						self.LastErrorTime = now
+					end
+					self.LastKick = nil
+				else
+					-- Prev lost possession while dribbling (guard against double-charging if recordTackle already fired)
+					local alreadyCharged = (self.LastPossLostPlayer == prev) and ((now - self.LastPossLostTime) <= 1.2)
+					if not alreadyCharged then
+						prevSt.PossessionLost += 1
+						self.LastPossLostPlayer = prev
+						self.LastPossLostTime = now
+						self:_syncPlayerAttributes(prev, RATING_WEIGHTS.PossessionLost, "POSS LOST")
+						self.LastErrorPlayer = prev
+						self.LastErrorTeam = prevSt.Team
+						self.LastErrorTime = now
+					end
+				end
 			end
 		end
 	end
@@ -257,17 +436,59 @@ end
 
 function MatchManager:recordShot(player: Player)
 	local st = self:ensurePlayer(player)
-	st.Shots += 1
+	local now = os.clock()
 	st.Participated = true
-	self:_syncPlayerAttributes(player)
+
+	local isShot, isOnTarget = self:_classifyKickTrajectory(st.Team)
+	self.LastKick = {
+		Player = player,
+		Team = st.Team,
+		Time = now,
+		CountedAsShot = isShot,
+		OnTarget = isOnTarget,
+	}
+
+	if isOnTarget then
+		st.Shots += 1
+		st.ShotsOnTarget += 1
+		self:_syncPlayerAttributes(player, RATING_WEIGHTS.ShotOnTarget, "ON TARGET")
+	elseif isShot then
+		st.Shots += 1
+		self:_syncPlayerAttributes(player, RATING_WEIGHTS.ShotOffTarget, "SHOT")
+	else
+		-- Pass/clearance attempt: rating updates when received (+0.1 PASS) or intercepted (-0.2 BAD PASS)
+		self:_syncPlayerAttributes(player)
+	end
 end
 
 function MatchManager:recordTackle(player: Player)
 	local st = self:ensurePlayer(player)
+	local now = os.clock()
 	st.Tackles += 1
 	st.Participated = true
-	self:_syncPlayerAttributes(player)
+	self:_syncPlayerAttributes(player, RATING_WEIGHTS.Tackle, "TACKLE")
 	self:_awardCoins(player, CosmeticsConfig.CoinRewards.Tackle, "Tackle")
+
+	-- If an opposing player was actively holding/dribbling the ball, charge Possession Lost (-0.2)
+	local prev = self.LastTouchPlayer
+	if prev ~= nil and prev ~= player and prev.Parent and (now - self.LastTouchTime) <= 4.0 then
+		local prevSt = self.PlayerStats[prev]
+		if prevSt and prevSt.Team ~= st.Team and (prevSt.Team == "Red" or prevSt.Team == "Blue") then
+			local prevKicked = (self.LastKick ~= nil)
+				and (self.LastKick.Player == prev)
+				and ((now - self.LastKick.Time) <= 0.45)
+			local alreadyCharged = (self.LastPossLostPlayer == prev) and ((now - self.LastPossLostTime) <= 1.2)
+			if not prevKicked and not alreadyCharged then
+				prevSt.PossessionLost += 1
+				self.LastPossLostPlayer = prev
+				self.LastPossLostTime = now
+				self:_syncPlayerAttributes(prev, RATING_WEIGHTS.PossessionLost, "POSS LOST")
+				self.LastErrorPlayer = prev
+				self.LastErrorTeam = prevSt.Team
+				self.LastErrorTime = now
+			end
+		end
+	end
 end
 
 function MatchManager:getAttackingTeamForGoal(goalEndSign: number): string
@@ -346,15 +567,13 @@ function MatchManager:recordGoal(
 	prevTouchAge: number,
 	shotYards: number?
 ): GoalLogEntry
+	local now = os.clock()
 	local scoringTeam = self:getAttackingTeamForGoal(goalEndSign)
 	if scoringTeam == "Red" then
 		self.RedScore += 1
 	else
 		self.BlueScore += 1
 	end
-
-	self.LastTouchPlayer = nil
-	self.LastTouchTime = 0
 
 	local scorerName = if scoringTeam == "Red" then "RED SQUAD" else "BLUE SQUAD"
 	local assistName: string? = nil
@@ -366,23 +585,56 @@ function MatchManager:recordGoal(
 		scorerName = displayName
 
 		if st.Team == scoringTeam then
+			-- Legitimate Goal (+1.0)
 			st.Goals += 1
-			self:_syncPlayerAttributes(lastTouchPlayer)
+			self:_syncPlayerAttributes(lastTouchPlayer, RATING_WEIGHTS.Goal, "GOAL")
 			self:_awardCoins(lastTouchPlayer, CosmeticsConfig.CoinRewards.Goal, "Goal")
 
+			local chargedErrorPlayer: Player? = nil
 			if prevTouchPlayer and prevTouchPlayer ~= lastTouchPlayer and prevTouchPlayer.Parent and prevTouchAge <= 8.0 then
 				local pSt = self:ensurePlayer(prevTouchPlayer)
 				if pSt.Team == scoringTeam then
+					-- Teammate Assist (+0.5)
 					pSt.Assists += 1
-					self:_syncPlayerAttributes(prevTouchPlayer)
+					self:_syncPlayerAttributes(prevTouchPlayer, RATING_WEIGHTS.Assist, "ASSIST")
 					assistName = if prevTouchPlayer.DisplayName ~= "" then prevTouchPlayer.DisplayName else prevTouchPlayer.Name
 					self:_awardCoins(prevTouchPlayer, CosmeticsConfig.CoinRewards.Assist, "Assist")
+				elseif pSt.Team == "Red" or pSt.Team == "Blue" then
+					-- Pass / turnover directly assisted an opponent goal (-0.7)
+					pSt.ErrorsLeadingToGoal += 1
+					chargedErrorPlayer = prevTouchPlayer
+					self:_syncPlayerAttributes(prevTouchPlayer, RATING_WEIGHTS.ErrorLeadingToGoal, "ERROR GOAL")
+				end
+			end
+
+			-- Fallback: if a recent bad pass / turnover directly preceded this goal without another opponent touch
+			if
+				chargedErrorPlayer == nil
+				and self.LastErrorPlayer ~= nil
+				and self.LastErrorPlayer.Parent
+				and self.LastErrorTeam ~= scoringTeam
+				and (self.LastErrorTeam == "Red" or self.LastErrorTeam == "Blue")
+				and (now - self.LastErrorTime) <= 7.0
+			then
+				local errSt = self.PlayerStats[self.LastErrorPlayer]
+				if errSt then
+					errSt.ErrorsLeadingToGoal += 1
+					self:_syncPlayerAttributes(self.LastErrorPlayer, RATING_WEIGHTS.ErrorLeadingToGoal, "ERROR GOAL")
 				end
 			end
 		else
+			-- Own Goal (-1.0)
 			isOwnGoal = true
+			st.OwnGoals += 1
+			self:_syncPlayerAttributes(lastTouchPlayer, RATING_WEIGHTS.OwnGoal, "OWN GOAL")
 		end
 	end
+
+	self.LastTouchPlayer = nil
+	self.LastTouchTime = 0
+	self.LastKick = nil
+	self.LastErrorPlayer = nil
+	self.LastErrorTeam = ""
 
 	-- Pause clock immediately on goal celebration / replay window
 	self.WasClockPaused = true
@@ -423,9 +675,14 @@ function MatchManager:computePlayerRatings(includeResultBonus: boolean): ({ Rati
 					Goals = st.Goals,
 					Assists = st.Assists,
 					Passes = st.Passes,
+					BadPasses = st.BadPasses,
 					Shots = st.Shots,
+					ShotsOnTarget = st.ShotsOnTarget,
 					Tackles = st.Tackles,
 					Interceptions = st.Interceptions,
+					PossessionLost = st.PossessionLost,
+					OwnGoals = st.OwnGoals,
+					ErrorsLeadingToGoal = st.ErrorsLeadingToGoal,
 					Touches = st.Touches,
 					Rating = rating,
 				},
@@ -526,18 +783,33 @@ function MatchManager:resetMatchStats(keepActiveTeams: boolean)
 	self.BreakRemaining = 0
 	self.LastTouchPlayer = nil
 	self.LastTouchTime = 0
+	self.LastKick = nil
+	self.LastPossLostPlayer = nil
+	self.LastPossLostTime = 0
+	self.LastErrorPlayer = nil
+	self.LastErrorTeam = ""
+	self.LastErrorTime = 0
 	self.WasClockPaused = true
 
 	for player, st in self.PlayerStats do
 		st.Goals = 0
 		st.Assists = 0
 		st.Passes = 0
+		st.BadPasses = 0
 		st.Shots = 0
+		st.ShotsOnTarget = 0
 		st.Tackles = 0
 		st.Interceptions = 0
+		st.PossessionLost = 0
+		st.OwnGoals = 0
+		st.ErrorsLeadingToGoal = 0
 		st.Touches = 0
+		st.RatingEventSeq = 0
 		st.Participated = keepActiveTeams and (st.Team == "Red" or st.Team == "Blue")
 		if player.Parent then
+			player:SetAttribute("RatingEventSeq", 0)
+			player:SetAttribute("RatingEventDelta", 0)
+			player:SetAttribute("RatingEventReason", "")
 			self:_syncPlayerAttributes(player)
 		end
 	end
@@ -551,6 +823,9 @@ function MatchManager:startFirstHalf(onStartHalf: () -> ())
 	self.TimeRemaining = self:_getHalfDuration()
 	self.LastTouchPlayer = nil
 	self.LastTouchTime = 0
+	self.LastKick = nil
+	self.LastErrorPlayer = nil
+	self.LastErrorTeam = ""
 	self.WasClockPaused = false
 	self.LastClockSyncAt = os.clock()
 	workspace:SetAttribute("MatchPhase", self.Phase)
@@ -579,6 +854,9 @@ function MatchManager:startSecondHalf(onSwapAndKickoff: () -> ())
 	self.TimeRemaining = self:_getHalfDuration()
 	self.LastTouchPlayer = nil
 	self.LastTouchTime = 0
+	self.LastKick = nil
+	self.LastErrorPlayer = nil
+	self.LastErrorTeam = ""
 	self.WasClockPaused = false
 	self.LastClockSyncAt = os.clock()
 	workspace:SetAttribute("MatchPhase", self.Phase)

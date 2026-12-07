@@ -3,7 +3,8 @@
 -- - Crisp, razor-sharp FIFA/Broadcast-style Scoreboard & Time Card
 --   (RED [score] - [score] BLUE | 1ST/2ND + smooth 60 FPS accelerated 90-min clock)
 -- - Compact top-right "EXIT TO LOBBY" button during active match play
--- - Compact right-side Live Player Rating + Goals & Assists card (click or press TAB for full FIFA Match Stats)
+-- - Compact right-side Live Player Rating + Goals & Assists card with live
+--   GREEN / RED color wave sweep + floating delta popup whenever rating updates
 -- - Hovering vertical world-space Stamina & Shot Power bars floating cleanly beside the player
 -- - Streams live shot-charge telemetry to ShotArcSync so teammates see your shot/pass arc in real time
 -- - Clean bottom-center pill strip: Curve badge ONLY shown when Left/Right curve is active (no CURVE: OFF),
@@ -47,10 +48,15 @@ local THEME = {
 	Volley = P.Gold,
 	Bicycle = P.Pink,
 	Goal = P.Gold,
+	WaveUp = Color3.fromRGB(64, 244, 134),
+	WaveDown = Color3.fromRGB(255, 72, 92),
 	ExitLobbyBg = Color3.fromRGB(224, 64, 114),
 	ExitLobbyBgDark = Color3.fromRGB(164, 38, 86),
 	ExitLobbyStroke = Color3.fromRGB(255, 186, 212),
 }
+
+local RATING_WAVE_DURATION = 0.78
+local RATING_DELTA_DURATION = 1.25
 
 type VerticalMeterSet = {
 	StamGroup: Frame,
@@ -72,8 +78,10 @@ local function getRatingColor(rating: number): Color3
 		return P.Lime
 	elseif rating >= 6.0 then
 		return P.Cyan
+	elseif rating >= 5.0 then
+		return P.Orange
 	end
-	return P.Orange
+	return P.CoralRed
 end
 
 -- Computes exact smooth FIFA clock text from server-replicated base + speed attributes
@@ -100,8 +108,6 @@ local function evaluateLiveClockText(): (string, boolean)
 	return "00:00", false
 end
 
--- Builds a sleek vertical Stamina + Shot Power bar pair (used for both the 3D
--- hovering BillboardGui beside the player and the compact 1st-person fallback).
 local function buildVerticalMeterPair(parent: Instance): VerticalMeterSet
 	local stamGroup = Instance.new("Frame")
 	stamGroup.Name = "StaminaBarGroup"
@@ -261,7 +267,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 
 	-- =========================================================================
 	-- 1. SHARP, CLEAN BROADCAST SCOREBOARD & ATTACHED FIFA TIME CARD
-	--    (Two docked crisp geometric modules: Score Bug + Live Time Card)
 	-- =========================================================================
 	local scoreFrame = Instance.new("Frame")
 	scoreFrame.Name = "Scoreboard"
@@ -273,7 +278,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	scoreFrame.ZIndex = 4
 	scoreFrame.Parent = gui
 
-	-- Subtle crisp drop shadow underneath the combined broadcast bar
 	local scoreDrop = Instance.new("Frame")
 	scoreDrop.Name = "BroadcastShadow"
 	scoreDrop.Size = UDim2.new(1, 0, 1, 0)
@@ -285,7 +289,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	scoreDrop.Parent = scoreFrame
 	UIStyle.addCorner(scoreDrop, 4)
 
-	-- MODULE A: Left Score Bug (266px wide) -> [RED | 0 - 0 | BLUE]
 	local scoreBug = Instance.new("Frame")
 	scoreBug.Name = "ScoreBug"
 	scoreBug.Size = UDim2.new(0, 266, 1, 0)
@@ -300,7 +303,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addGradient(scoreBug, Color3.fromRGB(20, 24, 36), Color3.fromRGB(11, 14, 22), 90)
 	UIStyle.addBorder(scoreBug, Color3.fromRGB(68, 78, 102), 1.2, 0.15)
 
-	-- Left vertical Red kit bar
 	local redStrip = Instance.new("Frame")
 	redStrip.Name = "RedStrip"
 	redStrip.Size = UDim2.new(0, 5, 1, 0)
@@ -310,7 +312,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	redStrip.ZIndex = 7
 	redStrip.Parent = scoreBug
 
-	-- Subtle Red team plate
 	local redPlate = Instance.new("Frame")
 	redPlate.Name = "RedPlate"
 	redPlate.Size = UDim2.new(0, 82, 1, 0)
@@ -335,7 +336,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	redBadge.ZIndex = 7
 	redBadge.Parent = redPlate
 
-	-- Center high-contrast Score Well (92px wide: [0  -  0])
 	local scoreWell = Instance.new("Frame")
 	scoreWell.Name = "ScoreWell"
 	scoreWell.Size = UDim2.new(0, 92, 1, 0)
@@ -345,7 +345,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	scoreWell.ZIndex = 6
 	scoreWell.Parent = scoreBug
 
-	-- Razor-thin side dividers around the score well
 	for _, xOff in { 0, 91 } do
 		local sep = Instance.new("Frame")
 		sep.Size = UDim2.new(0, 1, 1, 0)
@@ -392,7 +391,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	blueScoreLbl.ZIndex = 7
 	blueScoreLbl.Parent = scoreWell
 
-	-- Subtle Blue team plate
 	local bluePlate = Instance.new("Frame")
 	bluePlate.Name = "BluePlate"
 	bluePlate.Size = UDim2.new(0, 82, 1, 0)
@@ -417,7 +415,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	blueBadge.ZIndex = 7
 	blueBadge.Parent = bluePlate
 
-	-- Right vertical Blue kit bar
 	local blueStrip = Instance.new("Frame")
 	blueStrip.Name = "BlueStrip"
 	blueStrip.Size = UDim2.new(0, 5, 1, 0)
@@ -427,7 +424,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	blueStrip.ZIndex = 7
 	blueStrip.Parent = scoreBug
 
-	-- MODULE B: Sharp Attached Time Card (126px wide, 4px crisp gap) -> [● 1ST | 23:45]
 	local timeCard = Instance.new("Frame")
 	timeCard.Name = "TimeCard"
 	timeCard.Size = UDim2.new(0, 126, 1, 0)
@@ -442,7 +438,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addGradient(timeCard, Color3.fromRGB(24, 30, 44), Color3.fromRGB(13, 16, 26), 90)
 	UIStyle.addBorder(timeCard, Color3.fromRGB(68, 78, 102), 1.2, 0.15)
 
-	-- Crisp 2px top status bar on the Time Card (lime when live, amber on HT/FT, slate on WAIT)
 	local timeAccentBar = Instance.new("Frame")
 	timeAccentBar.Name = "TimeAccentBar"
 	timeAccentBar.Size = UDim2.new(1, 0, 0, 2)
@@ -522,7 +517,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	end)
 
 	-- =========================================================================
-	-- 2B. RIGHT-SIDE LIVE PLAYER RATING + GOALS & ASSISTS CARD (FIFA-Style)
+	-- 2B. RIGHT-SIDE LIVE PLAYER RATING + GOALS & ASSISTS CARD + GREEN/RED WAVE
 	-- =========================================================================
 	local ratingCard = Instance.new("TextButton")
 	ratingCard.Name = "LivePlayerRatingCard"
@@ -545,17 +540,98 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addSlopShadow(ratingCard, 13, 3)
 	UIStyle.addTopGloss(ratingCard, 13, 3)
 
+	-- Clipped full-card wave sweep layer (sweeps green on rating UP, red on rating DOWN)
+	local cardWaveClip = Instance.new("Frame")
+	cardWaveClip.Name = "RatingCardWaveClip"
+	cardWaveClip.Size = UDim2.fromScale(1, 1)
+	cardWaveClip.BackgroundTransparency = 1
+	cardWaveClip.BorderSizePixel = 0
+	cardWaveClip.ClipsDescendants = true
+	cardWaveClip.Active = false
+	cardWaveClip.ZIndex = 6
+	cardWaveClip.Parent = ratingCard
+	UIStyle.addCorner(cardWaveClip, 13)
+
+	local cardWaveFill = Instance.new("Frame")
+	cardWaveFill.Name = "CardWaveFill"
+	cardWaveFill.Size = UDim2.fromScale(1, 1)
+	cardWaveFill.BackgroundColor3 = THEME.WaveUp
+	cardWaveFill.BackgroundTransparency = 1
+	cardWaveFill.BorderSizePixel = 0
+	cardWaveFill.Active = false
+	cardWaveFill.ZIndex = 6
+	cardWaveFill.Parent = cardWaveClip
+
+	local cardWaveBar = Instance.new("Frame")
+	cardWaveBar.Name = "CardWaveSweep"
+	cardWaveBar.AnchorPoint = Vector2.new(0.5, 0.5)
+	cardWaveBar.Size = UDim2.new(0, 74, 2.0, 0)
+	cardWaveBar.Position = UDim2.new(-0.4, 0, 0.5, 0)
+	cardWaveBar.Rotation = 18
+	cardWaveBar.BackgroundColor3 = THEME.WaveUp
+	cardWaveBar.BackgroundTransparency = 1
+	cardWaveBar.BorderSizePixel = 0
+	cardWaveBar.Active = false
+	cardWaveBar.ZIndex = 6
+	cardWaveBar.Parent = cardWaveClip
+	local cardWaveGrad = Instance.new("UIGradient")
+	cardWaveGrad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0.0, 1),
+		NumberSequenceKeypoint.new(0.35, 0.25),
+		NumberSequenceKeypoint.new(0.5, 0.05),
+		NumberSequenceKeypoint.new(0.65, 0.25),
+		NumberSequenceKeypoint.new(1.0, 1),
+	})
+	cardWaveGrad.Parent = cardWaveBar
+
 	local ratingBadge = Instance.new("Frame")
 	ratingBadge.Name = "RatingBadge"
 	ratingBadge.Size = UDim2.new(0, 66, 0, 50)
 	ratingBadge.Position = UDim2.new(0, 9, 0, 8)
 	ratingBadge.BackgroundColor3 = Color3.fromRGB(24, 20, 48)
 	ratingBadge.BorderSizePixel = 0
+	ratingBadge.ClipsDescendants = true
 	ratingBadge.Active = false
-	ratingBadge.ZIndex = 6
+	ratingBadge.ZIndex = 7
 	ratingBadge.Parent = ratingCard
 	UIStyle.addCorner(ratingBadge, 10)
 	local ratingBadgeStroke = UIStyle.addBorder(ratingBadge, P.Cyan, 1.8, 0.05)
+
+	-- Inner wave fill rising/sweeping across the Rating Badge itself
+	local badgeWaveFill = Instance.new("Frame")
+	badgeWaveFill.Name = "BadgeWaveFill"
+	badgeWaveFill.AnchorPoint = Vector2.new(0.5, 1)
+	badgeWaveFill.Size = UDim2.fromScale(1, 1)
+	badgeWaveFill.Position = UDim2.fromScale(0.5, 1)
+	badgeWaveFill.BackgroundColor3 = THEME.WaveUp
+	badgeWaveFill.BackgroundTransparency = 1
+	badgeWaveFill.BorderSizePixel = 0
+	badgeWaveFill.Active = false
+	badgeWaveFill.ZIndex = 7
+	badgeWaveFill.Parent = ratingBadge
+	UIStyle.addCorner(badgeWaveFill, 10)
+
+	local badgeWaveSweep = Instance.new("Frame")
+	badgeWaveSweep.Name = "BadgeWaveSweep"
+	badgeWaveSweep.AnchorPoint = Vector2.new(0.5, 0.5)
+	badgeWaveSweep.Size = UDim2.new(1.8, 0, 0, 26)
+	badgeWaveSweep.Position = UDim2.new(0.5, 0, 1.35, 0)
+	badgeWaveSweep.Rotation = -12
+	badgeWaveSweep.BackgroundColor3 = THEME.WaveUp
+	badgeWaveSweep.BackgroundTransparency = 1
+	badgeWaveSweep.BorderSizePixel = 0
+	badgeWaveSweep.Active = false
+	badgeWaveSweep.ZIndex = 8
+	badgeWaveSweep.Parent = ratingBadge
+	local badgeWaveGrad = Instance.new("UIGradient")
+	badgeWaveGrad.Rotation = 90
+	badgeWaveGrad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0.0, 1),
+		NumberSequenceKeypoint.new(0.45, 0.12),
+		NumberSequenceKeypoint.new(0.55, 0.12),
+		NumberSequenceKeypoint.new(1.0, 1),
+	})
+	badgeWaveGrad.Parent = badgeWaveSweep
 
 	local ratingHeader = Instance.new("TextLabel")
 	ratingHeader.Size = UDim2.new(1, 0, 0, 14)
@@ -566,22 +642,47 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	ratingHeader.TextColor3 = THEME.Muted
 	ratingHeader.TextSize = 9
 	ratingHeader.Active = false
-	ratingHeader.ZIndex = 7
+	ratingHeader.ZIndex = 9
 	ratingHeader.Parent = ratingBadge
 
 	local ratingValueLbl = Instance.new("TextLabel")
 	ratingValueLbl.Name = "RatingValue"
+	ratingValueLbl.AnchorPoint = Vector2.new(0.5, 0.5)
 	ratingValueLbl.Size = UDim2.new(1, 0, 0, 30)
-	ratingValueLbl.Position = UDim2.new(0, 0, 0, 17)
+	ratingValueLbl.Position = UDim2.new(0.5, 0, 0, 32)
 	ratingValueLbl.BackgroundTransparency = 1
 	ratingValueLbl.Font = Enum.Font.GothamBlack
 	ratingValueLbl.Text = "6.0"
 	ratingValueLbl.TextColor3 = P.Cyan
 	ratingValueLbl.TextSize = 23
 	ratingValueLbl.Active = false
-	ratingValueLbl.ZIndex = 7
+	ratingValueLbl.ZIndex = 9
 	ratingValueLbl.Parent = ratingBadge
 	UIStyle.addTextOutline(ratingValueLbl, P.InkDark, 1.8)
+
+	local ratingValueScale = Instance.new("UIScale")
+	ratingValueScale.Scale = 1
+	ratingValueScale.Parent = ratingValueLbl
+
+	-- Floating rating delta pill right beneath the Rating card (e.g. "+0.2 ON TARGET" / "-0.7 ERROR GOAL")
+	local ratingDeltaToast = Instance.new("TextLabel")
+	ratingDeltaToast.Name = "RatingDeltaToast"
+	ratingDeltaToast.AnchorPoint = Vector2.new(1, 0)
+	ratingDeltaToast.Size = UDim2.new(0, 198, 0, 22)
+	ratingDeltaToast.Position = UDim2.new(1, -16, 0, 152)
+	ratingDeltaToast.BackgroundColor3 = Color3.fromRGB(16, 22, 34)
+	ratingDeltaToast.BackgroundTransparency = 0.14
+	ratingDeltaToast.BorderSizePixel = 0
+	ratingDeltaToast.Font = Enum.Font.GothamBlack
+	ratingDeltaToast.Text = "+0.2  ON TARGET"
+	ratingDeltaToast.TextColor3 = THEME.WaveUp
+	ratingDeltaToast.TextSize = 11
+	ratingDeltaToast.Visible = false
+	ratingDeltaToast.ZIndex = 9
+	ratingDeltaToast.Parent = gui
+	UIStyle.addCorner(ratingDeltaToast, 7)
+	local ratingDeltaStroke = UIStyle.addBorder(ratingDeltaToast, THEME.WaveUp, 1.5, 0.10)
+	UIStyle.addTextOutline(ratingDeltaToast, P.InkDark, 1.4)
 
 	local function makeMiniStatBox(name: string, xPos: number, labelTxt: string, accentCol: Color3): TextLabel
 		local box = Instance.new("Frame")
@@ -591,7 +692,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 		box.BackgroundColor3 = Color3.fromRGB(28, 22, 56)
 		box.BorderSizePixel = 0
 		box.Active = false
-		box.ZIndex = 6
+		box.ZIndex = 7
 		box.Parent = ratingCard
 		UIStyle.addCorner(box, 9)
 		UIStyle.addBorder(box, accentCol, 1.4, 0.32)
@@ -605,7 +706,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 		topLbl.TextColor3 = accentCol
 		topLbl.TextSize = 9
 		topLbl.Active = false
-		topLbl.ZIndex = 7
+		topLbl.ZIndex = 8
 		topLbl.Parent = box
 
 		local valLbl = Instance.new("TextLabel")
@@ -618,7 +719,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 		valLbl.TextColor3 = THEME.Text
 		valLbl.TextSize = 20
 		valLbl.Active = false
-		valLbl.ZIndex = 7
+		valLbl.ZIndex = 8
 		valLbl.Parent = box
 		UIStyle.addTextOutline(valLbl, P.InkDark, 1.6)
 		return valLbl
@@ -637,7 +738,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	tabHintLbl.TextColor3 = P.Gold
 	tabHintLbl.TextSize = 9
 	tabHintLbl.Active = false
-	tabHintLbl.ZIndex = 7
+	tabHintLbl.ZIndex = 8
 	tabHintLbl.Parent = ratingCard
 	UIStyle.addTextOutline(tabHintLbl, P.InkDark, 1.1)
 
@@ -918,6 +1019,13 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.RatingCardStroke = ratingCardStroke
 	self.RatingBadgeStroke = ratingBadgeStroke
 	self.RatingValueLabel = ratingValueLbl
+	self.RatingValueScale = ratingValueScale
+	self.CardWaveFill = cardWaveFill
+	self.CardWaveBar = cardWaveBar
+	self.BadgeWaveFill = badgeWaveFill
+	self.BadgeWaveSweep = badgeWaveSweep
+	self.RatingDeltaToast = ratingDeltaToast
+	self.RatingDeltaStroke = ratingDeltaStroke
 	self.GoalsValueLabel = goalsValueLbl
 	self.AssistsValueLabel = assistsValueLbl
 	self.BannerFrame = bannerFrame
@@ -946,7 +1054,14 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.LastDisplayedRating = -1
 	self.LastDisplayedGoals = -1
 	self.LastDisplayedAssists = -1
+	self.LastRatingSeq = -1
+	self.BaseRatingColor = P.Cyan
 	self.CurveMode = "Off"
+
+	-- Green / Red rating wave animation state
+	self.RatingWaveStart = 0
+	self.RatingWavePositive = true
+	self.RatingDeltaStart = 0
 
 	-- Hovering vertical meter live state
 	self.StaminaRatio = 1.0
@@ -990,6 +1105,88 @@ function HUDController:_shouldHideMatchHUD(): boolean
 		return true
 	end
 	return workspace:GetAttribute("ReplayPlaying") == true or workspace:GetAttribute("MatchFrozen") == true
+end
+
+function HUDController:_triggerRatingWave(delta: number, reason: string, now: number)
+	local isPos = delta >= 0
+	local waveCol = if isPos then THEME.WaveUp else THEME.WaveDown
+
+	self.RatingWaveStart = now
+	self.RatingWavePositive = isPos
+	self.RatingDeltaStart = now
+
+	self.CardWaveFill.BackgroundColor3 = waveCol
+	self.CardWaveBar.BackgroundColor3 = waveCol
+	self.BadgeWaveFill.BackgroundColor3 = waveCol
+	self.BadgeWaveSweep.BackgroundColor3 = waveCol
+
+	local signStr = if isPos then "+" else ""
+	local labelTxt = if reason ~= ""
+		then string.format("%s%.1f  %s", signStr, delta, string.upper(reason))
+		else string.format("%s%.1f", signStr, delta)
+
+	self.RatingDeltaToast.Text = labelTxt
+	self.RatingDeltaToast.TextColor3 = waveCol
+	self.RatingDeltaStroke.Color = waveCol
+	self.RatingDeltaToast.Visible = true
+end
+
+function HUDController:_updateRatingWaveVFX(now: number)
+	if not self.RatingCard.Visible then
+		self.RatingDeltaToast.Visible = false
+		return
+	end
+
+	local waveElapsed = now - self.RatingWaveStart
+	if self.RatingWaveStart > 0 and waveElapsed <= RATING_WAVE_DURATION then
+		local u = math.clamp(waveElapsed / RATING_WAVE_DURATION, 0, 1)
+		local ease = 1 - (1 - u) * (1 - u)
+		local waveCol = if self.RatingWavePositive then THEME.WaveUp else THEME.WaveDown
+		local glowFade = math.sin(u * math.pi) -- Smooth rise and decay
+
+		-- Full-card horizontal glossy color wave sweeping left -> right
+		self.CardWaveBar.Position = UDim2.new(-0.35 + ease * 1.70, 0, 0.5, 0)
+		self.CardWaveBar.BackgroundTransparency = 1 - (0.52 * glowFade)
+		self.CardWaveFill.BackgroundTransparency = 1 - (0.20 * glowFade)
+
+		-- Badge vertical wave rising bottom -> top (green up) or falling top -> bottom (red down)
+		local badgeY = if self.RatingWavePositive
+			then (1.35 - ease * 1.70)
+			else (-0.35 + ease * 1.70)
+		self.BadgeWaveSweep.Position = UDim2.new(0.5, 0, badgeY, 0)
+		self.BadgeWaveSweep.BackgroundTransparency = 1 - (0.78 * glowFade)
+		self.BadgeWaveFill.BackgroundTransparency = 1 - (0.34 * glowFade)
+
+		-- Border flash + punchy scale bounce on rating number
+		local borderTint = self.BaseRatingColor:Lerp(waveCol, glowFade)
+		self.RatingBadgeStroke.Color = borderTint
+		self.RatingCardStroke.Color = borderTint
+		self.RatingValueScale.Scale = 1 + 0.16 * math.sin(math.min(1, u * 1.8) * math.pi)
+	elseif self.RatingWaveStart > 0 then
+		self.RatingWaveStart = 0
+		self.CardWaveBar.BackgroundTransparency = 1
+		self.CardWaveFill.BackgroundTransparency = 1
+		self.BadgeWaveSweep.BackgroundTransparency = 1
+		self.BadgeWaveFill.BackgroundTransparency = 1
+		self.RatingBadgeStroke.Color = self.BaseRatingColor
+		self.RatingCardStroke.Color = self.BaseRatingColor
+		self.RatingValueScale.Scale = 1
+	end
+
+	local deltaElapsed = now - self.RatingDeltaStart
+	if self.RatingDeltaStart > 0 and deltaElapsed <= RATING_DELTA_DURATION then
+		local t = math.clamp(deltaElapsed / RATING_DELTA_DURATION, 0, 1)
+		local fade = if t > 0.65 then math.clamp(1 - ((t - 0.65) / 0.35), 0, 1) else 1
+		local slideY = 152 + math.round((1 - math.min(1, t * 5)) * 6)
+		self.RatingDeltaToast.Visible = true
+		self.RatingDeltaToast.Position = UDim2.new(1, -16, 0, slideY)
+		self.RatingDeltaToast.TextTransparency = 1 - fade
+		self.RatingDeltaToast.BackgroundTransparency = 1 - (0.86 * fade)
+		self.RatingDeltaStroke.Transparency = 1 - (0.90 * fade)
+	elseif self.RatingDeltaStart > 0 then
+		self.RatingDeltaStart = 0
+		self.RatingDeltaToast.Visible = false
+	end
 end
 
 function HUDController:_syncBroadcastClock(now: number)
@@ -1213,21 +1410,40 @@ function HUDController:_syncHoveringMeters(character: Model?, now: number)
 	end
 end
 
-function HUDController:_syncLiveRatingCard()
+function HUDController:_syncLiveRatingCard(now: number)
 	if not self.Player then
 		return
 	end
 	local rating = (self.Player:GetAttribute("MatchRating") :: number?) or 6.0
 	local goals = (self.Player:GetAttribute("Goals") :: number?) or 0
 	local assists = (self.Player:GetAttribute("Assists") :: number?) or 0
+	local seq = (self.Player:GetAttribute("RatingEventSeq") :: number?) or 0
+
+	if self.LastRatingSeq == -1 then
+		-- Initial read: sync sequence cleanly without triggering a stale wave
+		self.LastRatingSeq = seq
+	elseif seq == 0 and self.LastRatingSeq > 0 then
+		-- Match reset
+		self.LastRatingSeq = 0
+	elseif seq > self.LastRatingSeq then
+		self.LastRatingSeq = seq
+		local delta = (self.Player:GetAttribute("RatingEventDelta") :: number?) or 0
+		local reason = (self.Player:GetAttribute("RatingEventReason") :: string?) or ""
+		if math.abs(delta) >= 0.01 then
+			self:_triggerRatingWave(delta, reason, now)
+		end
+	end
 
 	if rating ~= self.LastDisplayedRating then
 		self.LastDisplayedRating = rating
 		local rCol = getRatingColor(rating)
+		self.BaseRatingColor = rCol
 		self.RatingValueLabel.Text = string.format("%.1f", rating)
 		self.RatingValueLabel.TextColor3 = rCol
-		self.RatingBadgeStroke.Color = rCol
-		self.RatingCardStroke.Color = rCol
+		if self.RatingWaveStart == 0 then
+			self.RatingBadgeStroke.Color = rCol
+			self.RatingCardStroke.Color = rCol
+		end
 	end
 	if goals ~= self.LastDisplayedGoals then
 		self.LastDisplayedGoals = goals
@@ -1259,6 +1475,7 @@ function HUDController:_syncVisibility()
 		self.AirBadge.Visible = false
 		self.SlideCooldownPill.Visible = false
 		self.PokeCooldownPill.Visible = false
+		self.RatingDeltaToast.Visible = false
 		self.WorldMetersBillboard.Enabled = false
 		self.FirstPersonMetersHolder.Visible = false
 		self:_publishTeammateShotArc(false, 0, false, false, false, os.clock())
@@ -1266,7 +1483,7 @@ function HUDController:_syncVisibility()
 			self.BannerFrame.Visible = false
 		end
 	else
-		self:_syncLiveRatingCard()
+		self:_syncLiveRatingCard(os.clock())
 	end
 end
 
@@ -1435,6 +1652,7 @@ function HUDController:updateFrame(_ball: BasePart?, character: Model?)
 	self:_syncVisibility()
 	local now = os.clock()
 	self:_syncBroadcastClock(now)
+	self:_updateRatingWaveVFX(now)
 	self:_syncHoveringMeters(character or (if self.Player then self.Player.Character else nil), now)
 
 	if self.BannerFrame.Visible then
