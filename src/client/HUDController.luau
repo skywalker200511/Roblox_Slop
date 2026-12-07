@@ -1,16 +1,19 @@
 --!strict
--- Client 2D HUD & Controls Guide:
--- - Vibrant broadcast Scoreboard (RED [score] - [score] BLUE | 1ST/2ND clock)
+-- Client 2D HUD, Hovering World-Space Vertical Stamina/Power Bars & Controls Guide:
+-- - Broadcast Scoreboard (RED [score] - [score] BLUE | 1ST/2ND clock)
 -- - Compact top-right chunky "EXIT TO LOBBY" button during active match play
 -- - Compact right-side Live Player Rating + Goals & Assists card (click or press TAB for full FIFA Match Stats)
--- - Colorful bottom-center meters (Stamina, Shot Charge, Curve active badge, Power Shot 20s timer,
---   contextual tilted Volley / Bicycle badge, and Slide Tackle / Poke cooldown pills)
+-- - Sleek vertical Stamina & Shot Power bars hovering beside the player in 3rd-person
+--   (with automatic clean fade when full & idle, and automatic side-of-screen fallback in 1st-person)
+-- - Clean bottom-center active-only pill strip (NO "CURVE: OFF" clutter — Curve pill only appears
+--   when Left/Right curve is toggled on; alongside Power Shot timer, Volley/Bicycle & Tackle cooldown pills)
 -- - Collapsible Controls Guide positioned on the LEFT side (top-anchored below Item Shop [B] in the Lobby
---   so expanding downward NEVER touches or hides behind the Shop button; centered cleanly on the left on Pitch)
--- - Auto-hides match HUD cleanly in the Lobby, during Goal Replays, and during Halftime/Fulltime screens.
+--   so expanding downward NEVER touches or hides behind the Shop button; middle-left on Pitch)
+-- - Auto-hides match HUD cleanly in the Lobby, during Goal Celebrations, Goal Replays, and Halftime/Fulltime.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local InputConfig = require(ReplicatedStorage.Shared.InputConfig)
@@ -48,6 +51,16 @@ local THEME = {
 	ExitLobbyStroke = Color3.fromRGB(255, 186, 212),
 }
 
+type VerticalBarPair = {
+	Root: Frame,
+	StamTrack: Frame,
+	StamStroke: UIStroke,
+	StamFill: Frame,
+	ChargeTrack: Frame,
+	ChargeStroke: UIStroke,
+	ChargeFill: Frame,
+}
+
 local function getRatingColor(rating: number): Color3
 	if rating >= 8.5 then
 		return P.Gold
@@ -57,6 +70,76 @@ local function getRatingColor(rating: number): Color3
 		return P.Cyan
 	end
 	return P.Orange
+end
+
+-- Builds a sleek side-by-side vertical Stamina + Power Charge bar pair (used for
+-- both the 3rd-person hovering BillboardGui beside the player and the 1st-person fallback)
+local function buildVerticalBarPair(parent: Instance, name: string, barHeight: number): VerticalBarPair
+	local root = Instance.new("Frame")
+	root.Name = name
+	root.Size = UDim2.new(0, 34, 0, barHeight + 6)
+	root.BackgroundTransparency = 1
+	root.BorderSizePixel = 0
+	root.ZIndex = 6
+	root.Parent = parent
+
+	local function makeVerticalTrack(trackName: string, xPos: number, width: number, borderCol: Color3): (Frame, UIStroke, Frame)
+		local track = Instance.new("Frame")
+		track.Name = trackName
+		track.Size = UDim2.new(0, width, 0, barHeight)
+		track.Position = UDim2.new(0, xPos, 0, 3)
+		track.BackgroundColor3 = Color3.fromRGB(14, 12, 30)
+		track.BackgroundTransparency = 0.14
+		track.BorderSizePixel = 0
+		track.ClipsDescendants = true
+		track.ZIndex = 7
+		track.Parent = root
+		UIStyle.addCorner(track, math.floor(width * 0.5))
+		local stroke = UIStyle.addBorder(track, borderCol, 1.5, 0.12)
+
+		local fill = Instance.new("Frame")
+		fill.Name = "Fill"
+		fill.AnchorPoint = Vector2.new(0.5, 1)
+		fill.Position = UDim2.new(0.5, 0, 1, 0)
+		fill.Size = UDim2.new(1, 0, 1, 0)
+		fill.BackgroundColor3 = borderCol
+		fill.BorderSizePixel = 0
+		fill.ZIndex = 8
+		fill.Parent = track
+		UIStyle.addCorner(fill, math.floor(width * 0.5))
+		UIStyle.addGradient(fill, Color3.fromRGB(255, 255, 255), Color3.fromRGB(190, 206, 224), 0)
+
+		-- Subtle horizontal calibration notches at 25%, 50%, 75%
+		for _, frac in { 0.25, 0.50, 0.75 } do
+			local tick = Instance.new("Frame")
+			tick.Name = "Tick_" .. tostring(math.floor(frac * 100))
+			tick.AnchorPoint = Vector2.new(0.5, 0.5)
+			tick.Position = UDim2.fromScale(0.5, 1 - frac)
+			tick.Size = UDim2.new(1, -2, 0, 1)
+			tick.BackgroundColor3 = Color3.fromRGB(10, 8, 22)
+			tick.BackgroundTransparency = 0.45
+			tick.BorderSizePixel = 0
+			tick.ZIndex = 9
+			tick.Parent = track
+		end
+
+		return track, stroke, fill
+	end
+
+	local stamTrack, stamStroke, stamFill = makeVerticalTrack("StaminaTrack", 2, 11, THEME.Stamina)
+	local chargeTrack, chargeStroke, chargeFill = makeVerticalTrack("PowerTrack", 18, 13, THEME.ChargeLow)
+	chargeFill.Size = UDim2.new(1, 0, 0, 0)
+	chargeTrack.Visible = false
+
+	return {
+		Root = root,
+		StamTrack = stamTrack,
+		StamStroke = stamStroke,
+		StamFill = stamFill,
+		ChargeTrack = chargeTrack,
+		ChargeStroke = chargeStroke,
+		ChargeFill = chargeFill,
+	}
 end
 
 function HUDController.new(onExitToLobby: (() -> ())?)
@@ -80,7 +163,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	gui.Parent = playerGui
 
 	-- =========================================================================
-	-- 1. TOP-CENTER BROADCAST SCOREBOARD (Colorful Border + Soft Glow + Shadow)
+	-- 1. TOP-CENTER BROADCAST SCOREBOARD
 	-- =========================================================================
 	local scoreFrame = Instance.new("Frame")
 	scoreFrame.Name = "Scoreboard"
@@ -210,7 +293,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addTextOutline(timerText, P.InkDark, 1.8)
 
 	-- =========================================================================
-	-- 2. TOP-RIGHT EXIT TO LOBBY BUTTON (Chunky Playful Arcade Pill)
+	-- 2. TOP-RIGHT EXIT TO LOBBY BUTTON
 	-- =========================================================================
 	local exitBtn = Instance.new("TextButton")
 	exitBtn.Name = "ExitToLobbyButton"
@@ -264,7 +347,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addSlopShadow(ratingCard, 13, 3)
 	UIStyle.addTopGloss(ratingCard, 13, 3)
 
-	-- Left Rating Pill (e.g. 6.0 / 7.8 / 9.2)
 	local ratingBadge = Instance.new("Frame")
 	ratingBadge.Name = "RatingBadge"
 	ratingBadge.Size = UDim2.new(0, 66, 0, 50)
@@ -367,7 +449,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	end)
 
 	-- =========================================================================
-	-- 3. GOAL CELEBRATION BANNER (Punchy Tilted "Slop" Pop + Glow)
+	-- 3. GOAL CELEBRATION BANNER
 	-- =========================================================================
 	local bannerFrame = Instance.new("Frame")
 	bannerFrame.Name = "Banner"
@@ -401,110 +483,96 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addTextOutline(bannerLabel, P.InkDark, 2.4)
 
 	-- =========================================================================
-	-- 4. BOTTOM-CENTER STAMINA, POWER & MODE CLUSTER
+	-- 4A. WORLD-SPACE VERTICAL STAMINA & POWER BARS (Hovering Beside Player)
 	-- =========================================================================
-	local meterCluster = Instance.new("Frame")
-	meterCluster.Name = "MeterCluster"
-	meterCluster.Size = UDim2.new(0, 322, 0, 64)
-	meterCluster.Position = UDim2.new(0.5, -161, 1, -78)
-	meterCluster.BackgroundColor3 = THEME.Bg
-	meterCluster.BackgroundTransparency = 0.08
-	meterCluster.BorderSizePixel = 0
-	meterCluster.ZIndex = 4
-	meterCluster.Parent = gui
+	local hoverBillboard = Instance.new("BillboardGui")
+	hoverBillboard.Name = "PlayerHoverBars"
+	hoverBillboard.Size = UDim2.new(0, 36, 0, 96)
+	hoverBillboard.StudsOffset = Vector3.new(2.15, 0.45, 0) -- Always hovers cleanly to player's right in camera space
+	hoverBillboard.AlwaysOnTop = true
+	hoverBillboard.MaxDistance = 65
+	hoverBillboard.LightInfluence = 0
+	hoverBillboard.ResetOnSpawn = false
+	hoverBillboard.Enabled = false
+	hoverBillboard.Parent = gui
 
-	UIStyle.addCorner(meterCluster, 15)
-	UIStyle.addGradient(meterCluster, Color3.fromRGB(34, 24, 72), Color3.fromRGB(20, 16, 44), 90)
-	UIStyle.addBorder(meterCluster, P.Purple, 2.2)
-	UIStyle.addSoftGlow(meterCluster, P.Cyan, 15, 5, 0.84)
-	UIStyle.addSlopShadow(meterCluster, 15, 4)
-	UIStyle.addTopGloss(meterCluster, 15, 3)
+	local hoverBars = buildVerticalBarPair(hoverBillboard, "HoverBarPair", 88)
+	hoverBars.Root.AnchorPoint = Vector2.new(0.5, 0.5)
+	hoverBars.Root.Position = UDim2.fromScale(0.5, 0.5)
 
-	local stamLabel = Instance.new("TextLabel")
-	stamLabel.Size = UDim2.new(0, 76, 0, 18)
-	stamLabel.Position = UDim2.new(0, 12, 0, 8)
-	stamLabel.BackgroundTransparency = 1
-	stamLabel.Font = Enum.Font.GothamBlack
-	stamLabel.Text = "STAMINA"
-	stamLabel.TextColor3 = P.Lime
-	stamLabel.TextSize = 10
-	stamLabel.TextXAlignment = Enum.TextXAlignment.Left
-	stamLabel.ZIndex = 6
-	stamLabel.Parent = meterCluster
-	UIStyle.addTextOutline(stamLabel, P.InkDark, 1.2)
+	-- First-person compact vertical fallback (shown only when camera is inside head in 1st-person)
+	local fpBarHolder = Instance.new("Frame")
+	fpBarHolder.Name = "FirstPersonVerticalBars"
+	fpBarHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+	fpBarHolder.Size = UDim2.new(0, 36, 0, 96)
+	fpBarHolder.Position = UDim2.new(0.5, 132, 0.54, 0)
+	fpBarHolder.BackgroundTransparency = 1
+	fpBarHolder.Visible = false
+	fpBarHolder.ZIndex = 6
+	fpBarHolder.Parent = gui
 
-	local stamTrack = Instance.new("Frame")
-	stamTrack.Size = UDim2.new(1, -24, 0, 10)
-	stamTrack.Position = UDim2.new(0, 12, 0, 29)
-	stamTrack.BackgroundColor3 = Color3.fromRGB(18, 14, 38)
-	stamTrack.BorderSizePixel = 0
-	stamTrack.ZIndex = 6
-	stamTrack.Parent = meterCluster
-	UIStyle.addCorner(stamTrack, 6)
-	UIStyle.addBorder(stamTrack, Color3.fromRGB(82, 68, 134), 1.2)
+	local fpBars = buildVerticalBarPair(fpBarHolder, "FPBarPair", 88)
+	fpBars.Root.AnchorPoint = Vector2.new(0.5, 0.5)
+	fpBars.Root.Position = UDim2.fromScale(0.5, 0.5)
 
-	local stamFill = Instance.new("Frame")
-	stamFill.Size = UDim2.new(1, 0, 1, 0)
-	stamFill.BackgroundColor3 = THEME.Stamina
-	stamFill.BorderSizePixel = 0
-	stamFill.ZIndex = 7
-	stamFill.Parent = stamTrack
-	UIStyle.addCorner(stamFill, 6)
-	UIStyle.addGradient(stamFill, Color3.fromRGB(255, 255, 255), Color3.fromRGB(200, 212, 224), 90)
+	-- =========================================================================
+	-- 4B. CLEAN BOTTOM-CENTER ACTIVE PILL ROW (NO "CURVE: OFF" CLUTTER)
+	-- =========================================================================
+	local actionStatusRow = Instance.new("Frame")
+	actionStatusRow.Name = "ActionStatusRow"
+	actionStatusRow.Size = UDim2.new(0, 320, 0, 28)
+	actionStatusRow.Position = UDim2.new(0.5, -160, 1, -44)
+	actionStatusRow.BackgroundTransparency = 1
+	actionStatusRow.Visible = false
+	actionStatusRow.ZIndex = 5
+	actionStatusRow.Parent = gui
 
-	local chargeTrack = Instance.new("Frame")
-	chargeTrack.Size = UDim2.new(1, -24, 0, 9)
-	chargeTrack.Position = UDim2.new(0, 12, 0, 44)
-	chargeTrack.BackgroundColor3 = Color3.fromRGB(18, 14, 38)
-	chargeTrack.BorderSizePixel = 0
-	chargeTrack.ZIndex = 6
-	chargeTrack.Parent = meterCluster
-	UIStyle.addCorner(chargeTrack, 6)
-	UIStyle.addBorder(chargeTrack, Color3.fromRGB(82, 68, 134), 1.2)
+	local actionRowLayout = Instance.new("UIListLayout")
+	actionRowLayout.FillDirection = Enum.FillDirection.Horizontal
+	actionRowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	actionRowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	actionRowLayout.Padding = UDim.new(0, 8)
+	actionRowLayout.Parent = actionStatusRow
 
-	local chargeFill = Instance.new("Frame")
-	chargeFill.Size = UDim2.new(0, 0, 1, 0)
-	chargeFill.BackgroundColor3 = THEME.ChargeLow
-	chargeFill.BorderSizePixel = 0
-	chargeFill.ZIndex = 7
-	chargeFill.Parent = chargeTrack
-	UIStyle.addCorner(chargeFill, 6)
-	UIStyle.addGradient(chargeFill, Color3.fromRGB(255, 255, 255), Color3.fromRGB(205, 205, 225), 90)
-
+	-- Curve badge ONLY shows when Left or Right curve is actively toggled ON
 	local curveBadge = Instance.new("TextLabel")
 	curveBadge.Name = "CurveBadge"
-	curveBadge.Size = UDim2.new(0, 96, 0, 18)
-	curveBadge.Position = UDim2.new(0, 94, 0, 7)
-	curveBadge.BackgroundColor3 = THEME.Panel
+	curveBadge.Size = UDim2.new(0, 118, 0, 26)
+	curveBadge.BackgroundColor3 = Color3.fromRGB(24, 58, 106)
 	curveBadge.BorderSizePixel = 0
 	curveBadge.Font = Enum.Font.GothamBlack
-	curveBadge.Text = "CURVE: OFF"
-	curveBadge.TextColor3 = THEME.Muted
-	curveBadge.TextSize = 10
+	curveBadge.Text = "◀ CURVE LEFT"
+	curveBadge.TextColor3 = THEME.Curve
+	curveBadge.TextSize = 11
+	curveBadge.Visible = false
+	curveBadge.LayoutOrder = 1
 	curveBadge.ZIndex = 6
-	curveBadge.Parent = meterCluster
-	UIStyle.addCorner(curveBadge, 6)
-	local curveStroke = UIStyle.addBorder(curveBadge, Color3.fromRGB(92, 78, 148), 1.3)
+	curveBadge.Parent = actionStatusRow
+	UIStyle.addCorner(curveBadge, 8)
+	local curveStroke = UIStyle.addBorder(curveBadge, P.Cyan, 1.8)
+	UIStyle.addTextOutline(curveBadge, P.InkDark, 1.3)
 
+	-- Power Shot readiness / cooldown pill
 	local powerBadge = Instance.new("TextLabel")
 	powerBadge.Name = "PowerBadge"
-	powerBadge.Size = UDim2.new(0, 108, 0, 18)
-	powerBadge.Position = UDim2.new(1, -120, 0, 7)
-	powerBadge.BackgroundColor3 = THEME.Panel
+	powerBadge.Size = UDim2.new(0, 128, 0, 26)
+	powerBadge.BackgroundColor3 = Color3.fromRGB(52, 32, 88)
 	powerBadge.BorderSizePixel = 0
 	powerBadge.Font = Enum.Font.GothamBlack
 	powerBadge.Text = "⚡ POWER READY"
 	powerBadge.TextColor3 = P.Gold
-	powerBadge.TextSize = 10
+	powerBadge.TextSize = 11
+	powerBadge.LayoutOrder = 2
 	powerBadge.ZIndex = 6
-	powerBadge.Parent = meterCluster
-	UIStyle.addCorner(powerBadge, 6)
-	local powerStroke = UIStyle.addBorder(powerBadge, P.Orange, 1.3, 0.25)
+	powerBadge.Parent = actionStatusRow
+	UIStyle.addCorner(powerBadge, 8)
+	local powerStroke = UIStyle.addBorder(powerBadge, P.Orange, 1.6, 0.20)
+	UIStyle.addTextOutline(powerBadge, P.InkDark, 1.3)
 
 	local tackleCooldownRow = Instance.new("Frame")
 	tackleCooldownRow.Name = "TackleCooldownRow"
 	tackleCooldownRow.Size = UDim2.new(0, 232, 0, 24)
-	tackleCooldownRow.Position = UDim2.new(0.5, -116, 1, -106)
+	tackleCooldownRow.Position = UDim2.new(0.5, -116, 1, -74)
 	tackleCooldownRow.BackgroundTransparency = 1
 	tackleCooldownRow.ZIndex = 5
 	tackleCooldownRow.Parent = gui
@@ -541,7 +609,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	local airBadge = Instance.new("TextLabel")
 	airBadge.Name = "AirBadge"
 	airBadge.Size = UDim2.new(0, 200, 0, 28)
-	airBadge.Position = UDim2.new(0.5, -100, 1, -138)
+	airBadge.Position = UDim2.new(0.5, -100, 1, -108)
 	airBadge.BackgroundColor3 = Color3.fromRGB(48, 22, 80)
 	airBadge.BackgroundTransparency = 0.06
 	airBadge.BorderSizePixel = 0
@@ -559,8 +627,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addTextOutline(airBadge, P.InkDark, 1.5)
 
 	-- =========================================================================
-	-- 5. COLLAPSIBLE CONTROLS GUIDE (Left Side, Top-Anchored so it expands
-	--    downward cleanly below ITEM SHOP [B] in Lobby with zero overlap!)
+	-- 5. COLLAPSIBLE CONTROLS GUIDE (Left Side, Top-Anchored below Shop [B])
 	-- =========================================================================
 	local helpContainer = Instance.new("Frame")
 	helpContainer.Name = "ControlsGuide"
@@ -659,9 +726,11 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.AssistsValueLabel = assistsValueLbl
 	self.BannerFrame = bannerFrame
 	self.BannerLabel = bannerLabel
-	self.MeterCluster = meterCluster
-	self.StamFill = stamFill
-	self.ChargeFill = chargeFill
+	self.HoverBillboard = hoverBillboard
+	self.HoverBars = hoverBars
+	self.FPBarHolder = fpBarHolder
+	self.FPBars = fpBars
+	self.ActionStatusRow = actionStatusRow
 	self.CurveBadge = curveBadge
 	self.CurveStroke = curveStroke
 	self.PowerBadge = powerBadge
@@ -681,6 +750,13 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.LastDisplayedRating = -1
 	self.LastDisplayedGoals = -1
 	self.LastDisplayedAssists = -1
+	self.LastStaminaActiveAt = 0
+	self.StaminaRatio = 1
+	self.ChargeRatio = 0
+	self.IsExhausted = false
+	self.IsPowerCharging = false
+	self.StamFadeAlpha = 0
+	self.LastFrameTime = os.clock()
 
 	toggleBtn.MouseButton1Click:Connect(function()
 		self:toggleHelp()
@@ -701,7 +777,9 @@ function HUDController:_shouldHideMatchHUD(): boolean
 	if self:_isInLobby() then
 		return true
 	end
-	return workspace:GetAttribute("ReplayPlaying") == true or workspace:GetAttribute("MatchFrozen") == true
+	return Workspace:GetAttribute("ReplayPlaying") == true
+		or Workspace:GetAttribute("MatchFrozen") == true
+		or Workspace:GetAttribute("GoalCelebrationActive") == true
 end
 
 function HUDController:_syncLiveRatingCard()
@@ -730,17 +808,66 @@ function HUDController:_syncLiveRatingCard()
 	end
 end
 
+function HUDController:_applyVerticalBarVisuals(pair: VerticalBarPair, now: number)
+	local s = self.StaminaRatio
+	local c = self.ChargeRatio
+	local showCharge = c > 0.015
+
+	-- Stamina fill color
+	local stamCol: Color3
+	if self.IsExhausted or s <= 0.15 then
+		stamCol = THEME.StaminaExhaust
+	elseif s <= 0.40 then
+		stamCol = THEME.StaminaLow
+	else
+		stamCol = THEME.Stamina
+	end
+
+	local stamAlpha = self.StamFadeAlpha
+	local showStam = stamAlpha > 0.02 or showCharge
+	pair.StamTrack.Visible = showStam
+	if showStam then
+		local vis = math.max(stamAlpha, if showCharge then 0.88 else 0)
+		local pulse = if self.IsExhausted then (0.12 * math.sin(now * 14)) else 0
+		pair.StamFill.Size = UDim2.new(1, 0, s, 0)
+		pair.StamFill.BackgroundColor3 = stamCol
+		pair.StamFill.BackgroundTransparency = math.clamp(1 - vis + pulse, 0, 1)
+		pair.StamTrack.BackgroundTransparency = math.clamp(1 - vis * 0.86, 0.14, 1)
+		pair.StamStroke.Color = stamCol
+		pair.StamStroke.Transparency = math.clamp(1 - vis * 0.88, 0.12, 1)
+	end
+
+	-- Power charge vertical fill (pops right beside stamina while charging)
+	pair.ChargeTrack.Visible = showCharge
+	if showCharge then
+		local chargeCol: Color3
+		if self.IsPowerCharging then
+			local glow = 0.5 + 0.5 * math.sin(now * 16)
+			chargeCol = P.Orange:Lerp(P.Gold, glow)
+		elseif c < 0.45 then
+			chargeCol = THEME.ChargeLow
+		elseif c < 0.78 then
+			chargeCol = THEME.ChargeMid
+		else
+			chargeCol = THEME.ChargeHigh
+		end
+
+		pair.ChargeFill.Size = UDim2.new(1, 0, c, 0)
+		pair.ChargeFill.BackgroundColor3 = chargeCol
+		pair.ChargeStroke.Color = if self.IsPowerCharging then P.Gold else chargeCol
+		pair.ChargeStroke.Thickness = if self.IsPowerCharging then 2.0 else 1.5
+	end
+end
+
 function HUDController:_syncVisibility()
 	local inLobby = self:_isInLobby()
 	local hideHUD = self:_shouldHideMatchHUD()
 	self.ScoreFrame.Visible = not hideHUD
 	self.ExitButton.Visible = not hideHUD
 	self.RatingCard.Visible = not hideHUD
-	self.MeterCluster.Visible = not hideHUD
+	self.ActionStatusRow.Visible = not hideHUD
 
-	-- Position ControlsGuide cleanly on the left side:
-	-- - In Lobby: top-anchored 15px BELOW the ITEM SHOP [B] button (expands downward, never collides!)
-	-- - On Pitch: comfortable middle-left below chat
+	-- ControlsGuide on left side: below ITEM SHOP [B] in Lobby, comfortable middle-left on Pitch
 	self.HelpContainer.Position = if inLobby
 		then UDim2.new(0, 14, 0.52, -14)
 		else UDim2.new(0, 14, 0.36, 0)
@@ -750,10 +877,12 @@ function HUDController:_syncVisibility()
 	self.HelpContainer.Visible = not modalOpen
 
 	if hideHUD then
+		self.HoverBillboard.Enabled = false
+		self.FPBarHolder.Visible = false
 		self.AirBadge.Visible = false
 		self.SlideCooldownPill.Visible = false
 		self.PokeCooldownPill.Visible = false
-		if inLobby or workspace:GetAttribute("ReplayPlaying") == true then
+		if inLobby or Workspace:GetAttribute("ReplayPlaying") == true then
 			self.BannerFrame.Visible = false
 		end
 	else
@@ -804,17 +933,18 @@ end
 
 function HUDController:updateCurveMode(mode: string)
 	if mode == "Left" then
-		self.CurveBadge.Text = "CURVE: LEFT"
+		self.CurveBadge.Text = "◀ CURVE LEFT"
 		self.CurveBadge.TextColor3 = THEME.Curve
 		self.CurveStroke.Color = P.Cyan
+		self.CurveBadge.Visible = true
 	elseif mode == "Right" then
-		self.CurveBadge.Text = "CURVE: RIGHT"
+		self.CurveBadge.Text = "CURVE RIGHT ▶"
 		self.CurveBadge.TextColor3 = THEME.Curve
 		self.CurveStroke.Color = P.Cyan
+		self.CurveBadge.Visible = true
 	else
-		self.CurveBadge.Text = "CURVE: OFF"
-		self.CurveBadge.TextColor3 = THEME.Muted
-		self.CurveStroke.Color = Color3.fromRGB(92, 78, 148)
+		-- Hide completely when Curve is Off (no "CURVE: OFF" clutter)
+		self.CurveBadge.Visible = false
 	end
 end
 
@@ -830,40 +960,33 @@ function HUDController:updateMeters(
 	slideCooldownRemain: number?,
 	pokeCooldownRemain: number?
 )
+	local now = os.clock()
+	local s = math.clamp(staminaRatio, 0, 1)
+	local c = math.clamp(chargeRatio, 0, 1)
+
+	self.StaminaRatio = s
+	self.ChargeRatio = c
+	self.IsExhausted = exhausted
+	self.IsPowerCharging = powerActive and (c > 0.015)
+
+	if s < 0.992 or exhausted then
+		self.LastStaminaActiveAt = now
+	end
+
 	if self:_shouldHideMatchHUD() then
-		self.MeterCluster.Visible = false
+		self.ActionStatusRow.Visible = false
+		self.HoverBillboard.Enabled = false
+		self.FPBarHolder.Visible = false
 		self.AirBadge.Visible = false
 		self.SlideCooldownPill.Visible = false
 		self.PokeCooldownPill.Visible = false
 		return
 	end
 
-	self.MeterCluster.Visible = true
+	self.ActionStatusRow.Visible = true
 
-	local s = math.clamp(staminaRatio, 0, 1)
-	self.StamFill.Size = UDim2.new(s, 0, 1, 0)
-	if exhausted or s <= 0.15 then
-		self.StamFill.BackgroundColor3 = THEME.StaminaExhaust
-	elseif s <= 0.40 then
-		self.StamFill.BackgroundColor3 = THEME.StaminaLow
-	else
-		self.StamFill.BackgroundColor3 = THEME.Stamina
-	end
-
-	local c = math.clamp(chargeRatio, 0, 1)
-	self.ChargeFill.Size = UDim2.new(c, 0, 1, 0)
-	if c < 0.45 then
-		self.ChargeFill.BackgroundColor3 = THEME.ChargeLow
-	elseif c < 0.78 then
-		self.ChargeFill.BackgroundColor3 = THEME.ChargeMid
-	else
-		self.ChargeFill.BackgroundColor3 = THEME.ChargeHigh
-	end
-
-	if curveActive then
-		self.CurveBadge.BackgroundColor3 = Color3.fromRGB(26, 62, 108)
-	else
-		self.CurveBadge.BackgroundColor3 = THEME.Panel
+	if not curveActive and self.CurveBadge.Visible then
+		self.CurveBadge.Visible = false
 	end
 
 	local pRemain = powerCooldownRemain or 0
@@ -878,7 +1001,7 @@ function HUDController:updateMeters(
 		self.PowerStroke.Color = P.Gold
 		self.PowerBadge.Text = "⚡ POWER SHOT!"
 	else
-		self.PowerBadge.BackgroundColor3 = Color3.fromRGB(56, 36, 94)
+		self.PowerBadge.BackgroundColor3 = Color3.fromRGB(52, 32, 88)
 		self.PowerBadge.TextColor3 = P.Gold
 		self.PowerStroke.Color = P.Orange
 		self.PowerBadge.Text = "⚡ POWER READY"
@@ -925,9 +1048,55 @@ function HUDController:updateMeters(
 	end
 end
 
-function HUDController:updateFrame(_ball: BasePart?, _character: Model?)
-	self:_syncVisibility()
+function HUDController:updateFrame(_ball: BasePart?, character: Model?)
 	local now = os.clock()
+	local dt = math.clamp(now - self.LastFrameTime, 1 / 240, 0.05)
+	self.LastFrameTime = now
+
+	self:_syncVisibility()
+
+	-- Smoothly fade hovering vertical Stamina bar in when draining/charging, out when full & idle
+	local staminaRecentlyUsed = (self.StaminaRatio < 0.992)
+		or self.IsExhausted
+		or ((now - self.LastStaminaActiveAt) < 1.25)
+	local targetStamAlpha = if staminaRecentlyUsed then 1 else 0
+	local fadeRate = if targetStamAlpha > self.StamFadeAlpha then 16 else 5.5
+	self.StamFadeAlpha += (targetStamAlpha - self.StamFadeAlpha) * (1 - math.exp(-fadeRate * dt))
+
+	if not self:_shouldHideMatchHUD() then
+		local root = if character then (character:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+		local head = if character then (character:FindFirstChild("Head") :: BasePart?) else nil
+		local cam = Workspace.CurrentCamera
+		local inFirstPerson = false
+		if cam and head then
+			inFirstPerson = (cam.CFrame.Position - head.Position).Magnitude < 2.2
+		elseif cam and root then
+			inFirstPerson = (cam.CFrame.Position - root.Position).Magnitude < 3.0
+		end
+
+		local anyBarVisible = (self.StamFadeAlpha > 0.02) or (self.ChargeRatio > 0.015)
+
+		if root and not inFirstPerson then
+			if self.HoverBillboard.Adornee ~= root then
+				self.HoverBillboard.Adornee = root
+			end
+			self.HoverBillboard.Enabled = anyBarVisible
+			self.FPBarHolder.Visible = false
+			if anyBarVisible then
+				self:_applyVerticalBarVisuals(self.HoverBars, now)
+			end
+		elseif inFirstPerson then
+			self.HoverBillboard.Enabled = false
+			self.FPBarHolder.Visible = anyBarVisible
+			if anyBarVisible then
+				self:_applyVerticalBarVisuals(self.FPBars, now)
+			end
+		else
+			self.HoverBillboard.Enabled = false
+			self.FPBarHolder.Visible = false
+		end
+	end
+
 	if self.BannerFrame.Visible then
 		if now >= self.BannerHideAt then
 			self.BannerFrame.Visible = false
