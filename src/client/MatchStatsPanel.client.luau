@@ -3,10 +3,10 @@
 -- - Disables default Roblox PlayerList so TAB cleanly opens/closes this panel
 -- - Displays smooth live FIFA 90-min clock (00:00 -> 45:00 -> 90:00) in header
 -- - Top Section ("YOUR MATCH PERFORMANCE"): Hero Rating badge + 8-tile FIFA stat
---   breakdown (Goals, Assists, Passes, Shots (On Target), Tackles, Bad Passes,
+--   breakdown (Goals, Assists, Passes, Shots (SOT), Tackles, Bad Passes,
 --   Possession Lost, Pitch Rank)
--- - Bottom Section ("LIVE SQUAD RATINGS"): Full Red & Blue squad leaderboard sorted
---   by Match Rating showing G, A, PAS, SHT, SOT, TCK, ERR, and color-coded RTG
+-- - Bottom Section ("LIVE SQUAD RATINGS"): Full 4v4 Red & Blue squad leaderboard
+--   including both human players and active AI bots sorted by Match Rating
 -- - Auto-closes cleanly if Locker Room, Item Shop, Showpiece modal, Goal Replay,
 --   or Halftime/Fulltime screens open.
 
@@ -324,7 +324,7 @@ for _, spec in statTileSpecs do
 end
 
 -- =============================================================================
--- 3. FULL LIVE MATCH PLAYER TABLE (FIFA Scoreboard List)
+-- 3. FULL LIVE MATCH PLAYER TABLE (Humans + 4v4 AI Bots)
 -- =============================================================================
 local tableBox = Instance.new("Frame")
 tableBox.Name = "SquadTableBox"
@@ -437,7 +437,8 @@ local function refreshStatsUI()
 	scoreLbl.Text = string.format("RED %d - %d BLUE  •  %s %s", redScore, blueScore, halfLabel, clockText)
 
 	type RowEntry = {
-		Player: Player,
+		Player: Player?,
+		IsBot: boolean,
 		Name: string,
 		Team: string,
 		Goals: number,
@@ -460,6 +461,7 @@ local function refreshStatsUI()
 		local onPitch = (team == "Red" or team == "Blue")
 		table.insert(entries, {
 			Player = p,
+			IsBot = false,
 			Name = if p.DisplayName ~= "" then p.DisplayName else p.Name,
 			Team = team,
 			Goals = (p:GetAttribute("Goals") :: number?) or 0,
@@ -475,6 +477,35 @@ local function refreshStatsUI()
 			Rating = (p:GetAttribute("MatchRating") :: number?) or 6.0,
 			OnPitch = onPitch,
 		})
+	end
+
+	-- Include active 4v4 AI bots from Workspace.MatchBots
+	local botsFolder = Workspace:FindFirstChild("MatchBots")
+	if botsFolder then
+		for _, botModel in botsFolder:GetChildren() do
+			if botModel:IsA("Model") then
+				local bTeam = (botModel:GetAttribute("TeamSide") :: string?) or "Red"
+				local bName = (botModel:GetAttribute("BotDisplayName") :: string?) or botModel.Name
+				table.insert(entries, {
+					Player = nil,
+					IsBot = true,
+					Name = bName,
+					Team = bTeam,
+					Goals = (botModel:GetAttribute("Goals") :: number?) or 0,
+					Assists = (botModel:GetAttribute("Assists") :: number?) or 0,
+					Passes = (botModel:GetAttribute("Passes") :: number?) or 0,
+					BadPasses = 0,
+					Shots = (botModel:GetAttribute("Shots") :: number?) or 0,
+					ShotsOnTarget = (botModel:GetAttribute("ShotsOnTarget") :: number?) or 0,
+					Tackles = (botModel:GetAttribute("Tackles") :: number?) or 0,
+					PossessionLost = 0,
+					OwnGoals = 0,
+					ErrorsLeadingToGoal = 0,
+					Rating = (botModel:GetAttribute("MatchRating") :: number?) or 6.0,
+					OnPitch = true,
+				})
+			end
+		end
 	end
 
 	table.sort(entries, function(a: RowEntry, b: RowEntry): boolean
@@ -576,7 +607,8 @@ local function refreshStatsUI()
 			lbl.Parent = row
 		end
 
-		addCell(1, if isLocal then ("★ " .. e.Name) else e.Name, if isLocal then P.Gold else P.Text, isLocal)
+		local nameColor = if isLocal then P.Gold elseif e.IsBot then Color3.fromRGB(196, 208, 230) else P.Text
+		addCell(1, if isLocal then ("★ " .. e.Name) else e.Name, nameColor, isLocal)
 
 		local tCol = COLUMNS[2]
 		local teamBadge = Instance.new("TextLabel")
