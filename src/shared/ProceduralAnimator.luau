@@ -263,160 +263,221 @@ local function buildStandingJumpPose(vy: number): PoseTable
 	end
 end
 
+-- Helper for intuitive shoulder orientation:
+-- First pitches/abducts the upper arm cleanly via Rx(pitch) * Rz(roll),
+-- then applies bone-axis internal/external twist Ry(twist) where:
+--   RightShoulder: +twist rotates bent forearm INWARD across chest/face
+--   LeftShoulder:  -twist rotates bent forearm INWARD across chest/face
+local function shoulderCF(pitchDeg: number, rollDeg: number, twistDeg: number): CFrame
+	return CFrame.Angles(rad(pitchDeg), 0, rad(rollDeg)) * CFrame.Angles(0, rad(twistDeg), 0)
+end
+
 -- All 14 Goal Celebrations (Free, Common, Rare, Epic & Legendary)
 local function buildCelebrationPose(celebrationId: string, elapsed: number): PoseTable
 	if celebrationId == "cel_arms_wide" then
-		-- Airplane / Arms Wide: banking forward glide with outstretched wings
-		local bank = math.sin(elapsed * 3.8)
-		local stride = math.sin(elapsed * 7.5)
-		return {
-			RootJoint = CFrame.new(0, -0.14 + math.abs(stride) * 0.14, 0) * CFrame.Angles(rad(-16), rad(bank * 10), rad(bank * 14)),
+		-- Airplane / Arms Wide: smooth banking forward glide with swept-back outstretched wings
+		local entry = clamp01(elapsed / 0.24)
+		local ease = entry * entry * (3 - 2 * entry)
+		local bank = math.sin(elapsed * 3.4)
+		local stride = math.sin(elapsed * 7.2)
+		return lerpPose({}, {
+			RootJoint = CFrame.new(0, -0.16 + math.abs(stride) * 0.12, 0)
+				* CFrame.Angles(rad(-18), rad(bank * 10), rad(bank * 15)),
 			Waist = CFrame.Angles(rad(-8), rad(-bank * 6), rad(bank * 8)),
-			Neck = CFrame.Angles(rad(20), 0, rad(-bank * 10)),
-			LeftHip = CFrame.Angles(rad(stride * 28), 0, rad(-6)),
-			LeftKnee = CFrame.Angles(rad(-18 - math.max(0, -stride) * 34), 0, 0),
-			RightHip = CFrame.Angles(rad(-stride * 28), 0, rad(6)),
-			RightKnee = CFrame.Angles(rad(-18 - math.max(0, stride) * 34), 0, 0),
-			LeftShoulder = CFrame.Angles(rad(-8), 0, rad(-86)),
+			Neck = CFrame.Angles(rad(22), 0, rad(-bank * 10)),
+			LeftHip = CFrame.Angles(rad(stride * 26), 0, rad(-6)),
+			LeftKnee = CFrame.Angles(rad(-18 - math.max(0, -stride) * 32), 0, 0),
+			RightHip = CFrame.Angles(rad(-stride * 26), 0, rad(6)),
+			RightKnee = CFrame.Angles(rad(-18 - math.max(0, stride) * 32), 0, 0),
+			LeftShoulder = shoulderCF(-14, -88, -10),
 			LeftElbow = CFrame.Angles(rad(10), 0, 0),
-			RightShoulder = CFrame.Angles(rad(-8), 0, rad(86)),
+			RightShoulder = shoulderCF(-14, 88, 10),
 			RightElbow = CFrame.Angles(rad(10), 0, 0),
-		}
+		}, ease)
 	elseif celebrationId == "cel_point_sky" then
-		-- Point to Sky: proud upright stride with both arms raised straight overhead
-		local sway = math.sin(elapsed * 3.6)
-		local pulse = math.sin(elapsed * 7.2) * 0.5 + 0.5
-		return {
-			RootJoint = CFrame.new(0, -0.06 + pulse * 0.12, 0) * CFrame.Angles(rad(6), rad(sway * 8), 0),
-			Waist = CFrame.Angles(rad(10), rad(-sway * 5), 0),
-			Neck = CFrame.Angles(rad(24), 0, 0),
-			LeftHip = CFrame.Angles(rad(sway * 18), 0, rad(-6)),
-			LeftKnee = CFrame.Angles(rad(-16 - math.max(0, -sway) * 18), 0, 0),
-			RightHip = CFrame.Angles(rad(-sway * 18), 0, rad(6)),
-			RightKnee = CFrame.Angles(rad(-16 - math.max(0, sway) * 18), 0, 0),
-			LeftShoulder = CFrame.Angles(rad(162 + pulse * 6), 0, rad(-14)),
-			LeftElbow = CFrame.Angles(rad(10), 0, 0),
-			RightShoulder = CFrame.Angles(rad(162 + pulse * 6), 0, rad(14)),
-			RightElbow = CFrame.Angles(rad(10), 0, 0),
-		}
+		-- Point to Sky: smooth triumphant raise of both arms skyward in a grounded staggered stance
+		local raise = clamp01(elapsed / 0.34)
+		local ease = raise * raise * (3 - 2 * raise)
+		local sway = math.sin(math.max(0, elapsed - 0.20) * 2.8)
+		local pulse = math.sin(math.max(0, elapsed - 0.20) * 5.6) * 0.5 + 0.5
+		return lerpPose({
+			RootJoint = CFrame.new(0, -0.14, 0) * CFrame.Angles(rad(-4), 0, 0),
+			LeftHip = CFrame.Angles(rad(12), 0, rad(-6)),
+			LeftKnee = CFrame.Angles(rad(-18), 0, 0),
+			RightHip = CFrame.Angles(rad(-8), 0, rad(6)),
+			RightKnee = CFrame.Angles(rad(-14), 0, 0),
+			LeftShoulder = shoulderCF(26, -18, 0),
+			LeftElbow = CFrame.Angles(rad(42), 0, 0),
+			RightShoulder = shoulderCF(26, 18, 0),
+			RightElbow = CFrame.Angles(rad(42), 0, 0),
+		}, {
+			RootJoint = CFrame.new(0, -0.10 + pulse * 0.04, 0) * CFrame.Angles(rad(4), rad(sway * 6), rad(sway * 2)),
+			Waist = CFrame.Angles(rad(11 + pulse * 3), rad(-sway * 4), 0),
+			Neck = CFrame.Angles(rad(24), rad(sway * 4), 0),
+			LeftHip = CFrame.Angles(rad(16), 0, rad(-7)),
+			LeftKnee = CFrame.Angles(rad(-20), 0, 0),
+			RightHip = CFrame.Angles(rad(-12), 0, rad(7)),
+			RightKnee = CFrame.Angles(rad(-16), 0, 0),
+			LeftShoulder = shoulderCF(162 + pulse * 6, -12, 0),
+			LeftElbow = CFrame.Angles(rad(8), 0, 0),
+			RightShoulder = shoulderCF(162 + pulse * 6, 12, 0),
+			RightElbow = CFrame.Angles(rad(8), 0, 0),
+		}, ease)
 	elseif celebrationId == "cel_knee_slide" then
-		-- Knee Slide: sprint drop onto both knees with arched triumphant fist-pumps
-		local pump = math.sin(math.max(0, elapsed - 0.35) * 8.0)
+		-- Knee Slide: grounded drop with knees flush on the turf & arched double fist-pumps
+		local pump = math.sin(math.max(0, elapsed - 0.34) * 7.5)
 		return evalSequence({
 			{
 				t = 0.0,
 				pose = {
-					RootJoint = CFrame.new(0, -0.22, -0.10) * CFrame.Angles(rad(-14), 0, 0),
+					RootJoint = CFrame.new(0, -0.28, -0.10) * CFrame.Angles(rad(-14), 0, 0),
 					Waist = CFrame.Angles(rad(-8), 0, 0),
 					LeftHip = CFrame.Angles(rad(34), 0, rad(-8)),
 					LeftKnee = CFrame.Angles(rad(-52), 0, 0),
 					RightHip = CFrame.Angles(rad(26), 0, rad(8)),
 					RightKnee = CFrame.Angles(rad(-46), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(-24), 0, rad(-34)),
-					RightShoulder = CFrame.Angles(rad(-24), 0, rad(34)),
+					LeftShoulder = shoulderCF(-22, -32, 0),
+					LeftElbow = CFrame.Angles(rad(38), 0, 0),
+					RightShoulder = shoulderCF(-22, 32, 0),
+					RightElbow = CFrame.Angles(rad(38), 0, 0),
 				},
 			},
 			{
 				t = 0.24,
 				pose = {
-					RootJoint = CFrame.new(0, -1.28, -0.14) * CFrame.Angles(rad(18), 0, 0),
+					RootJoint = CFrame.new(0, -1.70, -0.14) * CFrame.Angles(rad(16), 0, 0),
 					Waist = CFrame.Angles(rad(14), 0, 0),
-					Neck = CFrame.Angles(rad(14), 0, 0),
-					LeftHip = CFrame.Angles(rad(16), 0, rad(-10)),
+					Neck = CFrame.Angles(rad(12), 0, 0),
+					LeftHip = CFrame.Angles(rad(14), 0, rad(-11)),
 					LeftKnee = CFrame.Angles(rad(-114), 0, 0),
-					RightHip = CFrame.Angles(rad(16), 0, rad(10)),
+					RightHip = CFrame.Angles(rad(14), 0, rad(11)),
 					RightKnee = CFrame.Angles(rad(-114), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(42), 0, rad(-66)),
-					LeftElbow = CFrame.Angles(rad(62), 0, 0),
-					RightShoulder = CFrame.Angles(rad(42), 0, rad(66)),
-					RightElbow = CFrame.Angles(rad(62), 0, 0),
+					LeftShoulder = shoulderCF(46, -54, -18),
+					LeftElbow = CFrame.Angles(rad(86), 0, 0),
+					RightShoulder = shoulderCF(46, 54, 18),
+					RightElbow = CFrame.Angles(rad(86), 0, 0),
 				},
 			},
 			{
-				t = 0.55,
+				t = 0.52,
 				pose = {
-					RootJoint = CFrame.new(0, -1.32, -0.16) * CFrame.Angles(rad(22), rad(pump * 6), 0),
-					Waist = CFrame.Angles(rad(18 + pump * 4), 0, 0),
-					Neck = CFrame.Angles(rad(18), 0, 0),
-					LeftHip = CFrame.Angles(rad(14), 0, rad(-11)),
-					LeftKnee = CFrame.Angles(rad(-116), 0, 0),
-					RightHip = CFrame.Angles(rad(14), 0, rad(11)),
-					RightKnee = CFrame.Angles(rad(-116), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(34 + pump * 16), 0, rad(-72)),
-					LeftElbow = CFrame.Angles(rad(76), 0, 0),
-					RightShoulder = CFrame.Angles(rad(34 + pump * 16), 0, rad(72)),
-					RightElbow = CFrame.Angles(rad(76), 0, 0),
+					RootJoint = CFrame.new(0, -1.74, -0.16) * CFrame.Angles(rad(18), rad(pump * 5), 0),
+					Waist = CFrame.Angles(rad(16 + pump * 4), 0, 0),
+					Neck = CFrame.Angles(rad(14), 0, 0),
+					LeftHip = CFrame.Angles(rad(14), 0, rad(-12)),
+					LeftKnee = CFrame.Angles(rad(-115), 0, 0),
+					RightHip = CFrame.Angles(rad(14), 0, rad(12)),
+					RightKnee = CFrame.Angles(rad(-115), 0, 0),
+					LeftShoulder = shoulderCF(48 + pump * 14, -56, -18),
+					LeftElbow = CFrame.Angles(rad(92 - pump * 10), 0, 0),
+					RightShoulder = shoulderCF(48 + pump * 14, 56, 18),
+					RightElbow = CFrame.Angles(rad(92 - pump * 10), 0, 0),
 				},
 			},
 		}, elapsed)
 	elseif celebrationId == "cel_shush" then
-		-- Shush: calm swagger walk with right hand raised straight to lips
-		local sway = math.sin(elapsed * 3.8)
-		return {
-			RootJoint = CFrame.new(0, -0.12 + math.abs(sway) * 0.06, 0) * CFrame.Angles(rad(-4), rad(sway * 10 - 8), rad(sway * 4)),
-			Waist = CFrame.Angles(rad(-3), rad(10 - sway * 6), 0),
-			Neck = CFrame.Angles(rad(4), rad(-6), rad(sway * 5)),
-			LeftHip = CFrame.Angles(rad(sway * 20), 0, rad(-6)),
-			LeftKnee = CFrame.Angles(rad(-16 - math.max(0, -sway) * 20), 0, 0),
-			RightHip = CFrame.Angles(rad(-sway * 20), 0, rad(6)),
-			RightKnee = CFrame.Angles(rad(-16 - math.max(0, sway) * 20), 0, 0),
-			LeftShoulder = CFrame.Angles(rad(-10 - sway * 12), 0, rad(-24)),
-			LeftElbow = CFrame.Angles(rad(28), 0, 0),
-			RightShoulder = CFrame.Angles(rad(92), rad(-36), rad(-10)),
-			RightElbow = CFrame.Angles(rad(118), 0, 0),
-		}
+		-- Shush: smooth swagger stance raising right hand cleanly to the center of the lips
+		-- Exact kinematics: RightShoulder = Rx(86) * Rz(10) * Ry(+58), RightElbow = Rx(122)
+		-- places the right hand directly in front of the lips at (~0.04, 1.08, -0.61).
+		local entry = clamp01(elapsed / 0.28)
+		local ease = entry * entry * (3 - 2 * entry)
+		local sway = math.sin(math.max(0, elapsed - 0.16) * 2.5)
+		local breathe = math.sin(elapsed * 4.2) * 0.02
+		return lerpPose({
+			RootJoint = CFrame.new(0, -0.12, 0),
+			LeftHip = CFrame.Angles(rad(10), 0, rad(-6)),
+			LeftKnee = CFrame.Angles(rad(-16), 0, 0),
+			RightHip = CFrame.Angles(rad(-8), 0, rad(6)),
+			RightKnee = CFrame.Angles(rad(-14), 0, 0),
+			LeftShoulder = shoulderCF(-6, -14, 0),
+			LeftElbow = CFrame.Angles(rad(20), 0, 0),
+			RightShoulder = shoulderCF(24, 12, 20),
+			RightElbow = CFrame.Angles(rad(48), 0, 0),
+		}, {
+			RootJoint = CFrame.new(0, -0.12 + breathe, 0)
+				* CFrame.Angles(rad(-3), rad(sway * 8 - 6), rad(sway * 3)),
+			Waist = CFrame.Angles(rad(-2), rad(8 + sway * 5), 0),
+			Neck = CFrame.Angles(rad(3), rad(-6 + sway * 12), rad(sway * 4)),
+			LeftHip = CFrame.Angles(rad(14), 0, rad(-8)),
+			LeftKnee = CFrame.Angles(rad(-18), 0, 0),
+			RightHip = CFrame.Angles(rad(-10), 0, rad(8)),
+			RightKnee = CFrame.Angles(rad(-16), 0, 0),
+			LeftShoulder = shoulderCF(-8 - sway * 5, -16, -12),
+			LeftElbow = CFrame.Angles(rad(24), 0, 0),
+			RightShoulder = shoulderCF(86, 10, 58),
+			RightElbow = CFrame.Angles(rad(122), 0, 0),
+		}, ease)
 	elseif celebrationId == "cel_calma" then
-		-- Calma: composed stance pressing both palms calmly downward
-		local press = math.sin(elapsed * 5.6)
+		-- Calma: composed athletic stance pressing both palms smoothly downward in front of torso
+		local entry = clamp01(elapsed / 0.24)
+		local ease = entry * entry * (3 - 2 * entry)
+		local press = math.sin(math.max(0, elapsed - 0.12) * 5.0)
 		local downPush = press * 0.5 + 0.5
-		return {
-			RootJoint = CFrame.new(0, -0.18 - downPush * 0.08, 0) * CFrame.Angles(rad(-5), rad(math.sin(elapsed * 2.2) * 8), 0),
-			Waist = CFrame.Angles(rad(-4), 0, 0),
-			Neck = CFrame.Angles(rad(6 - downPush * 6), 0, 0),
-			LeftHip = CFrame.Angles(rad(14), 0, rad(-12)),
-			LeftKnee = CFrame.Angles(rad(-24 - downPush * 8), 0, 0),
-			RightHip = CFrame.Angles(rad(14), 0, rad(12)),
-			RightKnee = CFrame.Angles(rad(-24 - downPush * 8), 0, 0),
-			LeftShoulder = CFrame.Angles(rad(44 + press * 18), rad(10), rad(-28)),
-			LeftElbow = CFrame.Angles(rad(56 - press * 18), 0, 0),
-			RightShoulder = CFrame.Angles(rad(44 + press * 18), rad(-10), rad(28)),
-			RightElbow = CFrame.Angles(rad(56 - press * 18), 0, 0),
-		}
+		local look = math.sin(elapsed * 2.0)
+		return lerpPose({
+			RootJoint = CFrame.new(0, -0.14, 0),
+			LeftShoulder = shoulderCF(22, -14, -12),
+			RightShoulder = shoulderCF(22, 14, 12),
+			LeftElbow = CFrame.Angles(rad(36), 0, 0),
+			RightElbow = CFrame.Angles(rad(36), 0, 0),
+		}, {
+			RootJoint = CFrame.new(0, -0.16 - downPush * 0.08, 0) * CFrame.Angles(rad(-4), rad(look * 8), 0),
+			Waist = CFrame.Angles(rad(-4), rad(-look * 4), 0),
+			Neck = CFrame.Angles(rad(5 - downPush * 5), rad(look * 6), 0),
+			LeftHip = CFrame.Angles(rad(14), 0, rad(-11)),
+			LeftKnee = CFrame.Angles(rad(-22 - downPush * 8), 0, 0),
+			RightHip = CFrame.Angles(rad(14), 0, rad(11)),
+			RightKnee = CFrame.Angles(rad(-22 - downPush * 8), 0, 0),
+			LeftShoulder = shoulderCF(50 + press * 18, -12, -26),
+			LeftElbow = CFrame.Angles(rad(58 - press * 20), 0, 0),
+			RightShoulder = shoulderCF(50 + press * 18, 12, 26),
+			RightElbow = CFrame.Angles(rad(58 - press * 20), 0, 0),
+		}, ease)
 	elseif celebrationId == "cel_cold" then
-		-- Cold (Ice in Veins): crossed arms rubbing shoulders with shiver swagger
-		local rub = math.sin(elapsed * 14.0)
-		local sway = math.sin(elapsed * 3.4)
-		return {
-			RootJoint = CFrame.new(0, -0.18, 0) * CFrame.Angles(rad(-8), rad(sway * 10), rad(sway * 4)),
-			Waist = CFrame.Angles(rad(-8), rad(rub * 5), 0),
-			Neck = CFrame.Angles(rad(10), rad(-sway * 6), 0),
-			LeftHip = CFrame.Angles(rad(12), 0, rad(-11)),
-			LeftKnee = CFrame.Angles(rad(-22), 0, 0),
-			RightHip = CFrame.Angles(rad(12), 0, rad(11)),
-			RightKnee = CFrame.Angles(rad(-22), 0, 0),
-			LeftShoulder = CFrame.Angles(rad(62 + rub * 8), rad(46), rad(12)),
-			LeftElbow = CFrame.Angles(rad(106 + rub * 10), 0, 0),
-			RightShoulder = CFrame.Angles(rad(62 - rub * 8), rad(-46), rad(-12)),
-			RightElbow = CFrame.Angles(rad(106 - rub * 10), 0, 0),
-		}
+		-- Cold (Ice in Veins): arms crossed cleanly over the chest rubbing opposite upper arms
+		-- Right arm crosses in front (Z ≈ -0.66), left arm slightly closer to chest (Z ≈ -0.57)
+		-- so forearms cross naturally with zero clipping and smooth shoulder-rubbing motion.
+		local entry = clamp01(elapsed / 0.24)
+		local ease = entry * entry * (3 - 2 * entry)
+		local rub = math.sin(math.max(0, elapsed - 0.14) * 8.5)
+		local sway = math.sin(elapsed * 2.6)
+		return lerpPose({
+			RootJoint = CFrame.new(0, -0.14, 0),
+			LeftShoulder = shoulderCF(18, 6, -24),
+			LeftElbow = CFrame.Angles(rad(46), 0, 0),
+			RightShoulder = shoulderCF(20, -6, 24),
+			RightElbow = CFrame.Angles(rad(46), 0, 0),
+		}, {
+			RootJoint = CFrame.new(0, -0.16, 0) * CFrame.Angles(rad(-6), rad(sway * 9), rad(sway * 3)),
+			Waist = CFrame.Angles(rad(-7), rad(rub * 4 - sway * 4), 0),
+			Neck = CFrame.Angles(rad(8), rad(-sway * 6), rad(rub * 2)),
+			LeftHip = CFrame.Angles(rad(14), 0, rad(-10)),
+			LeftKnee = CFrame.Angles(rad(-20), 0, 0),
+			RightHip = CFrame.Angles(rad(8), 0, rad(10)),
+			RightKnee = CFrame.Angles(rad(-18), 0, 0),
+			LeftShoulder = shoulderCF(33 - rub * 6, 18, -68),
+			LeftElbow = CFrame.Angles(rad(106 - rub * 8), 0, 0),
+			RightShoulder = shoulderCF(42 + rub * 6, -15, 68),
+			RightElbow = CFrame.Angles(rad(104 + rub * 8), 0, 0),
+		}, ease)
 	elseif celebrationId == "cel_shuffle" then
-		-- Shuffle Dance: fast rhythmic arcade footwork with pumping groove arms
-		local beat = elapsed * 9.0
+		-- Shuffle Dance: fast rhythmic arcade footwork with inward-pumping groove arms
+		local beat = elapsed * 8.6
 		local s = math.sin(beat)
 		local c = math.cos(beat)
 		local hop = math.abs(s)
 		return {
-			RootJoint = CFrame.new(0, -0.14 + hop * 0.24, 0) * CFrame.Angles(rad(-6), rad(s * 24), rad(c * 7)),
-			Waist = CFrame.Angles(rad(4), rad(-s * 18), rad(-c * 6)),
-			Neck = CFrame.Angles(rad(6), rad(s * 10), 0),
-			LeftHip = CFrame.Angles(rad(38 * math.max(0, s) - 18 * math.max(0, -s)), rad(s * 12), rad(-14 - hop * 8)),
-			LeftKnee = CFrame.Angles(rad(-24 - math.max(0, s) * 62), 0, 0),
-			RightHip = CFrame.Angles(rad(38 * math.max(0, -s) - 18 * math.max(0, s)), rad(-s * 12), rad(14 + hop * 8)),
-			RightKnee = CFrame.Angles(rad(-24 - math.max(0, -s) * 62), 0, 0),
-			LeftShoulder = CFrame.Angles(rad(42 - s * 38), rad(16), rad(-34)),
-			LeftElbow = CFrame.Angles(rad(86 + c * 18), 0, 0),
-			RightShoulder = CFrame.Angles(rad(42 + s * 38), rad(-16), rad(34)),
-			RightElbow = CFrame.Angles(rad(86 - c * 18), 0, 0),
+			RootJoint = CFrame.new(0, -0.16 + hop * 0.22, 0) * CFrame.Angles(rad(-5), rad(s * 22), rad(c * 6)),
+			Waist = CFrame.Angles(rad(4), rad(-s * 16), rad(-c * 5)),
+			Neck = CFrame.Angles(rad(5), rad(s * 9), 0),
+			LeftHip = CFrame.Angles(rad(36 * math.max(0, s) - 16 * math.max(0, -s)), rad(s * 10), rad(-12 - hop * 7)),
+			LeftKnee = CFrame.Angles(rad(-22 - math.max(0, s) * 58), 0, 0),
+			RightHip = CFrame.Angles(rad(36 * math.max(0, -s) - 16 * math.max(0, s)), rad(-s * 10), rad(12 + hop * 7)),
+			RightKnee = CFrame.Angles(rad(-22 - math.max(0, -s) * 58), 0, 0),
+			LeftShoulder = shoulderCF(38 - s * 34, -22, -22),
+			LeftElbow = CFrame.Angles(rad(84 + c * 16), 0, 0),
+			RightShoulder = shoulderCF(38 + s * 34, 22, 22),
+			RightElbow = CFrame.Angles(rad(84 - c * 16), 0, 0),
 		}
 	elseif celebrationId == "cel_siuu" or celebrationId == "cel_shockwave_siuu" then
 		-- Siuu Jump-Spin & Shockwave Siuu: explosive leap + 180-deg spin + wide power stance
@@ -581,15 +642,15 @@ local function buildCelebrationPose(celebrationId: string, elapsed: number): Pos
 					LeftKnee = CFrame.Angles(rad(-118), 0, 0),
 					RightHip = CFrame.Angles(rad(76), rad(-34), rad(40)),
 					RightKnee = CFrame.Angles(rad(-118), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(32), rad(-8), rad(-34)),
+					LeftShoulder = shoulderCF(32, -34, -8),
 					LeftElbow = CFrame.Angles(rad(48), 0, 0),
-					RightShoulder = CFrame.Angles(rad(32), rad(8), rad(34)),
+					RightShoulder = shoulderCF(32, 34, 8),
 					RightElbow = CFrame.Angles(rad(48), 0, 0),
 				},
 			},
 		}, elapsed)
 	elseif celebrationId == "cel_crown_throne" then
-		-- Crown & Throne (Legendary): regal one-knee drop, placing the crown, royal flourish
+		-- Crown & Throne (Legendary): regal one-knee drop, placing the crown on head, royal flourish
 		local breathe = math.sin(math.max(0, elapsed - 0.90) * 3.6) * 3
 		return evalSequence({
 			{
@@ -612,10 +673,10 @@ local function buildCelebrationPose(celebrationId: string, elapsed: number): Pos
 					LeftKnee = CFrame.Angles(rad(-94), 0, 0),
 					RightHip = CFrame.Angles(rad(-12), 0, rad(8)),
 					RightKnee = CFrame.Angles(rad(-104), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(124), rad(18), rad(-26)),
-					LeftElbow = CFrame.Angles(rad(106), 0, 0),
-					RightShoulder = CFrame.Angles(rad(124), rad(-18), rad(26)),
-					RightElbow = CFrame.Angles(rad(106), 0, 0),
+					LeftShoulder = shoulderCF(128, -22, -46),
+					LeftElbow = CFrame.Angles(rad(104), 0, 0),
+					RightShoulder = shoulderCF(128, 22, 46),
+					RightElbow = CFrame.Angles(rad(104), 0, 0),
 				},
 			},
 			{
@@ -628,10 +689,10 @@ local function buildCelebrationPose(celebrationId: string, elapsed: number): Pos
 					LeftKnee = CFrame.Angles(rad(-94), 0, 0),
 					RightHip = CFrame.Angles(rad(-12), 0, rad(8)),
 					RightKnee = CFrame.Angles(rad(-104), 0, 0),
-					LeftShoulder = CFrame.Angles(rad(118), rad(16), rad(-24)),
-					LeftElbow = CFrame.Angles(rad(102), 0, 0),
-					RightShoulder = CFrame.Angles(rad(118), rad(-16), rad(24)),
-					RightElbow = CFrame.Angles(rad(102), 0, 0),
+					LeftShoulder = shoulderCF(124, -22, -44),
+					LeftElbow = CFrame.Angles(rad(100), 0, 0),
+					RightShoulder = shoulderCF(124, 22, 44),
+					RightElbow = CFrame.Angles(rad(100), 0, 0),
 				},
 			},
 			{
