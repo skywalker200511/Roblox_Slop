@@ -6,6 +6,7 @@
 -- - Hovering vertical world-space Stamina & Shot Power bars floating cleanly beside the player
 --   (camera-aligned so they never flip behind the body; Stamina auto-fades when full; Power bar
 --   appears only while charging; smoothly switches to a minimal side mirror in First-Person view)
+-- - Streams live shot-charge telemetry to ShotArcSync so teammates see your shot/pass arc in real time
 -- - Clean bottom-center pill strip: Curve badge ONLY shown when Left/Right curve is active (no CURVE: OFF),
 --   Power Shot status/cooldown pill, Slide Tackle / Poke cooldown pills, and Volley/Bicycle aerial badge
 -- - Collapsible Controls Guide positioned on the LEFT side (top-anchored below Item Shop [B] in Lobby)
@@ -17,6 +18,7 @@ local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local InputConfig = require(ReplicatedStorage.Shared.InputConfig)
+local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 local UIStyle = require(script.Parent.UIStyle)
 
 local HUDController = {}
@@ -562,7 +564,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	local worldMetersBillboard = Instance.new("BillboardGui")
 	worldMetersBillboard.Name = "PlayerSideMeters"
 	worldMetersBillboard.Size = UDim2.new(0, 44, 0, 108)
-	worldMetersBillboard.StudsOffset = Vector3.new(2.20, 0.55, 0) -- Camera-aligned beside player's right side
+	worldMetersBillboard.StudsOffset = Vector3.new(2.20, 0.55, 0)
 	worldMetersBillboard.AlwaysOnTop = true
 	worldMetersBillboard.LightInfluence = 0
 	worldMetersBillboard.MaxDistance = 70
@@ -573,8 +575,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 
 	local worldMeters = buildVerticalMeterPair(worldMetersBillboard)
 
-	-- Compact screen-space mirror used ONLY in First-Person view so players can
-	-- still read their vertical Stamina & Shot Power bars while zoomed inside head
 	local fpMetersHolder = Instance.new("Frame")
 	fpMetersHolder.Name = "FirstPersonSideMeters"
 	fpMetersHolder.AnchorPoint = Vector2.new(0, 0.5)
@@ -608,7 +608,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	stripLayout.Padding = UDim.new(0, 8)
 	stripLayout.Parent = meterCluster
 
-	-- Curve badge is hidden when OFF; only pops in when Left or Right curve is active
 	local curveBadge = Instance.new("TextLabel")
 	curveBadge.Name = "CurveBadge"
 	curveBadge.Size = UDim2.new(0, 106, 0, 24)
@@ -832,6 +831,21 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.ChargeRatio = 0.0
 	self.PowerShotActive = false
 
+	-- Teammate Shot Arc live telemetry relay state
+	self.ShotArcRemote = nil :: RemoteEvent?
+	self.WasPublishingArc = false
+	self.LastArcSendTime = 0
+
+	task.spawn(function()
+		local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 12)
+		if remotesFolder then
+			local re = remotesFolder:WaitForChild("ShotArcSync", 12)
+			if re and re:IsA("RemoteEvent") then
+				self.ShotArcRemote = re
+			end
+		end
+	end)
+
 	toggleBtn.MouseButton1Click:Connect(function()
 		self:toggleHelp()
 	end)
@@ -854,6 +868,90 @@ function HUDController:_shouldHideMatchHUD(): boolean
 	return workspace:GetAttribute("ReplayPlaying") == true or workspace:GetAttribute("MatchFrozen") == true
 end
 
+function HUDController:_publishTeammateShotArc(
+	active: boolean,
+	chargeRatio: number,
+	curveActive: boolean,
+	powerActive: boolean,
+	hasBall: boolean,
+	now: number
+)
+	local remote = self.ShotArcRemote
+	if not remote then
+		local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+		local found = if remotesFolder then remotesFolder:FindFirstChild("ShotArcSync") else nil
+		if found and found:IsA("RemoteEvent") then
+			remote = found
+			self.ShotArcRemote = found
+		else
+			return
+		end
+	end
+
+	if not active then
+		if self.WasPublishingArc then
+			self.WasPublishingArc = false
+			remote:FireServer({ active = false })
+		end
+		return
+	end
+
+	-- Stream at ~20Hz while charging (instant on first frame of charge)
+	if self.WasPublishingArc and (now - self.LastArcSendTime) < 0.05 then
+		return
+	end
+
+	local char = if self.Player then self.Player.Character else nil
+	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+	local cam = Workspace.CurrentCamera
+	if not root or not cam then
+		if self.WasPublishingArc then
+			self.WasPublishingArc = false
+			remote:FireServer({ active = false })
+		end
+		return
+	end
+
+	local aimDir = cam.CFrame.LookVector
+	if aimDir.Magnitude < 0.001 then
+		aimDir = root.CFrame.LookVector
+	else
+		aimDir = aimDir.Unit
+	end
+
+	local curveSign = 0
+	if curveActive then
+		if self.CurveMode == "Left" then
+			curveSign = -1
+		elseif self.CurveMode == "Right" then
+			curveSign = 1
+		end
+	end
+
+	local origin: Vector3
+	if hasBall then
+		origin = ShotPhysics.computeLaunchOrigin(root.Position, aimDir)
+	else
+		local ball = Workspace:FindFirstChild("Football") :: BasePart?
+		origin = if ball then ball.Position else ShotPhysics.computeLaunchOrigin(root.Position, aimDir)
+	end
+
+	local rootVel = root.AssemblyLinearVelocity
+	local flatSpeed = Vector3.new(rootVel.X, 0, rootVel.Z).Magnitude
+
+	self.WasPublishingArc = true
+	self.LastArcSendTime = now
+	remote:FireServer({
+		active = true,
+		origin = origin,
+		aimDir = aimDir,
+		charge = chargeRatio,
+		curveSign = curveSign,
+		isPower = powerActive,
+		speed = flatSpeed,
+	})
+end
+
 function HUDController:_applyVerticalMeterVisuals(set: VerticalMeterSet, showStam: boolean, showPower: boolean, now: number)
 	set.StamGroup.Visible = showStam
 	if showStam then
@@ -863,7 +961,6 @@ function HUDController:_applyVerticalMeterVisuals(set: VerticalMeterSet, showSta
 			elseif s <= 0.40 then THEME.StaminaLow
 			else THEME.Stamina
 
-		-- Fade gently out when full for >0.65s (stays crisp whenever draining/charging)
 		local fadeAlpha = 1.0
 		if s >= 0.995 and not self.StaminaExhausted then
 			local fullAge = now - self.StaminaFullSince
@@ -902,7 +999,6 @@ function HUDController:_applyVerticalMeterVisuals(set: VerticalMeterSet, showSta
 			pCol = THEME.ChargeHigh
 		end
 
-		-- If stamina bar is hidden, slide Power bar cleanly into the inner slot beside the player
 		set.PowerGroup.Position = if set.StamGroup.Visible then UDim2.new(0, 20, 0, 0) else UDim2.new(0, 0, 0, 0)
 		set.PowerFill.Size = UDim2.new(1, 0, c, 0)
 		set.PowerFill.BackgroundColor3 = pCol
@@ -939,7 +1035,6 @@ function HUDController:_syncHoveringMeters(character: Model?, now: number)
 		return
 	end
 
-	-- Detect First-Person view from camera proximity to player root
 	local cam = Workspace.CurrentCamera
 	local isFirstPerson = false
 	if cam then
@@ -1009,6 +1104,7 @@ function HUDController:_syncVisibility()
 		self.PokeCooldownPill.Visible = false
 		self.WorldMetersBillboard.Enabled = false
 		self.FirstPersonMetersHolder.Visible = false
+		self:_publishTeammateShotArc(false, 0, false, false, false, os.clock())
 		if inLobby or workspace:GetAttribute("ReplayPlaying") == true then
 			self.BannerFrame.Visible = false
 		end
@@ -1071,7 +1167,6 @@ function HUDController:updateCurveMode(mode: string)
 		self.CurveStroke.Color = P.Cyan
 		self.CurveBadge.Visible = true
 	else
-		-- Completely hide the curve pill when Curve is Off
 		self.CurveBadge.Visible = false
 	end
 end
@@ -1083,7 +1178,7 @@ function HUDController:updateMeters(
 	curveActive: boolean,
 	powerActive: boolean,
 	aerialOption: string?,
-	_hasBall: boolean,
+	hasBall: boolean,
 	powerCooldownRemain: number?,
 	slideCooldownRemain: number?,
 	pokeCooldownRemain: number?
@@ -1110,8 +1205,12 @@ function HUDController:updateMeters(
 		self.PokeCooldownPill.Visible = false
 		self.WorldMetersBillboard.Enabled = false
 		self.FirstPersonMetersHolder.Visible = false
+		self:_publishTeammateShotArc(false, 0, false, false, false, now)
 		return
 	end
+
+	local celebActive = workspace:GetAttribute("GoalCelebrationActive") == true
+	self:_publishTeammateShotArc(c > 0.01 and not celebActive, c, curveActive, powerActive, hasBall == true, now)
 
 	self.MeterCluster.Visible = true
 	self.CurveBadge.Visible = curveActive and (self.CurveMode == "Left" or self.CurveMode == "Right")
