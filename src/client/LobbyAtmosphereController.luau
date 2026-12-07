@@ -1,8 +1,8 @@
 --!strict
 -- Lobby Atmosphere Controller (Client):
 -- Drives smooth hovering float and a crisp, heroic athletic display pose on all
--- 3D bundle Showpiece mannequins so their full outfit and boots/shoes stay
--- cleanly visible above each pedestal (without ground-IK leg folding).
+-- 3D bundle Showpiece mannequins (including articulated wrists & level ankles)
+-- so their full outfit and sculpted cleats stay cleanly visible above each pedestal.
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -26,12 +26,16 @@ local JOINT_NAMES = {
 	"Neck",
 	"LeftShoulder",
 	"LeftElbow",
+	"LeftWrist",
 	"RightShoulder",
 	"RightElbow",
+	"RightWrist",
 	"LeftHip",
 	"LeftKnee",
+	"LeftAnkle",
 	"RightHip",
 	"RightKnee",
+	"RightAnkle",
 }
 
 function LobbyAtmosphereController.new()
@@ -137,19 +141,23 @@ function LobbyAtmosphereController:update(_dt: number)
 		-- Smooth vertical hover cleanly above the pedestal stage
 		entry.Root.CFrame = entry.BaseCF + Vector3.new(0, bobY, 0)
 
-		-- Clean heroic upright pose with extended legs so boots & socks stay 100% visible
+		-- Clean heroic upright pose with extended legs & level cleats so boots read crisply
 		local poseRot: { [string]: CFrame } = {
 			RootJoint = CFrame.Angles(math.rad(-2 + breathe * 1.2), math.rad(gentleSway * 5), 0),
 			Waist = CFrame.Angles(math.rad(3 + breathe * 1.5), math.rad(-gentleSway * 3), 0),
 			Neck = CFrame.Angles(math.rad(-2 - breathe * 1.0), math.rad(gentleSway * 4), 0),
 			LeftShoulder = CFrame.Angles(math.rad(4 + breathe * 2), 0, math.rad(-14 - breathe * 1.5)),
 			LeftElbow = CFrame.Angles(math.rad(16), 0, 0),
+			LeftWrist = CFrame.Angles(math.rad(4), 0, radSafe(4)),
 			RightShoulder = CFrame.Angles(math.rad(4 + breathe * 2), 0, math.rad(14 + breathe * 1.5)),
 			RightElbow = CFrame.Angles(math.rad(16), 0, 0),
+			RightWrist = CFrame.Angles(math.rad(4), 0, radSafe(-4)),
 			LeftHip = CFrame.Angles(math.rad(4), 0, math.rad(-7)),
 			LeftKnee = CFrame.Angles(math.rad(-5), 0, 0),
+			LeftAnkle = CFrame.Angles(math.rad(3), math.rad(6), math.rad(7)),
 			RightHip = CFrame.Angles(math.rad(-3), 0, math.rad(7)),
 			RightKnee = CFrame.Angles(math.rad(-5), 0, 0),
+			RightAnkle = CFrame.Angles(math.rad(10), math.rad(-6), math.rad(-7)),
 		}
 
 		for _, jName in JOINT_NAMES do
