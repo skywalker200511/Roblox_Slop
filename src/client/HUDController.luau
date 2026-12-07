@@ -1,12 +1,10 @@
 --!strict
--- Client 2D HUD, Sharp Broadcast Scorebug, Hovering Vertical Player Meters & Controls Guide:
--- - Clean, sharp TV-broadcast Scoreboard & FIFA 90-minute Clock module (00:00 -> 45:00 -> 90:00)
---   with crisp geometric edges, vibrant Red/Blue team blades, elevated tabular score readout,
---   and smooth live ticking from workspace clock attributes
--- - Compact top-right chunky "EXIT TO LOBBY" button during active match play
+-- Client 2D HUD, Hovering Vertical Player Meters & Controls Guide:
+-- - Crisp, razor-sharp FIFA/Broadcast-style Scoreboard & Time Card
+--   (RED [score] - [score] BLUE | 1ST/2ND + smooth 60 FPS accelerated 90-min clock)
+-- - Compact top-right "EXIT TO LOBBY" button during active match play
 -- - Compact right-side Live Player Rating + Goals & Assists card (click or press TAB for full FIFA Match Stats)
 -- - Hovering vertical world-space Stamina & Shot Power bars floating cleanly beside the player
---   (camera-aligned; Stamina auto-fades when full; Power bar appears only while charging)
 -- - Streams live shot-charge telemetry to ShotArcSync so teammates see your shot/pass arc in real time
 -- - Clean bottom-center pill strip: Curve badge ONLY shown when Left/Right curve is active (no CURVE: OFF),
 --   Power Shot status/cooldown pill, Slide Tackle / Poke cooldown pills, and Volley/Bicycle aerial badge
@@ -52,13 +50,6 @@ local THEME = {
 	ExitLobbyBg = Color3.fromRGB(224, 64, 114),
 	ExitLobbyBgDark = Color3.fromRGB(164, 38, 86),
 	ExitLobbyStroke = Color3.fromRGB(255, 186, 212),
-	-- Sharp broadcast scorebug palette
-	BugBase = Color3.fromRGB(14, 18, 28),
-	BugScoreBox = Color3.fromRGB(24, 30, 44),
-	BugTimeBase = Color3.fromRGB(18, 24, 36),
-	BugBorder = Color3.fromRGB(62, 76, 102),
-	BugDivider = Color3.fromRGB(78, 94, 124),
-	BugHighlight = Color3.fromRGB(255, 255, 255),
 }
 
 type VerticalMeterSet = {
@@ -85,10 +76,33 @@ local function getRatingColor(rating: number): Color3
 	return P.Orange
 end
 
+-- Computes exact smooth FIFA clock text from server-replicated base + speed attributes
+local function evaluateLiveClockText(): (string, boolean)
+	local baseSec = Workspace:GetAttribute("MatchClockBaseSeconds")
+	local baseTime = Workspace:GetAttribute("MatchClockBaseTime")
+	local speed = Workspace:GetAttribute("MatchClockSpeed")
+	local maxSec = Workspace:GetAttribute("MatchClockMaxSeconds")
+
+	if typeof(baseSec) == "number" and typeof(baseTime) == "number" and typeof(speed) == "number" then
+		local dt = math.max(0, Workspace:GetServerTimeNow() - baseTime)
+		local cap = if typeof(maxSec) == "number" then maxSec else 5400
+		local cur = math.clamp(baseSec + dt * speed, 0, cap)
+		local whole = math.floor(cur)
+		local m = math.floor(whole / 60)
+		local s = whole % 60
+		return string.format("%02d:%02d", m, s), speed > 0.1
+	end
+
+	local fallback = Workspace:GetAttribute("MatchClockText")
+	if typeof(fallback) == "string" and fallback ~= "" then
+		return fallback, false
+	end
+	return "00:00", false
+end
+
 -- Builds a sleek vertical Stamina + Shot Power bar pair (used for both the 3D
 -- hovering BillboardGui beside the player and the compact 1st-person fallback).
 local function buildVerticalMeterPair(parent: Instance): VerticalMeterSet
-	-- 1. Slim Vertical Stamina Bar (left)
 	local stamGroup = Instance.new("Frame")
 	stamGroup.Name = "StaminaBarGroup"
 	stamGroup.Size = UDim2.new(0, 18, 0, 108)
@@ -150,7 +164,6 @@ local function buildVerticalMeterPair(parent: Instance): VerticalMeterSet
 	stamTag.Parent = stamGroup
 	UIStyle.addTextOutline(stamTag, P.InkDark, 1.3)
 
-	-- 2. Vertical Shot Power Charge Bar (right)
 	local powerGroup = Instance.new("Frame")
 	powerGroup.Name = "PowerBarGroup"
 	powerGroup.Size = UDim2.new(0, 22, 0, 108)
@@ -247,230 +260,231 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	gui.Parent = playerGui
 
 	-- =========================================================================
-	-- 1. SHARP TV-BROADCAST SCOREBOARD & FIFA 90-MIN CLOCK MODULE
+	-- 1. SHARP, CLEAN BROADCAST SCOREBOARD & ATTACHED FIFA TIME CARD
+	--    (Two docked crisp geometric modules: Score Bug + Live Time Card)
 	-- =========================================================================
 	local scoreFrame = Instance.new("Frame")
 	scoreFrame.Name = "Scoreboard"
 	scoreFrame.AnchorPoint = Vector2.new(0.5, 0)
-	scoreFrame.Size = UDim2.new(0, 396, 0, 44)
-	scoreFrame.Position = UDim2.new(0.5, 0, 0, 14)
+	scoreFrame.Size = UDim2.new(0, 396, 0, 42)
+	scoreFrame.Position = UDim2.new(0.5, 0, 0, 12)
 	scoreFrame.BackgroundTransparency = 1
 	scoreFrame.BorderSizePixel = 0
 	scoreFrame.ZIndex = 4
 	scoreFrame.Parent = gui
 
-	-- 1A. Main Score Module (Sharp 4px corners, sleek carbon-slate, vivid team blades)
-	local scoreBar = Instance.new("Frame")
-	scoreBar.Name = "ScoreModule"
-	scoreBar.Size = UDim2.new(0, 264, 0, 42)
-	scoreBar.Position = UDim2.new(0, 0, 0, 0)
-	scoreBar.BackgroundColor3 = THEME.BugBase
-	scoreBar.BackgroundTransparency = 0.04
-	scoreBar.BorderSizePixel = 0
-	scoreBar.ClipsDescendants = true
-	scoreBar.ZIndex = 5
-	scoreBar.Parent = scoreFrame
-	UIStyle.addCorner(scoreBar, 4)
-	UIStyle.addGradient(scoreBar, Color3.fromRGB(22, 28, 42), Color3.fromRGB(12, 15, 24), 90)
-	UIStyle.addBorder(scoreBar, THEME.BugBorder, 1.3, 0.15)
+	-- Subtle crisp drop shadow underneath the combined broadcast bar
+	local scoreDrop = Instance.new("Frame")
+	scoreDrop.Name = "BroadcastShadow"
+	scoreDrop.Size = UDim2.new(1, 0, 1, 0)
+	scoreDrop.Position = UDim2.new(0, 0, 0, 3)
+	scoreDrop.BackgroundColor3 = Color3.fromRGB(4, 6, 12)
+	scoreDrop.BackgroundTransparency = 0.55
+	scoreDrop.BorderSizePixel = 0
+	scoreDrop.ZIndex = 3
+	scoreDrop.Parent = scoreFrame
+	UIStyle.addCorner(scoreDrop, 4)
 
-	-- Crisp subtle drop-shadow bar underneath score module
-	local scoreShadow = Instance.new("Frame")
-	scoreShadow.Name = "DropShadow"
-	scoreShadow.Size = UDim2.new(0, 264, 0, 4)
-	scoreShadow.Position = UDim2.new(0, 0, 0, 41)
-	scoreShadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-	scoreShadow.BackgroundTransparency = 0.55
-	scoreShadow.BorderSizePixel = 0
-	scoreShadow.ZIndex = 4
-	scoreShadow.Parent = scoreFrame
-	UIStyle.addCorner(scoreShadow, 2)
+	-- MODULE A: Left Score Bug (266px wide) -> [RED | 0 - 0 | BLUE]
+	local scoreBug = Instance.new("Frame")
+	scoreBug.Name = "ScoreBug"
+	scoreBug.Size = UDim2.new(0, 266, 1, 0)
+	scoreBug.Position = UDim2.new(0, 0, 0, 0)
+	scoreBug.BackgroundColor3 = Color3.fromRGB(13, 16, 24)
+	scoreBug.BackgroundTransparency = 0.04
+	scoreBug.BorderSizePixel = 0
+	scoreBug.ClipsDescendants = true
+	scoreBug.ZIndex = 5
+	scoreBug.Parent = scoreFrame
+	UIStyle.addCorner(scoreBug, 4)
+	UIStyle.addGradient(scoreBug, Color3.fromRGB(20, 24, 36), Color3.fromRGB(11, 14, 22), 90)
+	UIStyle.addBorder(scoreBug, Color3.fromRGB(68, 78, 102), 1.2, 0.15)
 
-	-- Subtle 1px top specular hairline across score bar
-	local scoreTopLine = Instance.new("Frame")
-	scoreTopLine.Size = UDim2.new(1, 0, 0, 1)
-	scoreTopLine.Position = UDim2.new(0, 0, 0, 0)
-	scoreTopLine.BackgroundColor3 = THEME.BugHighlight
-	scoreTopLine.BackgroundTransparency = 0.80
-	scoreTopLine.BorderSizePixel = 0
-	scoreTopLine.ZIndex = 8
-	scoreTopLine.Parent = scoreBar
+	-- Left vertical Red kit bar
+	local redStrip = Instance.new("Frame")
+	redStrip.Name = "RedStrip"
+	redStrip.Size = UDim2.new(0, 5, 1, 0)
+	redStrip.Position = UDim2.new(0, 0, 0, 0)
+	redStrip.BackgroundColor3 = Config.Lobby.RedColor
+	redStrip.BorderSizePixel = 0
+	redStrip.ZIndex = 7
+	redStrip.Parent = scoreBug
 
-	-- Left Crimson Blade + subtle inner team wash
-	local redBlade = Instance.new("Frame")
-	redBlade.Name = "RedBlade"
-	redBlade.Size = UDim2.new(0, 6, 1, 0)
-	redBlade.Position = UDim2.new(0, 0, 0, 0)
-	redBlade.BackgroundColor3 = Config.Lobby.RedColor
-	redBlade.BorderSizePixel = 0
-	redBlade.ZIndex = 7
-	redBlade.Parent = scoreBar
-
-	local redWash = Instance.new("Frame")
-	redWash.Size = UDim2.new(0, 68, 1, 0)
-	redWash.Position = UDim2.new(0, 6, 0, 0)
-	redWash.BackgroundColor3 = Config.Lobby.RedColor
-	redWash.BackgroundTransparency = 0.86
-	redWash.BorderSizePixel = 0
-	redWash.ZIndex = 6
-	redWash.Parent = scoreBar
+	-- Subtle Red team plate
+	local redPlate = Instance.new("Frame")
+	redPlate.Name = "RedPlate"
+	redPlate.Size = UDim2.new(0, 82, 1, 0)
+	redPlate.Position = UDim2.new(0, 5, 0, 0)
+	redPlate.BackgroundColor3 = Color3.fromRGB(44, 18, 24)
+	redPlate.BackgroundTransparency = 0.25
+	redPlate.BorderSizePixel = 0
+	redPlate.ZIndex = 6
+	redPlate.Parent = scoreBug
+	UIStyle.addGradient(redPlate, Color3.fromRGB(64, 22, 30), Color3.fromRGB(24, 14, 22), 0)
 
 	local redBadge = Instance.new("TextLabel")
-	redBadge.Name = "RedTag"
-	redBadge.Size = UDim2.new(0, 66, 1, 0)
-	redBadge.Position = UDim2.new(0, 7, 0, 0)
+	redBadge.Name = "RedBadge"
+	redBadge.Size = UDim2.new(1, -8, 1, 0)
+	redBadge.Position = UDim2.new(0, 8, 0, 0)
 	redBadge.BackgroundTransparency = 1
 	redBadge.Font = Enum.Font.GothamBlack
 	redBadge.Text = "RED"
-	redBadge.TextColor3 = Color3.fromRGB(246, 250, 255)
-	redBadge.TextSize = 14
+	redBadge.TextColor3 = Color3.fromRGB(248, 250, 255)
+	redBadge.TextSize = 15
+	redBadge.TextXAlignment = Enum.TextXAlignment.Left
 	redBadge.ZIndex = 7
-	redBadge.Parent = scoreBar
+	redBadge.Parent = redPlate
 
-	-- Center Elevated Score Readout Box
-	local scoreCenter = Instance.new("Frame")
-	scoreCenter.Name = "ScoreCenter"
-	scoreCenter.AnchorPoint = Vector2.new(0.5, 0.5)
-	scoreCenter.Size = UDim2.new(0, 112, 0, 34)
-	scoreCenter.Position = UDim2.new(0.5, 0, 0.5, 0)
-	scoreCenter.BackgroundColor3 = THEME.BugScoreBox
-	scoreCenter.BorderSizePixel = 0
-	scoreCenter.ZIndex = 7
-	scoreCenter.Parent = scoreBar
-	UIStyle.addCorner(scoreCenter, 3)
-	UIStyle.addBorder(scoreCenter, Color3.fromRGB(54, 68, 94), 1.0, 0.25)
+	-- Center high-contrast Score Well (92px wide: [0  -  0])
+	local scoreWell = Instance.new("Frame")
+	scoreWell.Name = "ScoreWell"
+	scoreWell.Size = UDim2.new(0, 92, 1, 0)
+	scoreWell.Position = UDim2.new(0, 87, 0, 0)
+	scoreWell.BackgroundColor3 = Color3.fromRGB(8, 10, 16)
+	scoreWell.BorderSizePixel = 0
+	scoreWell.ZIndex = 6
+	scoreWell.Parent = scoreBug
+
+	-- Razor-thin side dividers around the score well
+	for _, xOff in { 0, 91 } do
+		local sep = Instance.new("Frame")
+		sep.Size = UDim2.new(0, 1, 1, 0)
+		sep.Position = UDim2.new(0, xOff, 0, 0)
+		sep.BackgroundColor3 = Color3.fromRGB(54, 64, 86)
+		sep.BackgroundTransparency = 0.35
+		sep.BorderSizePixel = 0
+		sep.ZIndex = 7
+		sep.Parent = scoreWell
+	end
 
 	local redScoreLbl = Instance.new("TextLabel")
 	redScoreLbl.Name = "RedScore"
-	redScoreLbl.Size = UDim2.new(0, 48, 1, 0)
+	redScoreLbl.Size = UDim2.new(0, 38, 1, 0)
 	redScoreLbl.Position = UDim2.new(0, 4, 0, 0)
 	redScoreLbl.BackgroundTransparency = 1
 	redScoreLbl.Font = Enum.Font.GothamBlack
 	redScoreLbl.Text = "0"
 	redScoreLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-	redScoreLbl.TextSize = 23
-	redScoreLbl.ZIndex = 8
-	redScoreLbl.Parent = scoreCenter
+	redScoreLbl.TextSize = 24
+	redScoreLbl.ZIndex = 7
+	redScoreLbl.Parent = scoreWell
 
-	local scoreDash = Instance.new("Frame")
-	scoreDash.AnchorPoint = Vector2.new(0.5, 0.5)
-	scoreDash.Size = UDim2.new(0, 2, 0, 18)
-	scoreDash.Position = UDim2.fromScale(0.5, 0.5)
-	scoreDash.BackgroundColor3 = THEME.BugDivider
-	scoreDash.BorderSizePixel = 0
-	scoreDash.ZIndex = 8
-	scoreDash.Parent = scoreCenter
+	local dashLbl = Instance.new("TextLabel")
+	dashLbl.Size = UDim2.new(0, 12, 1, 0)
+	dashLbl.Position = UDim2.new(0.5, -6, 0, -1)
+	dashLbl.BackgroundTransparency = 1
+	dashLbl.Font = Enum.Font.GothamBold
+	dashLbl.Text = "–"
+	dashLbl.TextColor3 = Color3.fromRGB(116, 128, 156)
+	dashLbl.TextSize = 18
+	dashLbl.ZIndex = 7
+	dashLbl.Parent = scoreWell
 
 	local blueScoreLbl = Instance.new("TextLabel")
 	blueScoreLbl.Name = "BlueScore"
-	blueScoreLbl.Size = UDim2.new(0, 48, 1, 0)
-	blueScoreLbl.Position = UDim2.new(1, -52, 0, 0)
+	blueScoreLbl.Size = UDim2.new(0, 38, 1, 0)
+	blueScoreLbl.Position = UDim2.new(1, -42, 0, 0)
 	blueScoreLbl.BackgroundTransparency = 1
 	blueScoreLbl.Font = Enum.Font.GothamBlack
 	blueScoreLbl.Text = "0"
 	blueScoreLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-	blueScoreLbl.TextSize = 23
-	blueScoreLbl.ZIndex = 8
-	blueScoreLbl.Parent = scoreCenter
+	blueScoreLbl.TextSize = 24
+	blueScoreLbl.ZIndex = 7
+	blueScoreLbl.Parent = scoreWell
 
-	-- Right Royal-Blue Blade + subtle inner team wash
-	local blueBlade = Instance.new("Frame")
-	blueBlade.Name = "BlueBlade"
-	blueBlade.Size = UDim2.new(0, 6, 1, 0)
-	blueBlade.Position = UDim2.new(1, -6, 0, 0)
-	blueBlade.BackgroundColor3 = Config.Lobby.BlueColor
-	blueBlade.BorderSizePixel = 0
-	blueBlade.ZIndex = 7
-	blueBlade.Parent = scoreBar
-
-	local blueWash = Instance.new("Frame")
-	blueWash.Size = UDim2.new(0, 68, 1, 0)
-	blueWash.Position = UDim2.new(1, -74, 0, 0)
-	blueWash.BackgroundColor3 = Config.Lobby.BlueColor
-	blueWash.BackgroundTransparency = 0.86
-	blueWash.BorderSizePixel = 0
-	blueWash.ZIndex = 6
-	blueWash.Parent = scoreBar
+	-- Subtle Blue team plate
+	local bluePlate = Instance.new("Frame")
+	bluePlate.Name = "BluePlate"
+	bluePlate.Size = UDim2.new(0, 82, 1, 0)
+	bluePlate.Position = UDim2.new(0, 179, 0, 0)
+	bluePlate.BackgroundColor3 = Color3.fromRGB(16, 28, 52)
+	bluePlate.BackgroundTransparency = 0.25
+	bluePlate.BorderSizePixel = 0
+	bluePlate.ZIndex = 6
+	bluePlate.Parent = scoreBug
+	UIStyle.addGradient(bluePlate, Color3.fromRGB(20, 26, 42), Color3.fromRGB(22, 48, 92), 0)
 
 	local blueBadge = Instance.new("TextLabel")
-	blueBadge.Name = "BlueTag"
-	blueBadge.Size = UDim2.new(0, 66, 1, 0)
-	blueBadge.Position = UDim2.new(1, -73, 0, 0)
+	blueBadge.Name = "BlueBadge"
+	blueBadge.Size = UDim2.new(1, -8, 1, 0)
+	blueBadge.Position = UDim2.new(0, 0, 0, 0)
 	blueBadge.BackgroundTransparency = 1
 	blueBadge.Font = Enum.Font.GothamBlack
 	blueBadge.Text = "BLUE"
-	blueBadge.TextColor3 = Color3.fromRGB(246, 250, 255)
-	blueBadge.TextSize = 14
+	blueBadge.TextColor3 = Color3.fromRGB(248, 250, 255)
+	blueBadge.TextSize = 15
+	blueBadge.TextXAlignment = Enum.TextXAlignment.Right
 	blueBadge.ZIndex = 7
-	blueBadge.Parent = scoreBar
+	blueBadge.Parent = bluePlate
 
-	-- 1B. Paired Sharp Time Card (Half Tag + Live FIFA 00:00 -> 90:00 Clock)
+	-- Right vertical Blue kit bar
+	local blueStrip = Instance.new("Frame")
+	blueStrip.Name = "BlueStrip"
+	blueStrip.Size = UDim2.new(0, 5, 1, 0)
+	blueStrip.Position = UDim2.new(1, -5, 0, 0)
+	blueStrip.BackgroundColor3 = Config.Lobby.BlueColor
+	blueStrip.BorderSizePixel = 0
+	blueStrip.ZIndex = 7
+	blueStrip.Parent = scoreBug
+
+	-- MODULE B: Sharp Attached Time Card (126px wide, 4px crisp gap) -> [● 1ST | 23:45]
 	local timeCard = Instance.new("Frame")
-	timeCard.Name = "TimeModule"
-	timeCard.Size = UDim2.new(0, 126, 0, 42)
+	timeCard.Name = "TimeCard"
+	timeCard.Size = UDim2.new(0, 126, 1, 0)
 	timeCard.Position = UDim2.new(0, 270, 0, 0)
-	timeCard.BackgroundColor3 = THEME.BugTimeBase
+	timeCard.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
 	timeCard.BackgroundTransparency = 0.04
 	timeCard.BorderSizePixel = 0
 	timeCard.ClipsDescendants = true
 	timeCard.ZIndex = 5
 	timeCard.Parent = scoreFrame
 	UIStyle.addCorner(timeCard, 4)
-	UIStyle.addGradient(timeCard, Color3.fromRGB(24, 32, 48), Color3.fromRGB(13, 18, 28), 90)
-	UIStyle.addBorder(timeCard, THEME.BugBorder, 1.3, 0.15)
+	UIStyle.addGradient(timeCard, Color3.fromRGB(24, 30, 44), Color3.fromRGB(13, 16, 26), 90)
+	UIStyle.addBorder(timeCard, Color3.fromRGB(68, 78, 102), 1.2, 0.15)
 
-	local timeShadow = Instance.new("Frame")
-	timeShadow.Name = "TimeDropShadow"
-	timeShadow.Size = UDim2.new(0, 126, 0, 4)
-	timeShadow.Position = UDim2.new(0, 270, 0, 41)
-	timeShadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-	timeShadow.BackgroundTransparency = 0.55
-	timeShadow.BorderSizePixel = 0
-	timeShadow.ZIndex = 4
-	timeShadow.Parent = scoreFrame
-	UIStyle.addCorner(timeShadow, 2)
-
-	-- Sharp 2px broadcast accent top stripe on the Time Card
+	-- Crisp 2px top status bar on the Time Card (lime when live, amber on HT/FT, slate on WAIT)
 	local timeAccentBar = Instance.new("Frame")
-	timeAccentBar.Name = "AccentStripe"
+	timeAccentBar.Name = "TimeAccentBar"
 	timeAccentBar.Size = UDim2.new(1, 0, 0, 2)
 	timeAccentBar.Position = UDim2.new(0, 0, 0, 0)
-	timeAccentBar.BackgroundColor3 = P.Gold
+	timeAccentBar.BackgroundColor3 = Color3.fromRGB(78, 228, 126)
 	timeAccentBar.BorderSizePixel = 0
-	timeAccentBar.ZIndex = 8
+	timeAccentBar.ZIndex = 7
 	timeAccentBar.Parent = timeCard
+
+	local liveDot = Instance.new("Frame")
+	liveDot.Name = "LiveDot"
+	liveDot.AnchorPoint = Vector2.new(0.5, 0.5)
+	liveDot.Size = UDim2.new(0, 6, 0, 6)
+	liveDot.Position = UDim2.new(0, 12, 0.5, 1)
+	liveDot.BackgroundColor3 = Color3.fromRGB(78, 228, 126)
+	liveDot.BorderSizePixel = 0
+	liveDot.ZIndex = 7
+	liveDot.Parent = timeCard
+	UIStyle.addCorner(liveDot, 3)
 
 	local halfBadge = Instance.new("TextLabel")
 	halfBadge.Name = "HalfBadge"
-	halfBadge.Size = UDim2.new(0, 42, 1, -2)
-	halfBadge.Position = UDim2.new(0, 2, 0, 2)
-	halfBadge.BackgroundColor3 = Color3.fromRGB(28, 36, 54)
-	halfBadge.BackgroundTransparency = 0.35
+	halfBadge.Size = UDim2.new(0, 34, 0, 20)
+	halfBadge.Position = UDim2.new(0, 20, 0.5, -9)
+	halfBadge.BackgroundColor3 = Color3.fromRGB(28, 34, 52)
 	halfBadge.BorderSizePixel = 0
 	halfBadge.Font = Enum.Font.GothamBlack
 	halfBadge.Text = "1ST"
-	halfBadge.TextColor3 = P.Gold
+	halfBadge.TextColor3 = Color3.fromRGB(214, 224, 242)
 	halfBadge.TextSize = 11
 	halfBadge.ZIndex = 7
 	halfBadge.Parent = timeCard
-
-	local timeDivider = Instance.new("Frame")
-	timeDivider.Size = UDim2.new(0, 1, 0, 24)
-	timeDivider.Position = UDim2.new(0, 45, 0.5, -11)
-	timeDivider.BackgroundColor3 = THEME.BugDivider
-	timeDivider.BackgroundTransparency = 0.25
-	timeDivider.BorderSizePixel = 0
-	timeDivider.ZIndex = 7
-	timeDivider.Parent = timeCard
+	UIStyle.addCorner(halfBadge, 3)
 
 	local timerText = Instance.new("TextLabel")
 	timerText.Name = "TimerText"
-	timerText.Size = UDim2.new(0, 76, 1, -2)
-	timerText.Position = UDim2.new(0, 48, 0, 2)
+	timerText.Size = UDim2.new(0, 66, 1, -2)
+	timerText.Position = UDim2.new(1, -68, 0, 2)
 	timerText.BackgroundTransparency = 1
 	timerText.Font = Enum.Font.GothamBlack
 	timerText.Text = "00:00"
-	timerText.TextColor3 = Color3.fromRGB(246, 250, 255)
+	timerText.TextColor3 = Color3.fromRGB(252, 254, 255)
 	timerText.TextSize = 18
 	timerText.TextXAlignment = Enum.TextXAlignment.Center
 	timerText.ZIndex = 7
@@ -638,7 +652,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	local bannerFrame = Instance.new("Frame")
 	bannerFrame.Name = "Banner"
 	bannerFrame.Size = UDim2.new(0, 360, 0, 56)
-	bannerFrame.Position = UDim2.new(0.5, -180, 0, 68)
+	bannerFrame.Position = UDim2.new(0.5, -180, 0, 66)
 	bannerFrame.BackgroundColor3 = Color3.fromRGB(48, 22, 82)
 	bannerFrame.BackgroundTransparency = 0.04
 	bannerFrame.BorderSizePixel = 0
@@ -896,8 +910,9 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.RedScoreLabel = redScoreLbl
 	self.BlueScoreLabel = blueScoreLbl
 	self.HalfBadge = halfBadge
-	self.TimeAccentBar = timeAccentBar
 	self.TimerText = timerText
+	self.TimeAccentBar = timeAccentBar
+	self.LiveDot = liveDot
 	self.ExitButton = exitBtn
 	self.RatingCard = ratingCard
 	self.RatingCardStroke = ratingCardStroke
@@ -977,24 +992,37 @@ function HUDController:_shouldHideMatchHUD(): boolean
 	return workspace:GetAttribute("ReplayPlaying") == true or workspace:GetAttribute("MatchFrozen") == true
 end
 
-function HUDController:_syncLiveClock()
-	local liveClock = Workspace:GetAttribute("MatchClockText")
-	if typeof(liveClock) == "string" and liveClock ~= "" then
-		self.TimerText.Text = liveClock
+function HUDController:_syncBroadcastClock(now: number)
+	if not self.ScoreFrame.Visible then
+		return
 	end
-	local liveHalf = Workspace:GetAttribute("MatchHalfLabel")
-	if typeof(liveHalf) == "string" and liveHalf ~= "" then
-		self.HalfBadge.Text = liveHalf
-		if liveHalf == "2ND" then
-			self.TimeAccentBar.BackgroundColor3 = P.Cyan
-			self.HalfBadge.TextColor3 = P.Cyan
-		elseif liveHalf == "HT" or liveHalf == "FT" then
-			self.TimeAccentBar.BackgroundColor3 = P.Lime
-			self.HalfBadge.TextColor3 = P.Lime
-		else
-			self.TimeAccentBar.BackgroundColor3 = P.Gold
-			self.HalfBadge.TextColor3 = P.Gold
-		end
+
+	local clockStr, isLive = evaluateLiveClockText()
+	self.TimerText.Text = clockStr
+
+	local halfLabel = Workspace:GetAttribute("MatchHalfLabel")
+	if typeof(halfLabel) == "string" and halfLabel ~= "" then
+		self.HalfBadge.Text = halfLabel
+	end
+
+	if isLive then
+		local accent = Color3.fromRGB(78, 228, 126)
+		self.TimeAccentBar.BackgroundColor3 = accent
+		self.LiveDot.BackgroundColor3 = accent
+		self.LiveDot.BackgroundTransparency = if math.sin(now * 5.0) > -0.25 then 0 else 0.55
+		self.HalfBadge.TextColor3 = Color3.fromRGB(224, 234, 248)
+	elseif halfLabel == "HT" or halfLabel == "FT" then
+		local amber = Color3.fromRGB(244, 186, 56)
+		self.TimeAccentBar.BackgroundColor3 = amber
+		self.LiveDot.BackgroundColor3 = amber
+		self.LiveDot.BackgroundTransparency = 0
+		self.HalfBadge.TextColor3 = amber
+	else
+		local slate = Color3.fromRGB(116, 130, 160)
+		self.TimeAccentBar.BackgroundColor3 = slate
+		self.LiveDot.BackgroundColor3 = slate
+		self.LiveDot.BackgroundTransparency = 0.25
+		self.HalfBadge.TextColor3 = Color3.fromRGB(178, 190, 214)
 	end
 end
 
@@ -1239,7 +1267,6 @@ function HUDController:_syncVisibility()
 		end
 	else
 		self:_syncLiveRatingCard()
-		self:_syncLiveClock()
 	end
 end
 
@@ -1407,6 +1434,7 @@ end
 function HUDController:updateFrame(_ball: BasePart?, character: Model?)
 	self:_syncVisibility()
 	local now = os.clock()
+	self:_syncBroadcastClock(now)
 	self:_syncHoveringMeters(character or (if self.Player then self.Player.Character else nil), now)
 
 	if self.BannerFrame.Visible then

@@ -2,7 +2,7 @@
 -- Central tuning configuration for the Arcade Football sandbox.
 -- Includes pitch/stadium geometry, grey-textured circular domed dressing room
 -- lobby with vibrant Red & Blue team palette, 4-minute 2-half FIFA-clock match
--- (2:00 real-time halves running 00:00 -> 45:00 -> 90:00), post-goal celebration
+-- (2:00 halves running 00:00 -> 45:00 -> 90:00 at 22.5x), post-goal celebration
 -- focus window, skippable goal replay rules, calmer movement & dribbling,
 -- time-scaled ball physics, speed-scaled flick-ups, quick-tap knock-on push
 -- touches, loose-ball shot/volley pre-loading with W ball-homing, balanced
@@ -14,7 +14,7 @@ local Config = {
 
 	Pitch = {
 		Length = 380, -- Z runs from -190 (North/Away Goal) to +190 (South/Home Goal)
-		LengthYards = 120, -- Standard 120-yard pitch (380/120 ≈ 3.167 studs/yd: Pen spot = 12 yds, Box = 18 yds, Halfway = 60 yds)
+		LengthYards = 120, -- Standard 120-yard pitch (380/120 ≈ 3.167 studs/yd)
 		Width = 248, -- X runs from -124 to +124
 		ApronPadding = 42,
 		LineWidth = 1.1,
@@ -95,10 +95,10 @@ local Config = {
 		JumpVelocity = 19.0,
 		StandingJumpVelocity = 20.0,
 		JumpGravity = 58,
-		JumpCooldown = 0.38,
-		JumpHorizontalCarry = 0.50,
+		JumpCooldown = 0.42,
+		JumpHorizontalCarry = 0.56,
 		JumpMaxHorizontalSpeed = 9.8,
-		JumpStandingMaxAirSpeed = 4.2,
+		JumpStandingMaxAirSpeed = 4.0,
 		JumpAirControlAccel = 11,
 	},
 
@@ -341,13 +341,12 @@ local Config = {
 		MinDistributionDist = 28,
 	},
 
-	-- 4-minute playable match (2:00 real seconds per half = 22.5x FIFA clock:
-	-- 2.67 real seconds per match minute, counting 00:00 -> 45:00 -> 90:00),
-	-- 5s halftime stats/ratings screen, fulltime summary, post-goal celebration,
-	-- and skippable cinematic goal replays (75% vote threshold).
+	-- 4-minute real-time match (2:00 per half -> accelerated FIFA 90-min clock at 22.5x,
+	-- 2.67 real seconds per match minute: 00:00 -> 45:00 in 1ST, 45:00 -> 90:00 in 2ND),
+	-- 5s halftime stats/ratings screen, fulltime summary, and skippable goal replays
 	Match = {
-		HalfDuration = 120, -- 2:00 real-time per half (4:00 total match)
-		MatchHalfMinutes = 45, -- 45 FIFA match minutes per half (90 min full match, 2.67s/min)
+		HalfDuration = 120, -- 2:00 real seconds per half (4:00 full match)
+		HalfMatchMinutes = 45, -- 45 FIFA match minutes per half (90 mins total -> 2.67s/min, 22.5x speed)
 		HalftimeDuration = 5.0, -- 5s halftime stats & ratings break before swapping sides
 		FulltimeDuration = 15.0, -- Auto-starts next match after 15s (players can Go To Lobby anytime)
 		GoalResetDelay = 3.0,

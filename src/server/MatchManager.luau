@@ -1,16 +1,15 @@
 --!strict
--- Authoritative 4-minute Match State Machine with FIFA-Style 90-Minute Clock:
--- - 2:00 real-time per half (120s) mapped linearly to 45 FIFA match minutes
---   (2.67 real seconds per match minute / 22.5x speed):
---     Waiting    -> 00:00 (WAIT)
---     FirstHalf  -> 00:00 -> 45:00 (1ST)
---     Halftime   -> 45:00 (HT, 5s stats/ratings screen)
---     SecondHalf -> 45:00 -> 90:00 (2ND, swapped sides & GK teams)
---     Fulltime   -> 90:00 (FT, final stats/ratings + MVP + Coin payouts)
+-- Authoritative 4-minute Match State Machine (2:00 real-time halves running on
+-- an accelerated FIFA 90-minute clock: 2.67 real seconds per match minute = 22.5x,
+-- counting up 00:00 -> 45:00 in 1ST half and 45:00 -> 90:00 in 2ND half):
+-- - States: Waiting -> FirstHalf (2:00 / 00:00–45:00) -> Halftime (5s stats) ->
+--   SecondHalf (2:00 / 45:00–90:00, swapped sides & GKs) -> Fulltime (final stats + MVP)
+-- - Publishes smooth clock interpolation attributes (MatchClockBaseSeconds,
+--   MatchClockBaseTime, MatchClockSpeed, MatchClockMaxSeconds) so client scoreboards
+--   tick at 60 FPS with zero network spam
 -- - Tracks per-player Goals, Assists, Passes, Shots, Tackles, Interceptions,
---   Touches, Goal Events log (formatted in match minutes e.g. 23', 78' + shot
---   distance in yards), live 1.0–10.0 Player Ratings (replicated via Player
---   attributes for live HUD & TAB stats), and Coin payouts.
+--   Touches, Goal Events log (with FIFA minute stamps like 23' & shot yardage),
+--   live 1.0–10.0 Player Ratings, and Coin rewards.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -74,7 +73,8 @@ function MatchManager.new(
 	self.GoalLog = {} :: { GoalLogEntry }
 	self.PlayerStats = {} :: { [Player]: PlayerMatchStats }
 	self.LastOverlayBroadcast = 0
-	self.LastClockAttrTick = -1
+	self.LastClockSyncAt = 0
+	self.WasClockPaused = true
 
 	-- Live possession chain tracking for completed passes & interceptions
 	self.LastTouchPlayer = nil :: Player?
@@ -82,16 +82,46 @@ function MatchManager.new(
 
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", false)
-	workspace:SetAttribute("RedScore", 0)
-	workspace:SetAttribute("BlueScore", 0)
-	workspace:SetAttribute("MatchHalfLabel", self:getHalfLabel())
-	workspace:SetAttribute("MatchClockText", self:formatClock())
+	self:_syncScoreAttributes(true)
 	return self
 end
 
 function MatchManager:_awardCoins(player: Player?, amount: number, reason: string)
 	if player and player.Parent and amount > 0 and self.OnAwardCoins then
 		self.OnAwardCoins(player, amount, reason)
+	end
+end
+
+function MatchManager:_getHalfDuration(): number
+	return math.max(Config.Match.HalfDuration or 120, 1)
+end
+
+function MatchManager:_getHalfMatchSeconds(): number
+	return (Config.Match.HalfMatchMinutes or 45) * 60
+end
+
+-- Real-to-FIFA clock multiplier: 2700 match-seconds / 120 real-seconds = 22.5x (~2.67 real sec per match min)
+function MatchManager:getClockSpeedMultiplier(): number
+	return self:_getHalfMatchSeconds() / self:_getHalfDuration()
+end
+
+-- Returns elapsed FIFA match seconds across the 90-minute match (0..2700 in 1ST, 2700..5400 in 2ND)
+function MatchManager:getMatchSeconds(): number
+	local halfDur = self:_getHalfDuration()
+	local halfMatchSec = self:_getHalfMatchSeconds()
+
+	if self.Phase == "Waiting" then
+		return 0
+	elseif self.Phase == "FirstHalf" then
+		local frac = math.clamp(1 - (self.TimeRemaining / halfDur), 0, 1)
+		return frac * halfMatchSec
+	elseif self.Phase == "Halftime" then
+		return halfMatchSec
+	elseif self.Phase == "SecondHalf" then
+		local frac = math.clamp(1 - (self.TimeRemaining / halfDur), 0, 1)
+		return halfMatchSec + frac * halfMatchSec
+	else
+		return halfMatchSec * 2
 	end
 end
 
@@ -140,11 +170,22 @@ function MatchManager:_syncPlayerAttributes(player: Player)
 	player:SetAttribute("MatchRating", rating)
 end
 
-function MatchManager:_syncScoreAttributes()
+function MatchManager:_syncScoreAttributes(isClockPaused: boolean?)
+	local paused = if isClockPaused ~= nil then isClockPaused else (not self:isPlaying())
+	local halfMatchSec = self:_getHalfMatchSeconds()
+	local maxSec = if self.Phase == "FirstHalf" or self.Phase == "Halftime" or self.Phase == "Waiting"
+		then halfMatchSec
+		else (halfMatchSec * 2)
+	local rate = if (self:isPlaying() and not paused) then self:getClockSpeedMultiplier() else 0
+
 	workspace:SetAttribute("RedScore", self.RedScore)
 	workspace:SetAttribute("BlueScore", self.BlueScore)
 	workspace:SetAttribute("MatchHalfLabel", self:getHalfLabel())
 	workspace:SetAttribute("MatchClockText", self:formatClock())
+	workspace:SetAttribute("MatchClockBaseSeconds", self:getMatchSeconds())
+	workspace:SetAttribute("MatchClockBaseTime", workspace:GetServerTimeNow())
+	workspace:SetAttribute("MatchClockSpeed", rate)
+	workspace:SetAttribute("MatchClockMaxSeconds", maxSec)
 end
 
 function MatchManager:ensurePlayer(player: Player): PlayerMatchStats
@@ -267,44 +308,23 @@ function MatchManager:getHalfLabel(): string
 	end
 end
 
--- Computes the FIFA accelerated match clock in in-game seconds (0..5400 for 00:00..90:00)
--- across two 2:00 real-time halves (2.67 real seconds per match minute = 22.5x speed).
-function MatchManager:getMatchClockSeconds(): number
-	local halfRealSec = math.max(1, Config.Match.HalfDuration or 120)
-	local halfMatchSec = (Config.Match.MatchHalfMinutes or 45) * 60
-
-	if self.Phase == "Waiting" then
-		return 0
-	elseif self.Phase == "FirstHalf" then
-		local elapsedReal = math.clamp(halfRealSec - self.TimeRemaining, 0, halfRealSec)
-		return math.floor((elapsedReal / halfRealSec) * halfMatchSec)
-	elseif self.Phase == "Halftime" then
-		return halfMatchSec
-	elseif self.Phase == "SecondHalf" then
-		local elapsedReal = math.clamp(halfRealSec - self.TimeRemaining, 0, halfRealSec)
-		return halfMatchSec + math.floor((elapsedReal / halfRealSec) * halfMatchSec)
-	else
-		return halfMatchSec * 2
-	end
-end
-
+-- FIFA-style accelerated running clock: 00:00 -> 45:00 (1ST) -> 90:00 (2ND)
 function MatchManager:formatClock(): string
-	local totalMatchSec = self:getMatchClockSeconds()
-	local m = math.floor(totalMatchSec / 60)
-	local s = totalMatchSec % 60
+	local totalSec = math.max(0, math.floor(self:getMatchSeconds()))
+	local m = math.floor(totalSec / 60)
+	local s = totalSec % 60
 	return string.format("%02d:%02d", m, s)
 end
 
--- FIFA goal minute stamp for goal logs & replays (e.g. "18'", "45'", "74'", "90'")
+-- FIFA-style match minute stamp for goal logs & replays (e.g. "23'", "78'")
 function MatchManager:formatGoalMinute(): string
-	local halfMins = Config.Match.MatchHalfMinutes or 45
-	local totalMatchSec = self:getMatchClockSeconds()
-	local rawMinute = math.floor(totalMatchSec / 60) + 1
-	if self.Half == 1 then
-		return string.format("%d'", math.clamp(rawMinute, 1, halfMins))
-	else
-		return string.format("%d'", math.clamp(rawMinute, halfMins + 1, halfMins * 2))
-	end
+	local halfMins = Config.Match.HalfMatchMinutes or 45
+	local totalSec = self:getMatchSeconds()
+	local rawMin = math.floor(totalSec / 60) + 1
+	local clamped = if self.Half == 1
+		then math.clamp(rawMin, 1, halfMins)
+		else math.clamp(rawMin, halfMins + 1, halfMins * 2)
+	return string.format("%d'", clamped)
 end
 
 function MatchManager:formatDisplayTimer(): string
@@ -364,7 +384,9 @@ function MatchManager:recordGoal(
 		end
 	end
 
-	self:_syncScoreAttributes()
+	-- Pause clock immediately on goal celebration / replay window
+	self.WasClockPaused = true
+	self:_syncScoreAttributes(true)
 
 	local entry: GoalLogEntry = {
 		ScoringTeam = scoringTeam,
@@ -500,11 +522,11 @@ function MatchManager:resetMatchStats(keepActiveTeams: boolean)
 	self.BlueScore = 0
 	table.clear(self.GoalLog)
 	self.Half = 1
-	self.TimeRemaining = Config.Match.HalfDuration or 120
+	self.TimeRemaining = self:_getHalfDuration()
 	self.BreakRemaining = 0
-	self.LastClockAttrTick = -1
 	self.LastTouchPlayer = nil
 	self.LastTouchTime = 0
+	self.WasClockPaused = true
 
 	for player, st in self.PlayerStats do
 		st.Goals = 0
@@ -520,19 +542,20 @@ function MatchManager:resetMatchStats(keepActiveTeams: boolean)
 		end
 	end
 
-	self:_syncScoreAttributes()
+	self:_syncScoreAttributes(true)
 end
 
 function MatchManager:startFirstHalf(onStartHalf: () -> ())
 	self.Phase = "FirstHalf"
 	self.Half = 1
-	self.TimeRemaining = Config.Match.HalfDuration or 120
-	self.LastClockAttrTick = -1
+	self.TimeRemaining = self:_getHalfDuration()
 	self.LastTouchPlayer = nil
 	self.LastTouchTime = 0
+	self.WasClockPaused = false
+	self.LastClockSyncAt = os.clock()
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", false)
-	self:_syncScoreAttributes()
+	self:_syncScoreAttributes(false)
 	self:hideOverlay()
 	onStartHalf()
 end
@@ -542,9 +565,10 @@ function MatchManager:enterHalftime(onFreeze: () -> ())
 	self.TimeRemaining = 0
 	self.BreakRemaining = Config.Match.HalftimeDuration or 5.0
 	self.LastOverlayBroadcast = os.clock()
+	self.WasClockPaused = true
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", true)
-	self:_syncScoreAttributes()
+	self:_syncScoreAttributes(true)
 	onFreeze()
 	self:broadcastOverlay()
 end
@@ -552,13 +576,14 @@ end
 function MatchManager:startSecondHalf(onSwapAndKickoff: () -> ())
 	self.Phase = "SecondHalf"
 	self.Half = 2
-	self.TimeRemaining = Config.Match.HalfDuration or 120
-	self.LastClockAttrTick = -1
+	self.TimeRemaining = self:_getHalfDuration()
 	self.LastTouchPlayer = nil
 	self.LastTouchTime = 0
+	self.WasClockPaused = false
+	self.LastClockSyncAt = os.clock()
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", false)
-	self:_syncScoreAttributes()
+	self:_syncScoreAttributes(false)
 	self:hideOverlay()
 	onSwapAndKickoff()
 end
@@ -568,9 +593,10 @@ function MatchManager:enterFulltime(onFreeze: () -> ())
 	self.TimeRemaining = 0
 	self.BreakRemaining = Config.Match.FulltimeDuration or 15.0
 	self.LastOverlayBroadcast = os.clock()
+	self.WasClockPaused = true
 	workspace:SetAttribute("MatchPhase", self.Phase)
 	workspace:SetAttribute("MatchFrozen", true)
-	self:_syncScoreAttributes()
+	self:_syncScoreAttributes(true)
 	onFreeze()
 
 	-- Award Match Completed (+20) to all participating players and MVP Bonus (+10) to top rating
@@ -612,20 +638,26 @@ function MatchManager:step(
 		self:resetMatchStats(false)
 		workspace:SetAttribute("MatchPhase", self.Phase)
 		workspace:SetAttribute("MatchFrozen", false)
-		self:_syncScoreAttributes()
+		self:_syncScoreAttributes(true)
 		self:hideOverlay()
 		callbacks.onNextMatchReset()
 		return
 	end
 
+	local now = os.clock()
+
 	if self.Phase == "FirstHalf" then
+		if isReplayBusy ~= self.WasClockPaused then
+			self.WasClockPaused = isReplayBusy
+			self.LastClockSyncAt = now
+			self:_syncScoreAttributes(isReplayBusy)
+		end
+
 		if not isReplayBusy then
 			self.TimeRemaining = math.max(0, self.TimeRemaining - dt)
-			-- Sync every ~2 FIFA seconds (~11 Hz) for smooth ticking on the broadcast clock
-			local clockBucket = math.floor(self:getMatchClockSeconds() / 2)
-			if clockBucket ~= self.LastClockAttrTick then
-				self.LastClockAttrTick = clockBucket
-				self:_syncScoreAttributes()
+			if (now - self.LastClockSyncAt) >= 0.5 then
+				self.LastClockSyncAt = now
+				self:_syncScoreAttributes(false)
 			end
 			if self.TimeRemaining <= 0 then
 				self:enterHalftime(callbacks.onFreeze)
@@ -633,7 +665,6 @@ function MatchManager:step(
 		end
 	elseif self.Phase == "Halftime" then
 		self.BreakRemaining = math.max(0, self.BreakRemaining - dt)
-		local now = os.clock()
 		if (now - self.LastOverlayBroadcast) >= 0.4 then
 			self.LastOverlayBroadcast = now
 			self:broadcastOverlay()
@@ -642,12 +673,17 @@ function MatchManager:step(
 			self:startSecondHalf(callbacks.onSwapSidesAndStartSecondHalf)
 		end
 	elseif self.Phase == "SecondHalf" then
+		if isReplayBusy ~= self.WasClockPaused then
+			self.WasClockPaused = isReplayBusy
+			self.LastClockSyncAt = now
+			self:_syncScoreAttributes(isReplayBusy)
+		end
+
 		if not isReplayBusy then
 			self.TimeRemaining = math.max(0, self.TimeRemaining - dt)
-			local clockBucket = math.floor(self:getMatchClockSeconds() / 2)
-			if clockBucket ~= self.LastClockAttrTick then
-				self.LastClockAttrTick = clockBucket
-				self:_syncScoreAttributes()
+			if (now - self.LastClockSyncAt) >= 0.5 then
+				self.LastClockSyncAt = now
+				self:_syncScoreAttributes(false)
 			end
 			if self.TimeRemaining <= 0 then
 				self:enterFulltime(callbacks.onFreeze)
@@ -655,7 +691,6 @@ function MatchManager:step(
 		end
 	elseif self.Phase == "Fulltime" then
 		self.BreakRemaining = math.max(0, self.BreakRemaining - dt)
-		local now = os.clock()
 		if (now - self.LastOverlayBroadcast) >= 0.4 then
 			self.LastOverlayBroadcast = now
 			self:broadcastOverlay()

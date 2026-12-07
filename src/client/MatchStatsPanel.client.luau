@@ -1,6 +1,7 @@
 --!strict
 -- FIFA-Style Match Performance & Live Player Stats Panel (Toggled via TAB):
 -- - Disables default Roblox PlayerList so TAB cleanly opens/closes this panel
+-- - Displays smooth live FIFA 90-min clock (00:00 -> 45:00 -> 90:00) in header
 -- - Top Section ("YOUR MATCH PERFORMANCE"): Hero Rating badge + 8-tile FIFA stat
 --   breakdown (Goals, Assists, Passes, Shots, Tackles, Interceptions, Touches, Match Rank)
 -- - Bottom Section ("LIVE SQUAD RATINGS"): Full Red & Blue squad leaderboard sorted
@@ -22,7 +23,6 @@ local P = UIStyle.Palette
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
 
--- Disable default Roblox PlayerList so TAB exclusively controls our FIFA Match Stats panel
 task.spawn(function()
 	for _ = 1, 8 do
 		local ok = pcall(function()
@@ -46,7 +46,27 @@ local function getRatingColor(rating: number): Color3
 	return P.Orange
 end
 
--- Remove any prior copy on hot-reload
+local function evaluateLiveClockText(): string
+	local baseSec = Workspace:GetAttribute("MatchClockBaseSeconds")
+	local baseTime = Workspace:GetAttribute("MatchClockBaseTime")
+	local speed = Workspace:GetAttribute("MatchClockSpeed")
+	local maxSec = Workspace:GetAttribute("MatchClockMaxSeconds")
+
+	if typeof(baseSec) == "number" and typeof(baseTime) == "number" and typeof(speed) == "number" then
+		local dt = math.max(0, Workspace:GetServerTimeNow() - baseTime)
+		local cap = if typeof(maxSec) == "number" then maxSec else 5400
+		local cur = math.clamp(baseSec + dt * speed, 0, cap)
+		local whole = math.floor(cur)
+		return string.format("%02d:%02d", math.floor(whole / 60), whole % 60)
+	end
+
+	local fallback = Workspace:GetAttribute("MatchClockText")
+	if typeof(fallback) == "string" and fallback ~= "" then
+		return fallback
+	end
+	return "00:00"
+end
+
 local existing = playerGui:FindFirstChild("MatchStatsTabGui")
 if existing then
 	existing:Destroy()
@@ -123,7 +143,7 @@ UIStyle.addTextOutline(titleLbl, P.InkDark, 2.0)
 local scorePill = Instance.new("Frame")
 scorePill.Name = "ScorePill"
 scorePill.AnchorPoint = Vector2.new(0.5, 0.5)
-scorePill.Size = UDim2.new(0, 224, 0, 34)
+scorePill.Size = UDim2.new(0, 232, 0, 34)
 scorePill.Position = UDim2.new(0.57, 0, 0.5, 0)
 scorePill.BackgroundColor3 = Color3.fromRGB(22, 16, 46)
 scorePill.BorderSizePixel = 0
@@ -137,7 +157,7 @@ scoreLbl.Name = "ScoreText"
 scoreLbl.Size = UDim2.fromScale(1, 1)
 scoreLbl.BackgroundTransparency = 1
 scoreLbl.Font = Enum.Font.GothamBlack
-scoreLbl.Text = "RED 0 - 0 BLUE  •  WAIT 2:30"
+scoreLbl.Text = "RED 0 - 0 BLUE  •  WAIT 00:00"
 scoreLbl.TextColor3 = P.Text
 scoreLbl.TextSize = 12
 scoreLbl.ZIndex = 10
@@ -182,7 +202,6 @@ UIStyle.addCorner(personalCard, 13)
 UIStyle.addGradient(personalCard, Color3.fromRGB(44, 30, 92), Color3.fromRGB(24, 18, 56), 90)
 UIStyle.addBorder(personalCard, P.Purple, 1.8, 0.14)
 
--- Hero Rating Box on left
 local heroRatingBox = Instance.new("Frame")
 heroRatingBox.Name = "HeroRatingBox"
 heroRatingBox.Size = UDim2.new(0, 154, 1, -16)
@@ -244,7 +263,6 @@ heroTeamPill.ZIndex = 10
 heroTeamPill.Parent = heroRatingBox
 UIStyle.addCorner(heroTeamPill, 6)
 
--- 4x2 Grid of FIFA Personal Stats (Goals, Assists, Passes, Shots / Tackles, Intercepts, Touches, Rank)
 local statTileSpecs = {
 	{ Key = "Goals", Label = "GOALS", Color = P.Gold, Col = 0, Row = 0 },
 	{ Key = "Assists", Label = "ASSISTS", Color = P.Cyan, Col = 1, Row = 0 },
@@ -408,10 +426,9 @@ local function refreshStatsUI()
 	local redScore = (Workspace:GetAttribute("RedScore") :: number?) or 0
 	local blueScore = (Workspace:GetAttribute("BlueScore") :: number?) or 0
 	local halfLabel = (Workspace:GetAttribute("MatchHalfLabel") :: string?) or "WAIT"
-	local clockText = (Workspace:GetAttribute("MatchClockText") :: string?) or "2:30"
+	local clockText = evaluateLiveClockText()
 	scoreLbl.Text = string.format("RED %d - %d BLUE  •  %s %s", redScore, blueScore, halfLabel, clockText)
 
-	-- Gather all players & sort by MatchRating descending
 	type RowEntry = {
 		Player: Player,
 		Name: string,
@@ -460,7 +477,6 @@ local function refreshStatsUI()
 		return a.Name < b.Name
 	end)
 
-	-- Populate Local Player's Hero Card + 8 Stat Tiles
 	local pitchCount = 0
 	local localPitchRank = 0
 	local localEntry: RowEntry? = nil
@@ -505,7 +521,6 @@ local function refreshStatsUI()
 			else "LOBBY"
 	end
 
-	-- Rebuild live squad leaderboard rows
 	for _, child in rowsScroll:GetChildren() do
 		if child:IsA("Frame") then
 			child:Destroy()
@@ -550,7 +565,6 @@ local function refreshStatsUI()
 
 		addCell(1, if isLocal then ("★ " .. e.Name) else e.Name, if isLocal then P.Gold else P.Text, isLocal)
 
-		-- Team Badge Pill
 		local tCol = COLUMNS[2]
 		local teamBadge = Instance.new("TextLabel")
 		teamBadge.Size = UDim2.new(0, 56, 0, 20)
@@ -576,7 +590,6 @@ local function refreshStatsUI()
 		addCell(8, tostring(e.Interceptions), P.Text, false)
 		addCell(9, tostring(e.Touches), P.Muted, false)
 
-		-- FIFA Rating Pill
 		local rColDef = COLUMNS[10]
 		local rColor = getRatingColor(e.Rating)
 		local rPill = Instance.new("TextLabel")
@@ -634,7 +647,7 @@ RunService.Heartbeat:Connect(function()
 		return
 	end
 	local now = os.clock()
-	if (now - lastRefresh) >= 0.25 then
+	if (now - lastRefresh) >= 0.15 then
 		lastRefresh = now
 		refreshStatsUI()
 	end
