@@ -722,7 +722,6 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		return
 	end
 
-	-- Route all Practice Mode actions (Shoot, FlickUp, ClaimBall, ResetPlay) to PracticeManager
 	if isPlayerInPractice(player) then
 		PracticeManager.handleAction(player, actionName, data)
 		return
@@ -760,11 +759,12 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		then data.aimDir.Unit
 		else root.CFrame.LookVector
 	local charge = if typeof(data.charge) == "number" then math.clamp(data.charge, 0, 1) else 0.5
+	local pressTime = if typeof(data.pressTime) == "number" then data.pressTime else nil
 
 	if actionName == "Shoot" then
 		local aerialKind = ballController:evaluateAerialKick(player, root)
 		if aerialKind then
-			if ballController:performAerialKick(root, aimDir, charge, aerialKind, player) then
+			if ballController:performAerialKick(root, aimDir, charge, aerialKind, player, pressTime) then
 				matchManager:recordShot(player)
 				replayManager:markStrike(ballController.Ball.Position)
 			end
@@ -779,7 +779,6 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
-		local pressTime = if typeof(data.pressTime) == "number" then data.pressTime else nil
 		local ok, kickType = ballController:performShot(player, root, aimDir, charge, curveSign, isPowerShot, launchOrigin, carryVel, pressTime)
 		if ok then
 			replayManager:markStrike(ballController.Ball.Position)
@@ -793,7 +792,6 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	elseif actionName == "FlickUp" then
 		local carryVel = if typeof(data.vel) == "Vector3" then data.vel else nil
 		local launchOrigin = if typeof(data.launchOrigin) == "Vector3" then data.launchOrigin else nil
-		local pressTime = if typeof(data.pressTime) == "number" then data.pressTime else nil
 		if ballController:performFlickUp(player, root, aimDir, carryVel, launchOrigin, pressTime) then
 			replayManager:markStrike(ballController.Ball.Position)
 		end

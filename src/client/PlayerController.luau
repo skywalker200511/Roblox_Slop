@@ -2,11 +2,12 @@
 -- Weighty arcade football player movement with calmer walk/sprint pace,
 -- deliberate turning & acceleration, subtle clumsiness on sharp direction cuts,
 -- stamina/sprint, zero-lag leading-foot ball possession with fast client-assisted
--- loose-ball claims, 0ms local prediction on ALL shots (Normal, Curve, Power,
--- Knock-On & Flick-Up) paired with server latency compensation, Chest & Knee
--- cushion drops, Q/E curve toggles, LMB+RMB Power Shot (20s reuse cooldown),
--- loose-ball shot/volley pre-loading with W ball-homing, off-ball tackles,
--- full Practice Mode support ([T] drill reset), and clean freeze states.
+-- loose-ball claims, 0ms local prediction with matching AeroMagnusForce on ALL
+-- possessed shots & flick-ups, pressTime latency compensation on loose-ball
+-- shots/volleys/bicycle kicks, Chest & Knee cushion drops, Q/E curve toggles,
+-- LMB+RMB Power Shot (20s reuse cooldown), loose-ball shot/volley pre-loading
+-- with W ball-homing, off-ball tackles, full Practice Mode support ([T] reset),
+-- and clean freeze states.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -711,26 +712,50 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self.Remotes.Action:FireServer("StandingTackle", { aimDir = tackleDir })
 end
 
--- Applies 0ms local prediction on the client-owned ball so shots, passes,
--- curve strikes, and Power Shots launch instantly on published live servers.
+-- Applies 0ms local prediction on the client-owned ball (including exact matching
+-- GlideGravityLift + AeroMagnusForce curve/drag) so shots, passes, curve strikes,
+-- flick-ups, and Power Shots leave your foot the instant you release LMB/Space.
 function PlayerController:_applyLocalKickPrediction(ball: BasePart, launchOrigin: Vector3, vel: Vector3, spin: Vector3)
+	local mass = ball.AssemblyMass
 	local glideForce = ball:FindFirstChild("GlideGravityLift")
 	if glideForce and glideForce:IsA("VectorForce") then
 		glideForce.Force = Vector3.new(
 			0,
-			ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale),
+			mass * Workspace.Gravity * (1 - Config.Ball.GravityScale),
 			0
 		)
 		glideForce.Enabled = true
 	end
+
+	local aeroForce = ball:FindFirstChild("AeroMagnusForce")
+	if aeroForce and aeroForce:IsA("VectorForce") then
+		local isGrounded = launchOrigin.Y <= (Config.Ball.Radius + 0.16) and math.abs(vel.Y) < 2.2
+		local totalAccel = Vector3.zero
+		if math.abs(spin.Y) > 0.3 and vel.Magnitude > 2.5 then
+			local magnusMult = if isGrounded then (Config.Ball.GroundMagnusMultiplier or 1.75) else 1.0
+			local magnusAccel = spin:Cross(vel) * (Config.Ball.MagnusStrength * magnusMult * 0.025)
+			totalAccel += Vector3.new(magnusAccel.X, math.clamp(magnusAccel.Y, -6, 6), magnusAccel.Z)
+		end
+		local drag = if isGrounded then Config.Ball.GroundDrag else Config.Ball.AirDrag
+		local dragY = if isGrounded then 0 else (-vel.Y * 0.04)
+		totalAccel += Vector3.new(-vel.X * drag, dragY, -vel.Z * drag)
+		aeroForce.Force = totalAccel * mass
+		aeroForce.Enabled = true
+	end
+
 	ball.CFrame = CFrame.new(launchOrigin) * ball.CFrame.Rotation
 	ball.AssemblyLinearVelocity = vel
-	local predFlat = Vector3.new(vel.X, 0, vel.Z)
-	local predSpeed = predFlat.Magnitude
-	local rollAng = if predSpeed > 0.5
-		then Vector3.yAxis:Cross(predFlat / predSpeed) * (predSpeed / Config.Ball.Radius)
-		else Vector3.zero
-	ball.AssemblyAngularVelocity = rollAng + Vector3.new(0, spin.Y * 0.75, 0)
+	local hasHorizontalSpin = (math.abs(spin.X) > 0.1) or (math.abs(spin.Z) > 0.1)
+	if hasHorizontalSpin then
+		ball.AssemblyAngularVelocity = spin * 0.75
+	else
+		local predFlat = Vector3.new(vel.X, 0, vel.Z)
+		local predSpeed = predFlat.Magnitude
+		local rollAng = if predSpeed > 0.5
+			then Vector3.yAxis:Cross(predFlat / predSpeed) * (predSpeed / Config.Ball.Radius)
+			else Vector3.zero
+		ball.AssemblyAngularVelocity = rollAng + Vector3.new(0, spin.Y * 0.75, 0)
+	end
 end
 
 function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, curveSign: number, isPower: boolean, now: number): boolean
@@ -763,6 +788,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 			charge = math.max(chargeAlpha, 0.72),
 			curveSign = 0,
 			isPowerShot = false,
+			pressTime = workspace:GetServerTimeNow(),
 		})
 		self:_setCurveMode("Off")
 		return true
@@ -782,6 +808,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 			charge = chargeAlpha,
 			curveSign = 0,
 			isPowerShot = false,
+			pressTime = workspace:GetServerTimeNow(),
 		})
 		self:_setCurveMode("Off")
 		return true
@@ -987,18 +1014,7 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	self:_emitFootVFX("GrassFlecks", 6)
 
 	if ball then
-		local glideForce = ball:FindFirstChild("GlideGravityLift")
-		if glideForce and glideForce:IsA("VectorForce") then
-			glideForce.Force = Vector3.new(
-				0,
-				ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale),
-				0
-			)
-			glideForce.Enabled = true
-		end
-		ball.CFrame = CFrame.new(launchOrigin) * ball.CFrame.Rotation
-		ball.AssemblyLinearVelocity = flickVel
-		ball.AssemblyAngularVelocity = flickSpin * 0.75
+		self:_applyLocalKickPrediction(ball, launchOrigin, flickVel, flickSpin)
 	end
 
 	self.Remotes.Action:FireServer("FlickUp", {
@@ -1216,7 +1232,6 @@ function PlayerController:_bindInputs()
 end
 
 function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root: BasePart)
-	-- Keep flight VectorForces disabled locally while dribbling so there is zero vertical float fight
 	local glideF = ball:FindFirstChild("GlideGravityLift")
 	if glideF and glideF:IsA("VectorForce") and glideF.Enabled then
 		glideF.Enabled = false
@@ -1416,7 +1431,6 @@ function PlayerController:update(dt: number)
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = self:_getMoveInput()
 
-	-- Fast client-assisted loose-ball claim request (cuts pickup latency in half on published servers)
 	if
 		not inLobby
 		and not hasBall

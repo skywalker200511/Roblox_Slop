@@ -2,9 +2,10 @@
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
 -- smooth live-server replication via continuous VectorForce aerodynamics &
 -- Magnus curve (eliminating 60Hz AssemblyLinearVelocity network stutter),
--- latency-compensated shots / knock-ons / flick-ups, fast client-assisted ball
--- claims, height-aware Foot / Knee / Chest trapping, dual-GK possession,
--- anti-tunneling pitch-line rebounds, and soft goal-net twine damping.
+-- latency-compensated possessed & loose-ball shots, aerial kicks, knock-ons,
+-- flick-ups, fast client-assisted ball claims, height-aware Foot/Knee/Chest
+-- trapping, dual-GK possession, anti-tunneling pitch-line rebounds, and soft
+-- goal-net twine damping.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -18,7 +19,6 @@ BallController.__index = BallController
 
 local STANDING_ROOT_Y = 3.625
 
--- Builds classic 32-panel black-and-white football surface around the sphere
 local function build32PanelSurface(ball: Part)
 	local r = Config.Ball.Radius
 	local phi = (1 + math.sqrt(5)) / 2
@@ -101,8 +101,6 @@ local function build32PanelSurface(ball: Part)
 	end
 end
 
--- Computes continuous aerodynamic + Magnus + goal-net damping force so Roblox's
--- 240Hz solver and client network interpolator glide smoothly with ZERO stutter.
 local function computeAeroAndNetForce(
 	pos: Vector3,
 	vel: Vector3,
@@ -112,19 +110,16 @@ local function computeAeroAndNetForce(
 ): Vector3
 	local totalAccel = Vector3.zero
 
-	-- 1. Magnus curve acceleration (identical math to ShotPhysics.stepAero)
 	if math.abs(spin.Y) > 0.3 and vel.Magnitude > 2.5 then
 		local magnusMult = if isGrounded then (Config.Ball.GroundMagnusMultiplier or 1.75) else 1.0
 		local magnusAccel = spin:Cross(vel) * (Config.Ball.MagnusStrength * magnusMult * 0.025)
 		totalAccel += Vector3.new(magnusAccel.X, math.clamp(magnusAccel.Y, -6, 6), magnusAccel.Z)
 	end
 
-	-- 2. Horizontal & vertical aerodynamic / turf drag
 	local drag = if isGrounded then Config.Ball.GroundDrag else Config.Ball.AirDrag
 	local dragY = if isGrounded then 0 else (-vel.Y * 0.04)
 	totalAccel += Vector3.new(-vel.X * drag, dragY, -vel.Z * drag)
 
-	-- 3. Soft braided-twine damping when ball pushes into either goal net
 	local halfW = Config.Goal.Width * 0.5
 	local height = Config.Goal.Height
 	local depth = Config.Goal.Depth
@@ -152,8 +147,6 @@ local function computeAeroAndNetForce(
 	return totalAccel * mass
 end
 
--- Anti-tunneling pitch-line rebound safety: keeps the ball strictly inside the actual
--- pitch lines while leaving both goal mouths completely open for scoring.
 local function enforcePitchLineBounds(ball: Part, pos: Vector3, vel: Vector3): (Vector3, Vector3, boolean)
 	local r = Config.Ball.Radius
 	local limitX = (Config.Pitch.Width / 2) - r + 0.15
@@ -244,7 +237,6 @@ function BallController.new(
 
 	build32PanelSurface(ball)
 
-	-- Center attachment for smooth continuous physics forces (replicates cleanly over real ping!)
 	local centerAtt = Instance.new("Attachment")
 	centerAtt.Name = "CenterAttachment"
 	centerAtt.Parent = ball
@@ -423,7 +415,6 @@ function BallController:setOwner(player: Player?, trapKind: string?)
 	self.Ball:SetAttribute("OwnerUserId", if player then player.UserId else 0)
 	self.Ball:SetAttribute("IsPossessed", (player ~= nil) or self.OpponentHasBall or self.GKHasBall)
 
-	-- Disable server flight forces while client owns ball for zero-lag foot tracking
 	self:_syncGlideForce(player == nil and not self.OpponentHasBall and not self.GKHasBall)
 
 	pcall(function()
@@ -619,7 +610,6 @@ function BallController:applyKick(
 		ball.AssemblyAngularVelocity = rollAng + Vector3.new(0, spin.Y * 0.75, 0)
 	end
 
-	-- Prime AeroMagnusForce immediately on the launch frame so curve starts smoothly at t=0
 	local launchPos = ball.Position
 	local isGrounded = launchPos.Y <= (Config.Ball.Radius + 0.16) and math.abs(velocity.Y) < 2.2
 	self.AeroForce.Force = computeAeroAndNetForce(launchPos, velocity, spin, isGrounded, ball.AssemblyMass)
@@ -674,16 +664,14 @@ function BallController:performShot(
 		then Config.Actions.PowerShot.Range
 		elseif isCurve then Config.Actions.CurveShot.Range
 		else Config.Actions.NormalShot.Range
-	-- Allow slight latency margin on loose-ball first-time strikes on published servers
 	local dist = (self.Ball.Position - root.Position).Magnitude
 	if not isOwner and dist > (maxRange + 3.0) then
 		return false, "OutOfRange"
 	end
 
-	local launchPos: Vector3? = nil
-	if isOwner then
-		launchPos = self:_validateLaunchOrigin(root, cameraAimDir, clientOrigin, Config.Ball.Radius + 0.04)
-	end
+	local launchPos: Vector3 = if isOwner
+		then self:_validateLaunchOrigin(root, cameraAimDir, clientOrigin, Config.Ball.Radius + 0.04)
+		else self.Ball.Position
 
 	local shotKind = if isPowerShot
 		then "PowerShot"
@@ -702,16 +690,15 @@ function BallController:performShot(
 	local knockOnMax = Config.Actions.KnockOnMaxCharge or 0.16
 	local isKnockOn = isOwner and (not isPowerShot) and (chargeAlpha <= knockOnMax)
 
-	-- Latency-compensate ALL possessed shots (Knock-On, Normal, Curve, Power) so
-	-- server ownership handoff matches the client's 0ms local prediction seamlessly!
-	if isOwner and launchPos and pressTime then
+	-- Latency-compensate BOTH possessed and loose-ball shots by client pressTime
+	-- so there is zero dead delay after releasing LMB on published live servers.
+	if pressTime then
 		local netLag = math.clamp(workspace:GetServerTimeNow() - pressTime, 0, if isKnockOn then 0.25 else 0.18)
 		local extraBuf = if isKnockOn then (Config.Actions.KnockOnServerLeadBuffer or 0.055) else 0.025
 		local leadDt = netLag + extraBuf
 		if leadDt > 0.005 then
 			local advPos, advVel, advSpin = ShotPhysics.advanceFreeBall(launchPos, vel, spin, leadDt)
 			local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
-			-- Keep advanced shot safely inside goal lines so close-range shots never skip past GK/goal detection
 			local limitZ = (Config.Pitch.Length / 2) - (if isKnockOn then (Config.Ball.Radius + 0.1) else 3.5)
 			launchPos = Vector3.new(
 				math.clamp(advPos.X, -limitX, limitX),
@@ -865,7 +852,8 @@ function BallController:performAerialKick(
 	cameraAimDir: Vector3,
 	chargeAlpha: number,
 	kickKind: string,
-	player: Player?
+	player: Player?,
+	pressTime: number?
 ): boolean
 	if self.GKHasBall or self.Frozen then
 		return false
@@ -874,15 +862,33 @@ function BallController:performAerialKick(
 	local errorRad = ShotPhysics.computeErrorAngleRad(chargeAlpha, kickKind, 0)
 	vel = ShotPhysics.applyShotError(vel, errorRad)
 
+	local launchPos: Vector3? = self.Ball.Position
+	if pressTime and launchPos then
+		local netLag = math.clamp(workspace:GetServerTimeNow() - pressTime, 0, 0.18)
+		local leadDt = netLag + 0.02
+		if leadDt > 0.005 then
+			local advPos, advVel, advSpin = ShotPhysics.advanceFreeBall(launchPos, vel, spin, leadDt)
+			local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
+			local limitZ = (Config.Pitch.Length / 2) - 3.5
+			launchPos = Vector3.new(
+				math.clamp(advPos.X, -limitX, limitX),
+				math.max(advPos.Y, Config.Ball.Radius + 0.04),
+				math.clamp(advPos.Z, -limitZ, limitZ)
+			)
+			vel = advVel
+			spin = advSpin
+		end
+	end
+
 	self:recordPlayerTouch(player)
 
 	if kickKind == "BicycleKick" then
-		self:applyKick(vel, spin, Color3.fromRGB(240, 128, 56), "BicycleKick", false, 14)
+		self:applyKick(vel, spin, Color3.fromRGB(240, 128, 56), "BicycleKick", false, 14, launchPos)
 		if self.OnShotFeedback then
 			self.OnShotFeedback("BICYCLE KICK!", "Accent")
 		end
 	else
-		self:applyKick(vel, spin, Color3.fromRGB(242, 196, 72), "Volley", false, 11)
+		self:applyKick(vel, spin, Color3.fromRGB(242, 196, 72), "Volley", false, 11, launchPos)
 		if self.OnShotFeedback then
 			self.OnShotFeedback("VOLLEY!", "Accent")
 		end
@@ -951,8 +957,6 @@ function BallController:launchFromGoalkeeperVelocity(originPos: Vector3, velocit
 	self.PickupLockUntil = math.max(self.PickupLockUntil, os.clock() + 0.45)
 end
 
--- Fast client-assisted claim: cuts ball-pickup latency in half on published live
--- servers while keeping strict server-side distance, height, speed & lock checks.
 function BallController:tryClaimBall(player: Player, root: BasePart, clientPos: Vector3?): boolean
 	if self.Frozen or self.Owner ~= nil or self.OpponentHasBall or self.GKHasBall then
 		return false
@@ -1006,7 +1010,6 @@ function BallController:tryClaimBall(player: Player, root: BasePart, clientPos: 
 		end
 	end
 
-	-- Server-authoritative distance check with generous network-latency tolerance
 	local serverFlatDist = Vector3.new(pos.X - root.Position.X, 0, pos.Z - root.Position.Z).Magnitude
 	local checkPos = if clientPos and (clientPos - root.Position).Magnitude <= 9.0 then clientPos else root.Position
 	local flatDist = Vector3.new(pos.X - checkPos.X, 0, pos.Z - checkPos.Z).Magnitude
@@ -1035,7 +1038,6 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 	local now = os.clock()
 
-	-- 1. Possessed state: client owns network authority for zero-lag foot tracking
 	if self.Owner ~= nil then
 		local owner = self.Owner
 		local char = owner.Character
@@ -1065,7 +1067,6 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 		return
 	end
 
-	-- 2. Free-ball smooth continuous physics via VectorForce (ZERO velocity-overwrite stutter!)
 	local vel = ball.AssemblyLinearVelocity
 	local pos = ball.Position
 	local isGrounded = pos.Y <= (Config.Ball.Radius + 0.16) and math.abs(vel.Y) < 2.2
@@ -1095,7 +1096,6 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 		return
 	end
 
-	-- 3. Pickup / claim check for loose ball
 	if now < self.PickupLockUntil then
 		return
 	end
