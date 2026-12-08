@@ -2,7 +2,8 @@
 -- Client 2D HUD, Hovering Vertical Player Meters & Controls Guide:
 -- - Crisp, razor-sharp FIFA/Broadcast-style Scoreboard & Time Card
 --   (RED [score] - [score] BLUE | 1ST/2ND + smooth 60 FPS accelerated 90-min clock)
--- - Compact top-right "EXIT TO LOBBY" button during active match play
+-- - Dedicated top-center PRACTICE ARENA • [T] RESET badge in Practice Mode
+-- - Compact top-right "EXIT TO LOBBY" button during active match & practice play
 -- - Compact right-side Live Player Rating + Goals & Assists card with live
 --   GREEN / RED color wave sweep + floating delta popup whenever rating updates
 -- - Hovering vertical world-space Stamina & Shot Power bars floating cleanly beside the player
@@ -84,7 +85,6 @@ local function getRatingColor(rating: number): Color3
 	return P.CoralRed
 end
 
--- Computes exact smooth FIFA clock text from server-replicated base + speed attributes
 local function evaluateLiveClockText(): (string, boolean)
 	local baseSec = Workspace:GetAttribute("MatchClockBaseSeconds")
 	local baseTime = Workspace:GetAttribute("MatchClockBaseTime")
@@ -485,8 +485,41 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	timerText.ZIndex = 7
 	timerText.Parent = timeCard
 
+	-- 1B. Crisp Practice Arena Banner (replaces Scoreboard when in Practice Mode)
+	local practiceBanner = Instance.new("Frame")
+	practiceBanner.Name = "PracticeBanner"
+	practiceBanner.AnchorPoint = Vector2.new(0.5, 0)
+	practiceBanner.Size = UDim2.new(0, 336, 0, 38)
+	practiceBanner.Position = UDim2.new(0.5, 0, 0, 12)
+	practiceBanner.BackgroundColor3 = Color3.fromRGB(14, 24, 24)
+	practiceBanner.BackgroundTransparency = 0.05
+	practiceBanner.BorderSizePixel = 0
+	practiceBanner.Visible = false
+	practiceBanner.ZIndex = 5
+	practiceBanner.Parent = gui
+	UIStyle.addCorner(practiceBanner, 4)
+	UIStyle.addGradient(practiceBanner, Color3.fromRGB(20, 42, 38), Color3.fromRGB(12, 22, 22), 90)
+	UIStyle.addBorder(practiceBanner, Color3.fromRGB(78, 228, 152), 1.4, 0.10)
+
+	local practiceAccent = Instance.new("Frame")
+	practiceAccent.Size = UDim2.new(1, 0, 0, 2)
+	practiceAccent.BackgroundColor3 = P.Lime
+	practiceAccent.BorderSizePixel = 0
+	practiceAccent.ZIndex = 7
+	practiceAccent.Parent = practiceBanner
+
+	local practiceText = Instance.new("TextLabel")
+	practiceText.Size = UDim2.fromScale(1, 1)
+	practiceText.BackgroundTransparency = 1
+	practiceText.Font = Enum.Font.GothamBlack
+	practiceText.Text = "PRACTICE ARENA  •  PRESS [T] TO RESET"
+	practiceText.TextColor3 = Color3.fromRGB(236, 255, 244)
+	practiceText.TextSize = 13
+	practiceText.ZIndex = 7
+	practiceText.Parent = practiceBanner
+
 	-- =========================================================================
-	-- 2. TOP-RIGHT EXIT TO LOBBY BUTTON (Chunky Playful Arcade Pill)
+	-- 2. TOP-RIGHT EXIT TO LOBBY BUTTON
 	-- =========================================================================
 	local exitBtn = Instance.new("TextButton")
 	exitBtn.Name = "ExitToLobbyButton"
@@ -540,7 +573,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addSlopShadow(ratingCard, 13, 3)
 	UIStyle.addTopGloss(ratingCard, 13, 3)
 
-	-- Clipped full-card wave sweep layer (sweeps green on rating UP, red on rating DOWN)
 	local cardWaveClip = Instance.new("Frame")
 	cardWaveClip.Name = "RatingCardWaveClip"
 	cardWaveClip.Size = UDim2.fromScale(1, 1)
@@ -597,7 +629,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addCorner(ratingBadge, 10)
 	local ratingBadgeStroke = UIStyle.addBorder(ratingBadge, P.Cyan, 1.8, 0.05)
 
-	-- Inner wave fill rising/sweeping across the Rating Badge itself
 	local badgeWaveFill = Instance.new("Frame")
 	badgeWaveFill.Name = "BadgeWaveFill"
 	badgeWaveFill.AnchorPoint = Vector2.new(0.5, 1)
@@ -664,7 +695,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	ratingValueScale.Scale = 1
 	ratingValueScale.Parent = ratingValueLbl
 
-	-- Floating rating delta pill right beneath the Rating card (e.g. "+0.2 ON TARGET" / "-0.7 ERROR GOAL")
 	local ratingDeltaToast = Instance.new("TextLabel")
 	ratingDeltaToast.Name = "RatingDeltaToast"
 	ratingDeltaToast.AnchorPoint = Vector2.new(1, 0)
@@ -748,7 +778,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	end)
 
 	-- =========================================================================
-	-- 3. GOAL CELEBRATION BANNER (Punchy Tilted "Slop" Pop + Glow)
+	-- 3. GOAL CELEBRATION BANNER
 	-- =========================================================================
 	local bannerFrame = Instance.new("Frame")
 	bannerFrame.Name = "Banner"
@@ -812,7 +842,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	local fpMeters = buildVerticalMeterPair(fpMetersHolder)
 
 	-- =========================================================================
-	-- 4B. CLEAN BOTTOM-CENTER ACTION PILL STRIP (No horizontal bars, No CURVE: OFF)
+	-- 4B. CLEAN BOTTOM-CENTER ACTION PILL STRIP
 	-- =========================================================================
 	local meterCluster = Instance.new("Frame")
 	meterCluster.Name = "ActionStatusStrip"
@@ -922,7 +952,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	UIStyle.addTextOutline(airBadge, P.InkDark, 1.5)
 
 	-- =========================================================================
-	-- 5. COLLAPSIBLE CONTROLS GUIDE (Left Side, Top-Anchored below Item Shop)
+	-- 5. COLLAPSIBLE CONTROLS GUIDE
 	-- =========================================================================
 	local helpContainer = Instance.new("Frame")
 	helpContainer.Name = "ControlsGuide"
@@ -1008,6 +1038,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.Gui = gui
 	self.Player = player
 	self.ScoreFrame = scoreFrame
+	self.PracticeBanner = practiceBanner
 	self.RedScoreLabel = redScoreLbl
 	self.BlueScoreLabel = blueScoreLbl
 	self.HalfBadge = halfBadge
@@ -1058,19 +1089,16 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.BaseRatingColor = P.Cyan
 	self.CurveMode = "Off"
 
-	-- Green / Red rating wave animation state
 	self.RatingWaveStart = 0
 	self.RatingWavePositive = true
 	self.RatingDeltaStart = 0
 
-	-- Hovering vertical meter live state
 	self.StaminaRatio = 1.0
 	self.StaminaExhausted = false
 	self.StaminaFullSince = os.clock() - 5.0
 	self.ChargeRatio = 0.0
 	self.PowerShotActive = false
 
-	-- Teammate Shot Arc live telemetry relay state
 	self.ShotArcRemote = nil :: RemoteEvent?
 	self.WasPublishingArc = false
 	self.LastArcSendTime = 0
@@ -1093,7 +1121,14 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	return self
 end
 
+function HUDController:_isPracticeMode(): boolean
+	return self.Player ~= nil and self.Player:GetAttribute("PracticeMode") == true
+end
+
 function HUDController:_isInLobby(): boolean
+	if self:_isPracticeMode() then
+		return false
+	end
 	if self.Player and self.Player:GetAttribute("InLobby") == true then
 		return true
 	end
@@ -1103,6 +1138,9 @@ end
 function HUDController:_shouldHideMatchHUD(): boolean
 	if self:_isInLobby() then
 		return true
+	end
+	if self:_isPracticeMode() then
+		return false
 	end
 	return workspace:GetAttribute("ReplayPlaying") == true or workspace:GetAttribute("MatchFrozen") == true
 end
@@ -1142,14 +1180,12 @@ function HUDController:_updateRatingWaveVFX(now: number)
 		local u = math.clamp(waveElapsed / RATING_WAVE_DURATION, 0, 1)
 		local ease = 1 - (1 - u) * (1 - u)
 		local waveCol = if self.RatingWavePositive then THEME.WaveUp else THEME.WaveDown
-		local glowFade = math.sin(u * math.pi) -- Smooth rise and decay
+		local glowFade = math.sin(u * math.pi)
 
-		-- Full-card horizontal glossy color wave sweeping left -> right
 		self.CardWaveBar.Position = UDim2.new(-0.35 + ease * 1.70, 0, 0.5, 0)
 		self.CardWaveBar.BackgroundTransparency = 1 - (0.52 * glowFade)
 		self.CardWaveFill.BackgroundTransparency = 1 - (0.20 * glowFade)
 
-		-- Badge vertical wave rising bottom -> top (green up) or falling top -> bottom (red down)
 		local badgeY = if self.RatingWavePositive
 			then (1.35 - ease * 1.70)
 			else (-0.35 + ease * 1.70)
@@ -1157,7 +1193,6 @@ function HUDController:_updateRatingWaveVFX(now: number)
 		self.BadgeWaveSweep.BackgroundTransparency = 1 - (0.78 * glowFade)
 		self.BadgeWaveFill.BackgroundTransparency = 1 - (0.34 * glowFade)
 
-		-- Border flash + punchy scale bounce on rating number
 		local borderTint = self.BaseRatingColor:Lerp(waveCol, glowFade)
 		self.RatingBadgeStroke.Color = borderTint
 		self.RatingCardStroke.Color = borderTint
@@ -1243,7 +1278,7 @@ function HUDController:_publishTeammateShotArc(
 		end
 	end
 
-	if not active then
+	if not active or self:_isPracticeMode() then
 		if self.WasPublishingArc then
 			self.WasPublishingArc = false
 			remote:FireServer({ active = false })
@@ -1365,7 +1400,7 @@ end
 function HUDController:_syncHoveringMeters(character: Model?, now: number)
 	local modalOpen = self.Player ~= nil
 		and (self.Player:GetAttribute("LockerRoomOpen") == true or self.Player:GetAttribute("ShowpieceModalOpen") == true)
-	local celebActive = workspace:GetAttribute("GoalCelebrationActive") == true
+	local celebActive = (not self:_isPracticeMode()) and (workspace:GetAttribute("GoalCelebrationActive") == true)
 	local hideAll = self:_shouldHideMatchHUD() or modalOpen or celebActive
 
 	local root = if character and character.Parent
@@ -1420,10 +1455,8 @@ function HUDController:_syncLiveRatingCard(now: number)
 	local seq = (self.Player:GetAttribute("RatingEventSeq") :: number?) or 0
 
 	if self.LastRatingSeq == -1 then
-		-- Initial read: sync sequence cleanly without triggering a stale wave
 		self.LastRatingSeq = seq
 	elseif seq == 0 and self.LastRatingSeq > 0 then
-		-- Match reset
 		self.LastRatingSeq = 0
 	elseif seq > self.LastRatingSeq then
 		self.LastRatingSeq = seq
@@ -1456,11 +1489,14 @@ function HUDController:_syncLiveRatingCard(now: number)
 end
 
 function HUDController:_syncVisibility()
+	local isPractice = self:_isPracticeMode()
 	local inLobby = self:_isInLobby()
 	local hideHUD = self:_shouldHideMatchHUD()
-	self.ScoreFrame.Visible = not hideHUD
+
+	self.ScoreFrame.Visible = (not hideHUD) and (not isPractice)
+	self.PracticeBanner.Visible = isPractice and (not hideHUD)
 	self.ExitButton.Visible = not hideHUD
-	self.RatingCard.Visible = not hideHUD
+	self.RatingCard.Visible = (not hideHUD) and (not isPractice)
 	self.MeterCluster.Visible = not hideHUD
 
 	self.HelpContainer.Position = if inLobby
@@ -1482,8 +1518,10 @@ function HUDController:_syncVisibility()
 		if inLobby or workspace:GetAttribute("ReplayPlaying") == true then
 			self.BannerFrame.Visible = false
 		end
-	else
+	elseif not isPractice then
 		self:_syncLiveRatingCard(os.clock())
+	else
+		self.RatingDeltaToast.Visible = false
 	end
 end
 
@@ -1515,7 +1553,7 @@ function HUDController:updateScore(
 end
 
 function HUDController:showBanner(text: string, style: string?)
-	if self:_isInLobby() then
+	if self:_isInLobby() or self:_isPracticeMode() then
 		return
 	end
 	if style ~= "Goal" then
@@ -1583,7 +1621,7 @@ function HUDController:updateMeters(
 		return
 	end
 
-	local celebActive = workspace:GetAttribute("GoalCelebrationActive") == true
+	local celebActive = (not self:_isPracticeMode()) and (workspace:GetAttribute("GoalCelebrationActive") == true)
 	self:_publishTeammateShotArc(c > 0.01 and not celebActive, c, curveActive, powerActive, hasBall == true, now)
 
 	self.MeterCluster.Visible = true

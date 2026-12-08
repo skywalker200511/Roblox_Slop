@@ -3,8 +3,7 @@
 -- Renders a sleek, translucent 3D trajectory arc + target landing ring whenever
 -- a teammate on your squad (Red or Blue) is charging a shot or pass, using the
 -- exact shared ShotPhysics integrator. Strictly invisible to opponents and
--- automatically hidden in Lobby, Goal Replays, Celebrations, and Modals.
--- Also supports AI Bot teammates via optional character Arc* attributes.
+-- automatically hidden in Lobby, Practice Mode, Goal Replays, Celebrations, and Modals.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -21,10 +20,9 @@ local ARC_THICKNESS = 0.17
 local PREVIEW_DURATION = (Config.Tracer and Config.Tracer.PreviewDuration or 0.76) * 1.18
 local STALE_TIMEOUT = 0.40
 
--- Distinct teammate palette (easy to tell apart from your own shot line)
-local COLOR_NORMAL = Color3.fromRGB(92, 226, 255) -- Crisp sky cyan
-local COLOR_CURVE = Color3.fromRGB(118, 255, 198) -- Electric mint-aqua for curved passes/shots
-local COLOR_POWER = Color3.fromRGB(255, 174, 54) -- Warm amber-gold for teammate Power Shots
+local COLOR_NORMAL = Color3.fromRGB(92, 226, 255)
+local COLOR_CURVE = Color3.fromRGB(118, 255, 198)
+local COLOR_POWER = Color3.fromRGB(255, 174, 54)
 
 type ArcState = {
 	TargetOrigin: Vector3,
@@ -35,7 +33,6 @@ type ArcState = {
 	Speed: number,
 	Team: string,
 	LastUpdate: number,
-	-- Smoothed render values for 60 FPS interpolation
 	CurOrigin: Vector3,
 	CurAimDir: Vector3,
 	CurCharge: number,
@@ -147,7 +144,7 @@ local function destroyPool(key: string)
 end
 
 local function getLocalPitchTeam(): string?
-	if localPlayer:GetAttribute("InLobby") == true then
+	if localPlayer:GetAttribute("InLobby") == true or localPlayer:GetAttribute("PracticeMode") == true then
 		return nil
 	end
 	if
@@ -175,7 +172,6 @@ local function getLocalPitchTeam(): string?
 	return nil
 end
 
--- Subscribe to server teammate relay
 task.spawn(function()
 	local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 15)
 	if not remotesFolder then
@@ -238,7 +234,6 @@ task.spawn(function()
 	end)
 end)
 
--- Optional Bot teammate arc scanner (for Section 5 AI teammates)
 local function scanBotTeammateArcs(localTeam: string, now: number)
 	local botsFolder = Workspace:FindFirstChild("MatchBots")
 	if not botsFolder then
@@ -318,7 +313,6 @@ local function renderArc(pool: ArcVisualPool, st: ArcState, now: number)
 		local len = delta.Magnitude
 
 		if len > 0.05 then
-			-- Slightly dashed look (0.78 gap ratio) so teammate arc reads cleanly alongside your own solid line
 			local drawLen = len * 0.78
 			local mid = (p0 + p1) * 0.5
 			local frac = (i - 1) / math.max(SEGMENTS - 1, 1)
@@ -381,13 +375,11 @@ RunService.RenderStepped:Connect(function(dt: number)
 		renderArc(pool, st, now)
 	end
 
-	-- Hide/prune pools for teammates no longer charging
 	for key, pool in visualPools do
 		if not teammateStates[key] then
 			if pool.Visible then
 				hidePool(pool)
 			end
-			-- Clean up disconnected players
 			if key:sub(1, 2) == "P_" then
 				local uid = tonumber(key:sub(3))
 				if uid and not Players:GetPlayerByUserId(uid) then
