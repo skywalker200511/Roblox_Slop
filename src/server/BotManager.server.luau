@@ -1,10 +1,10 @@
 --!strict
 -- Section 5: 4v4 Autonomous AI Bot Manager (Server):
--- - Dynamically fills Red and Blue teams up to 4 outfielders per side (4v4)
---   whenever at least 1 human player is on the live match pitch (ignoring Lobby
---   & PracticeMode players), yielding slots cleanly as humans join/leave
--- - Builds full CharacterBuilder footballers with randomized hairstyles, skin
---   tones, boots, and squad numbers
+-- - Opt-in via Workspace attribute `BotsEnabled` (defaults to false — OFF by default)
+-- - When `BotsEnabled == true` and at least 1 human player is on the live match
+--   pitch (ignoring Lobby & PracticeMode players), fills Red and Blue up to 4v4
+-- - Immediately spawns or despawns bots when `BotsEnabled` is toggled live, and
+--   yields slots cleanly as human players join/leave
 -- - Drives role-based 4v4 football AI: formation spacing, pressing, dribbling,
 --   distance-scaled passing to open human/bot teammates, aimed/curved shooting
 --   with live TeammateArc preview attributes, vertical jumping for aerials,
@@ -22,6 +22,10 @@ local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 
 local TEAM_SIZE = 4
 local STANDING_Y = 3.65
+
+if Workspace:GetAttribute("BotsEnabled") == nil then
+	Workspace:SetAttribute("BotsEnabled", false)
+end
 
 local BOT_NAMES = {
 	"KAI",
@@ -371,6 +375,14 @@ local function getHumanPitchPlayers(): ({ Player }, { Player })
 end
 
 local function reconcile4v4Roster()
+	local botsEnabled = Workspace:GetAttribute("BotsEnabled") == true
+	if not botsEnabled then
+		if #bots > 0 then
+			destroyAllBots()
+		end
+		return
+	end
+
 	local redHumans, blueHumans = getHumanPitchPlayers()
 	local totalHumans = #redHumans + #blueHumans
 	local phase = (Workspace:GetAttribute("MatchPhase") :: string?) or "Waiting"
@@ -418,6 +430,11 @@ local function reconcile4v4Roster()
 	balanceSide("Red", desiredRedBots)
 	balanceSide("Blue", desiredBlueBots)
 end
+
+-- React immediately when a player toggles Bots ON or OFF
+Workspace:GetAttributeChangedSignal("BotsEnabled"):Connect(function()
+	reconcile4v4Roster()
+end)
 
 local function clampPitchXZ(x: number, z: number): (number, number)
 	local halfW = (Config.Pitch.Width * 0.5) - 2.5

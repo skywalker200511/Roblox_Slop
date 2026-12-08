@@ -13,7 +13,7 @@
 -- 5. Drives the Post-Goal Scorer Celebration focus window followed by the 20Hz
 --    Goal Replay recorder + strike yardage + 3-phase speed curve + 75% skip voting
 -- 6. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
---    1.5s Standing Tackle / Poke)
+--    1.5s Standing Tackle / Poke) and handles opt-in 4v4 BotsEnabled toggle.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -66,6 +66,7 @@ local PlayerDataSyncRemote = makeRemote("PlayerDataSync")
 local pitchRefs = PitchBuilder.build()
 local lobbyRefs = LobbyBuilder.build()
 
+workspace:SetAttribute("BotsEnabled", false)
 workspace:SetAttribute("GoalCelebrationActive", false)
 workspace:SetAttribute("GoalScorerUserId", 0)
 workspace:SetAttribute("GoalScoringTeam", "")
@@ -590,6 +591,11 @@ LobbyActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any
 		enterPracticeMode(player)
 	elseif actionName == "ExitToLobby" then
 		exitMatchToLobby(player)
+	elseif actionName == "ToggleBots" then
+		local cur = workspace:GetAttribute("BotsEnabled") == true
+		workspace:SetAttribute("BotsEnabled", not cur)
+	elseif actionName == "SetBotsEnabled" and typeof(payload) == "boolean" then
+		workspace:SetAttribute("BotsEnabled", payload)
 	end
 end)
 
