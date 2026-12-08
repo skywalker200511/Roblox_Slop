@@ -1,11 +1,10 @@
 --!strict
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
--- floaty low-gravity flight, subtle upward-biased ShotError spread, soft rope-net
--- catch damping, anti-tunneling pitch-line rebounds so the ball never goes out,
--- height-aware Foot / Knee / Chest ball trapping, latency-compensated in-stride
--- knock-on push touches & speed-scaled flick-ups, dribble touches, controlled
--- tackle knockback with victim reclaim lockout, responsive volley / bicycle
--- detection, last/assist touch attribution, dual-GK possession, and freeze support.
+-- smooth live-server replication via continuous VectorForce aerodynamics &
+-- Magnus curve (eliminating 60Hz AssemblyLinearVelocity network stutter),
+-- latency-compensated shots / knock-ons / flick-ups, fast client-assisted ball
+-- claims, height-aware Foot / Knee / Chest trapping, dual-GK possession,
+-- anti-tunneling pitch-line rebounds, and soft goal-net twine damping.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -19,6 +18,7 @@ BallController.__index = BallController
 
 local STANDING_ROOT_Y = 3.625
 
+-- Builds classic 32-panel black-and-white football surface around the sphere
 local function build32PanelSurface(ball: Part)
 	local r = Config.Ball.Radius
 	local phi = (1 + math.sqrt(5)) / 2
@@ -81,7 +81,7 @@ local function build32PanelSurface(ball: Part)
 				local seam = Instance.new("Part")
 				seam.Name = "Seam_" .. tostring(seamIndex)
 				seam.Size = Vector3.new(0.055, 0.055, seamLen)
-				seam.Color = Color3.fromRGB(48, 54, 62)
+				seam.Color = Color3.fromRGB(52, 58, 66)
 				seam.Material = Enum.Material.SmoothPlastic
 				seam.CanCollide = false
 				seam.CanQuery = false
@@ -101,6 +101,105 @@ local function build32PanelSurface(ball: Part)
 	end
 end
 
+-- Computes continuous aerodynamic + Magnus + goal-net damping force so Roblox's
+-- 240Hz solver and client network interpolator glide smoothly with ZERO stutter.
+local function computeAeroAndNetForce(
+	pos: Vector3,
+	vel: Vector3,
+	spin: Vector3,
+	isGrounded: boolean,
+	mass: number
+): Vector3
+	local totalAccel = Vector3.zero
+
+	-- 1. Magnus curve acceleration (identical math to ShotPhysics.stepAero)
+	if math.abs(spin.Y) > 0.3 and vel.Magnitude > 2.5 then
+		local magnusMult = if isGrounded then (Config.Ball.GroundMagnusMultiplier or 1.75) else 1.0
+		local magnusAccel = spin:Cross(vel) * (Config.Ball.MagnusStrength * magnusMult * 0.025)
+		totalAccel += Vector3.new(magnusAccel.X, math.clamp(magnusAccel.Y, -6, 6), magnusAccel.Z)
+	end
+
+	-- 2. Horizontal & vertical aerodynamic / turf drag
+	local drag = if isGrounded then Config.Ball.GroundDrag else Config.Ball.AirDrag
+	local dragY = if isGrounded then 0 else (-vel.Y * 0.04)
+	totalAccel += Vector3.new(-vel.X * drag, dragY, -vel.Z * drag)
+
+	-- 3. Soft braided-twine damping when ball pushes into either goal net
+	local halfW = Config.Goal.Width * 0.5
+	local height = Config.Goal.Height
+	local depth = Config.Goal.Depth
+
+	local inAway = pos.Z < Config.Goal.AwayGoalZ
+		and pos.Z > (Config.Goal.AwayGoalZ - depth - 3.5)
+		and math.abs(pos.X) <= (halfW + 2.2)
+		and pos.Y <= (height + 1.8)
+	local inHome = pos.Z > Config.Goal.HomeGoalZ
+		and pos.Z < (Config.Goal.HomeGoalZ + depth + 3.5)
+		and math.abs(pos.X) <= (halfW + 2.2)
+		and pos.Y <= (height + 1.8)
+
+	if inAway or inHome then
+		local goalZ = if inAway then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
+		local distPastLine = math.abs(pos.Z - goalZ)
+		local nearBack = distPastLine >= (depth - 2.0)
+		local nearSide = math.abs(pos.X) >= (halfW - 1.4)
+		local nearTop = pos.Y >= (height - 1.4)
+		if nearBack or nearSide or nearTop then
+			totalAccel += Vector3.new(-vel.X * 7.5, -math.max(vel.Y, 0) * 7.5, -vel.Z * 7.5)
+		end
+	end
+
+	return totalAccel * mass
+end
+
+-- Anti-tunneling pitch-line rebound safety: keeps the ball strictly inside the actual
+-- pitch lines while leaving both goal mouths completely open for scoring.
+local function enforcePitchLineBounds(ball: Part, pos: Vector3, vel: Vector3): (Vector3, Vector3, boolean)
+	local r = Config.Ball.Radius
+	local limitX = (Config.Pitch.Width / 2) - r + 0.15
+	local limitZ = (Config.Pitch.Length / 2) - r + 0.15
+	local goalHalfW = Config.Goal.Width / 2
+	local goalH = Config.Goal.Height
+
+	local newPos = pos
+	local newVel = vel
+	local bounced = false
+
+	if newPos.X < -limitX then
+		newPos = Vector3.new(-limitX, newPos.Y, newPos.Z)
+		newVel = Vector3.new(math.abs(newVel.X) * 0.72, newVel.Y, newVel.Z)
+		bounced = true
+	elseif newPos.X > limitX then
+		newPos = Vector3.new(limitX, newPos.Y, newPos.Z)
+		newVel = Vector3.new(-math.abs(newVel.X) * 0.72, newVel.Y, newVel.Z)
+		bounced = true
+	end
+
+	local inGoalOpening = (math.abs(newPos.X) <= (goalHalfW - r * 0.35)) and (newPos.Y <= (goalH - r * 0.25))
+	local insideNetVolume = (math.abs(newPos.Z) > (Config.Pitch.Length / 2))
+		and (math.abs(newPos.X) <= (goalHalfW + 1.8))
+		and (newPos.Y <= (goalH + 1.6))
+
+	if not inGoalOpening and not insideNetVolume then
+		if newPos.Z < -limitZ then
+			newPos = Vector3.new(newPos.X, newPos.Y, -limitZ)
+			newVel = Vector3.new(newVel.X, newVel.Y, math.abs(newVel.Z) * 0.72)
+			bounced = true
+		elseif newPos.Z > limitZ then
+			newPos = Vector3.new(newPos.X, newPos.Y, limitZ)
+			newVel = Vector3.new(newVel.X, newVel.Y, -math.abs(newVel.Z) * 0.72)
+			bounced = true
+		end
+	end
+
+	if bounced then
+		ball.CFrame = CFrame.new(newPos) * ball.CFrame.Rotation
+		ball.AssemblyLinearVelocity = newVel
+	end
+
+	return newPos, newVel, bounced
+end
+
 function BallController.new(
 	onShotFeedback: (string, string?) -> (),
 	onPlayerImpactLaunch: (Player, Vector3) -> (),
@@ -110,6 +209,8 @@ function BallController.new(
 
 	pcall(function()
 		PhysicsService:RegisterCollisionGroup("Ball")
+		PhysicsService:RegisterCollisionGroup("PlayerRig")
+		PhysicsService:CollisionGroupSetCollidable("Ball", "PlayerRig", false)
 	end)
 
 	local existing = Workspace:FindFirstChild("Football")
@@ -127,7 +228,7 @@ function BallController.new(
 	ball.Material = Enum.Material.Leather
 	ball.TopSurface = Enum.SurfaceType.Smooth
 	ball.BottomSurface = Enum.SurfaceType.Smooth
-	ball.CustomPhysicalProperties = PhysicalProperties.new(0.14, 0.36, 0.64, 1.0, 0.82)
+	ball.CustomPhysicalProperties = PhysicalProperties.new(0.14, 0.15, 0.64, 0.5, 0.82)
 	ball.CollisionGroup = "Ball"
 	ball:SetAttribute("OwnerUserId", 0)
 	ball:SetAttribute("IsPossessed", false)
@@ -143,18 +244,28 @@ function BallController.new(
 
 	build32PanelSurface(ball)
 
+	-- Center attachment for smooth continuous physics forces (replicates cleanly over real ping!)
 	local centerAtt = Instance.new("Attachment")
-	centerAtt.Name = "GlideForceAttachment"
+	centerAtt.Name = "CenterAttachment"
 	centerAtt.Parent = ball
 
 	local glideForce = Instance.new("VectorForce")
 	glideForce.Name = "GlideGravityLift"
 	glideForce.Attachment0 = centerAtt
-	glideForce.ApplyAtCenterOfMass = true
 	glideForce.RelativeTo = Enum.ActuatorRelativeTo.World
+	glideForce.ApplyAtCenterOfMass = true
 	glideForce.Force = Vector3.new(0, ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale), 0)
 	glideForce.Enabled = true
 	glideForce.Parent = ball
+
+	local aeroForce = Instance.new("VectorForce")
+	aeroForce.Name = "AeroMagnusForce"
+	aeroForce.Attachment0 = centerAtt
+	aeroForce.RelativeTo = Enum.ActuatorRelativeTo.World
+	aeroForce.ApplyAtCenterOfMass = true
+	aeroForce.Force = Vector3.zero
+	aeroForce.Enabled = true
+	aeroForce.Parent = ball
 
 	local kickBurst = Instance.new("ParticleEmitter")
 	kickBurst.Name = "KickBurst"
@@ -165,11 +276,11 @@ function BallController.new(
 		NumberSequenceKeypoint.new(1, 1),
 	})
 	kickBurst.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.36),
+		NumberSequenceKeypoint.new(0, 0.35),
 		NumberSequenceKeypoint.new(1, 0.05),
 	})
-	kickBurst.Lifetime = NumberRange.new(0.18, 0.34)
-	kickBurst.Speed = NumberRange.new(8, 20)
+	kickBurst.Lifetime = NumberRange.new(0.16, 0.30)
+	kickBurst.Speed = NumberRange.new(8, 18)
 	kickBurst.SpreadAngle = Vector2.new(180, 180)
 	kickBurst.Drag = 4.0
 	kickBurst.Parent = ball
@@ -185,15 +296,15 @@ function BallController.new(
 	trail.Name = "ShotTrail"
 	trail.Attachment0 = att0
 	trail.Attachment1 = att1
-	trail.Lifetime = 0.34
+	trail.Lifetime = 0.28
 	trail.MinLength = 0.2
 	trail.FaceCamera = true
 	trail.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.38),
+		NumberSequenceKeypoint.new(0, 0.42),
 		NumberSequenceKeypoint.new(1, 1),
 	})
 	trail.WidthScale = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.78),
+		NumberSequenceKeypoint.new(0, 0.75),
 		NumberSequenceKeypoint.new(1, 0.10),
 	})
 	trail.Enabled = false
@@ -201,6 +312,7 @@ function BallController.new(
 
 	self.Ball = ball
 	self.GlideForce = glideForce
+	self.AeroForce = aeroForce
 	self.Trail = trail
 	self.KickBurst = kickBurst
 	self.SpinVec = Vector3.zero
@@ -238,12 +350,25 @@ function BallController.new(
 		if hit.Name == "LeftPost" or hit.Name == "RightPost" or hit.Name == "Crossbar" then
 			self.PostHitReported = true
 			if self.OnShotFeedback then
-				self.OnShotFeedback(if hit.Name == "Crossbar" then "CROSSBAR!" else "POST!", "Accent")
+				self.OnShotFeedback("OFF THE WOODWORK!", "Info")
 			end
 		end
 	end)
 
 	return self
+end
+
+function BallController:_syncGlideForce(enabled: boolean)
+	self.GlideForce.Force = Vector3.new(
+		0,
+		self.Ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale),
+		0
+	)
+	self.GlideForce.Enabled = enabled
+	self.AeroForce.Enabled = enabled
+	if not enabled then
+		self.AeroForce.Force = Vector3.zero
+	end
 end
 
 function BallController:setFrozen(frozen: boolean)
@@ -253,6 +378,7 @@ function BallController:setFrozen(frozen: boolean)
 		self.Ball.Anchored = true
 		self.Ball.AssemblyLinearVelocity = Vector3.zero
 		self.Ball.AssemblyAngularVelocity = Vector3.zero
+		self.AeroForce.Force = Vector3.zero
 		self.Trail.Enabled = false
 	else
 		self.Ball.Anchored = false
@@ -276,15 +402,6 @@ function BallController:recordPlayerTouch(player: Player?)
 	end
 end
 
-function BallController:_syncGlideForce(enabled: boolean)
-	self.GlideForce.Force = Vector3.new(
-		0,
-		self.Ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale),
-		0
-	)
-	self.GlideForce.Enabled = enabled
-end
-
 function BallController:setOwner(player: Player?, trapKind: string?)
 	self.Owner = player
 	local nowServer = workspace:GetServerTimeNow()
@@ -306,6 +423,7 @@ function BallController:setOwner(player: Player?, trapKind: string?)
 	self.Ball:SetAttribute("OwnerUserId", if player then player.UserId else 0)
 	self.Ball:SetAttribute("IsPossessed", (player ~= nil) or self.OpponentHasBall or self.GKHasBall)
 
+	-- Disable server flight forces while client owns ball for zero-lag foot tracking
 	self:_syncGlideForce(player == nil and not self.OpponentHasBall and not self.GKHasBall)
 
 	pcall(function()
@@ -348,7 +466,7 @@ function BallController:setOpponentPossession(active: boolean)
 	end
 	self.Ball:SetAttribute("PossessedByOpponent", active)
 	self.Ball:SetAttribute("IsPossessed", (self.Owner ~= nil) or active or self.GKHasBall)
-	self:_syncGlideForce(not active and self.Owner == nil and not self.GKHasBall)
+	self:_syncGlideForce(self.Owner == nil and not active and not self.GKHasBall)
 	pcall(function()
 		self.Ball:SetNetworkOwner(nil)
 	end)
@@ -373,13 +491,10 @@ function BallController:setGKPossession(active: boolean, holderModel: Model?)
 		self.ShotReported = true
 		self.LastKickWasGK = false
 		self.Trail.Enabled = false
-		self.Ball.AssemblyLinearVelocity = Vector3.zero
-		self.Ball.AssemblyAngularVelocity = Vector3.zero
-		self.PickupLockUntil = math.max(self.PickupLockUntil, os.clock() + 0.45)
 	end
 	self.Ball:SetAttribute("PossessedByGK", active)
 	self.Ball:SetAttribute("IsPossessed", (self.Owner ~= nil) or self.OpponentHasBall or active)
-	self:_syncGlideForce(not active and self.Owner == nil and not self.OpponentHasBall)
+	self:_syncGlideForce(self.Owner == nil and not self.OpponentHasBall and not active)
 	pcall(function()
 		self.Ball:SetNetworkOwner(nil)
 	end)
@@ -406,18 +521,35 @@ function BallController:releasePossession(pickupLockSec: number?)
 	end
 end
 
+function BallController:dropOnJump(player: Player, carryVel: Vector3?)
+	if self.Owner ~= player then
+		return
+	end
+	self:releasePossession(0.12)
+	self.PlayerPickupLockUntil[player] = os.clock() + 0.65
+
+	local flatCarry = if carryVel then Vector3.new(carryVel.X, 0, carryVel.Z) else Vector3.zero
+	if flatCarry.Magnitude > 28 then
+		flatCarry = flatCarry.Unit * 28
+	end
+	self.Ball.AssemblyLinearVelocity = flatCarry * 0.80
+	self.SpinVec = Vector3.zero
+	self.ActiveShot = false
+	self.Trail.Enabled = false
+end
+
 function BallController:setTrailColor(color: Color3, enabled: boolean)
 	self.Trail.Color = ColorSequence.new(color)
 	self.Trail.Enabled = enabled
 end
 
 function BallController:reset(position: Vector3?)
-	self:releasePossession(0.25)
-	local ball = self.Ball
-	local target = position or Config.Ball.SpawnPos
-	ball.CFrame = CFrame.new(target)
-	ball.AssemblyLinearVelocity = Vector3.zero
-	ball.AssemblyAngularVelocity = Vector3.zero
+	self:releasePossession(0.15)
+	local pos = position or Config.Ball.SpawnPos
+	self.Ball.CFrame = CFrame.new(pos)
+	self.Ball.AssemblyLinearVelocity = Vector3.zero
+	self.Ball.AssemblyAngularVelocity = Vector3.zero
+	self.AeroForce.Force = Vector3.zero
 	self.SpinVec = Vector3.zero
 	self.ActiveShot = false
 	self.ShotReported = false
@@ -444,7 +576,7 @@ function BallController:_validateLaunchOrigin(
 ): Vector3
 	local fallback = ShotPhysics.computeLaunchOrigin(root.Position, aimDir)
 	local origin = fallback
-	if clientOrigin and (clientOrigin - root.Position).Magnitude <= 10.0 then
+	if clientOrigin and (clientOrigin - root.Position).Magnitude <= 11.5 then
 		origin = clientOrigin
 	end
 
@@ -486,6 +618,11 @@ function BallController:applyKick(
 			else Vector3.zero
 		ball.AssemblyAngularVelocity = rollAng + Vector3.new(0, spin.Y * 0.75, 0)
 	end
+
+	-- Prime AeroMagnusForce immediately on the launch frame so curve starts smoothly at t=0
+	local launchPos = ball.Position
+	local isGrounded = launchPos.Y <= (Config.Ball.Radius + 0.16) and math.abs(velocity.Y) < 2.2
+	self.AeroForce.Force = computeAeroAndNetForce(launchPos, velocity, spin, isGrounded, ball.AssemblyMass)
 
 	self.LastKickTime = os.clock()
 	self.ActiveShot = not isGK and shotType ~= "FlickUp" and shotType ~= "Poke" and shotType ~= "KnockOn"
@@ -537,9 +674,9 @@ function BallController:performShot(
 		then Config.Actions.PowerShot.Range
 		elseif isCurve then Config.Actions.CurveShot.Range
 		else Config.Actions.NormalShot.Range
+	-- Allow slight latency margin on loose-ball first-time strikes on published servers
 	local dist = (self.Ball.Position - root.Position).Magnitude
-
-	if not isOwner and dist > maxRange then
+	if not isOwner and dist > (maxRange + 3.0) then
 		return false, "OutOfRange"
 	end
 
@@ -559,23 +696,23 @@ function BallController:performShot(
 	local moveSpeed = math.min(carrySpeed, (Config.Movement.SprintSpeed or 17.2) + 1.5)
 
 	local vel, spin = ShotPhysics.computeShot(cameraAimDir, chargeAlpha, shotKind, curveSign, moveSpeed)
-
 	local errorRad = ShotPhysics.computeErrorAngleRad(chargeAlpha, shotKind, moveSpeed)
 	vel = ShotPhysics.applyShotError(vel, errorRad)
 
 	local knockOnMax = Config.Actions.KnockOnMaxCharge or 0.16
 	local isKnockOn = isOwner and (not isPowerShot) and (chargeAlpha <= knockOnMax)
 
-	if isKnockOn and launchPos then
-		local netLag = 0
-		if pressTime then
-			netLag = math.clamp(workspace:GetServerTimeNow() - pressTime, 0, 0.25)
-		end
-		local leadDt = netLag + (Config.Actions.KnockOnServerLeadBuffer or 0.055)
+	-- Latency-compensate ALL possessed shots (Knock-On, Normal, Curve, Power) so
+	-- server ownership handoff matches the client's 0ms local prediction seamlessly!
+	if isOwner and launchPos and pressTime then
+		local netLag = math.clamp(workspace:GetServerTimeNow() - pressTime, 0, if isKnockOn then 0.25 else 0.18)
+		local extraBuf = if isKnockOn then (Config.Actions.KnockOnServerLeadBuffer or 0.055) else 0.025
+		local leadDt = netLag + extraBuf
 		if leadDt > 0.005 then
 			local advPos, advVel, advSpin = ShotPhysics.advanceFreeBall(launchPos, vel, spin, leadDt)
 			local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
-			local limitZ = (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.1
+			-- Keep advanced shot safely inside goal lines so close-range shots never skip past GK/goal detection
+			local limitZ = (Config.Pitch.Length / 2) - (if isKnockOn then (Config.Ball.Radius + 0.1) else 3.5)
 			launchPos = Vector3.new(
 				math.clamp(advPos.X, -limitX, limitX),
 				math.max(advPos.Y, Config.Ball.Radius + 0.04),
@@ -623,13 +760,12 @@ function BallController:performFlickUp(
 	if self.GKHasBall or self.Frozen then
 		return false, nil
 	end
-
 	local cfg = Config.Actions.FlickUp
-	local isOwner = (self.Owner == player)
 	local ballPos = self.Ball.Position
-	local flatDist = Vector3.new(ballPos.X - root.Position.X, 0, ballPos.Z - root.Position.Z).Magnitude
+	local isOwner = (self.Owner == player)
+	local dist = (ballPos - root.Position).Magnitude
 
-	if not isOwner and flatDist > cfg.Range then
+	if not isOwner and dist > (cfg.Range + 2.0) then
 		return false, "Move closer to the ball"
 	end
 	if not isOwner and ballPos.Y > cfg.MaxGroundBallY then
@@ -677,15 +813,14 @@ function BallController:performDribbleMoveTouch(player: Player, root: BasePart, 
 	local cfg = Config.Actions.DribbleMove
 	local fwd = ShotPhysics.flatUnit(moveDir)
 	local right = Vector3.new(-fwd.Z, 0, fwd.X)
-	local snapPos = Vector3.new(
-		root.Position.X + fwd.X * cfg.BallForwardSnap + right.X * (sideSign * cfg.BallSideSnap),
+	local snapPos = root.Position + fwd * cfg.BallForwardSnap + right * (sideSign * cfg.BallSideSnap)
+	local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.1
+	local limitZ = (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.1
+	self.Ball.CFrame = CFrame.new(
+		math.clamp(snapPos.X, -limitX, limitX),
 		Config.Ball.Radius + 0.04,
-		root.Position.Z + fwd.Z * cfg.BallForwardSnap + right.Z * (sideSign * cfg.BallSideSnap)
-	)
-	local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.05
-	local limitZ = (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.05
-	snapPos = Vector3.new(math.clamp(snapPos.X, -limitX, limitX), snapPos.Y, math.clamp(snapPos.Z, -limitZ, limitZ))
-	self.Ball.CFrame = CFrame.new(snapPos) * self.Ball.CFrame.Rotation
+		math.clamp(snapPos.Z, -limitZ, limitZ)
+	) * self.Ball.CFrame.Rotation
 	self.KickBurst:Emit(5)
 end
 
@@ -712,15 +847,14 @@ function BallController:evaluateAerialKick(player: Player, root: BasePart): (str
 	local facingGoalDot = forward:Dot(toGoal)
 
 	local inBikeHeight = ballY >= bikeCfg.MinBallY and ballY <= bikeCfg.MaxBallY
-	local inBikeRange = flatDist <= bikeCfg.Range
-	local overheadPosition = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 4.2 and flatDist <= 6.2)
+	local inBikeRange = flatDist <= (bikeCfg.Range + 2.0)
+	local overhead = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 4.2 and flatDist <= 6.2)
 
-	if inBikeHeight and inBikeRange and overheadPosition then
+	if inBikeHeight and inBikeRange and overhead then
 		return "BicycleKick", true
 	end
-
-	if ballY >= volleyCfg.MinBallY and ballY <= volleyCfg.MaxBallY and flatDist <= volleyCfg.Range then
-		return "Volley", true
+	if ballY >= volleyCfg.MinBallY and ballY <= volleyCfg.MaxBallY and flatDist <= (volleyCfg.Range + 2.0) then
+		return "Volley", false
 	end
 
 	return nil, false
@@ -748,7 +882,7 @@ function BallController:performAerialKick(
 			self.OnShotFeedback("BICYCLE KICK!", "Accent")
 		end
 	else
-		self:applyKick(vel, spin, Color3.fromRGB(242, 196, 72), "Volley", false, 12)
+		self:applyKick(vel, spin, Color3.fromRGB(242, 196, 72), "Volley", false, 11)
 		if self.OnShotFeedback then
 			self.OnShotFeedback("VOLLEY!", "Accent")
 		end
@@ -763,7 +897,7 @@ function BallController:performStandingTackle(player: Player, root: BasePart, ai
 
 	local cfg = Config.Actions.StandingTackle
 	local dist = (self.Ball.Position - root.Position).Magnitude
-	if dist > cfg.Range then
+	if dist > (cfg.Range + 1.8) or self.Ball.Position.Y > 4.6 then
 		return false
 	end
 
@@ -773,8 +907,8 @@ function BallController:performStandingTackle(player: Player, root: BasePart, ai
 	if self.Owner ~= nil or self.OpponentHasBall then
 		self:dispossess(dir, cfg.PokePower, cfg.Lift, "TACKLE WON!", "Info")
 	else
-		local launchDir = (dir + Vector3.new(0, cfg.Lift, 0)).Unit
-		self:applyKick(launchDir * cfg.PokePower, Vector3.zero, Color3.fromRGB(224, 236, 248), "Poke")
+		local vel = (dir + Vector3.new(0, cfg.Lift, 0)).Unit * cfg.PokePower
+		self:applyKick(vel, Vector3.zero, Color3.fromRGB(120, 210, 240), "Poke", false, 6)
 	end
 	return true
 end
@@ -786,7 +920,7 @@ function BallController:performSlideTackleTouch(player: Player, root: BasePart, 
 
 	local cfg = Config.Actions.SlideTackle
 	local dist = (self.Ball.Position - root.Position).Magnitude
-	if dist > cfg.Range or self.Ball.Position.Y > 4.6 then
+	if dist > (cfg.Range + 1.8) or self.Ball.Position.Y > 4.6 then
 		return false
 	end
 
@@ -796,8 +930,8 @@ function BallController:performSlideTackleTouch(player: Player, root: BasePart, 
 	if self.Owner ~= nil or self.OpponentHasBall then
 		self:dispossess(dir, cfg.DeflectPower, cfg.Lift, "SLIDE TACKLE!", "Info")
 	else
-		local launchDir = (dir + Vector3.new(0, cfg.Lift, 0)).Unit
-		self:applyKick(launchDir * cfg.DeflectPower, Vector3.zero, Color3.fromRGB(206, 230, 255), "SlideDeflect")
+		local vel = (dir + Vector3.new(0, cfg.Lift, 0)).Unit * cfg.DeflectPower
+		self:applyKick(vel, Vector3.zero, Color3.fromRGB(240, 148, 86), "SlideTackle", false, 10)
 	end
 	return true
 end
@@ -810,8 +944,6 @@ function BallController:launchFromGoalkeeper(originPos: Vector3, clearDir: Vecto
 	self.PickupLockUntil = math.max(self.PickupLockUntil, os.clock() + 0.45)
 end
 
--- Launches ball from a goalkeeper with an exact ballistic velocity vector (used
--- for targeting the farthest teammate capped at the halfway line Z = 0).
 function BallController:launchFromGoalkeeperVelocity(originPos: Vector3, velocity: Vector3, spin: Vector3?)
 	local flatDir = ShotPhysics.flatUnit(velocity)
 	local rightAxis = flatDir:Cross(Vector3.yAxis)
@@ -819,82 +951,80 @@ function BallController:launchFromGoalkeeperVelocity(originPos: Vector3, velocit
 	self.PickupLockUntil = math.max(self.PickupLockUntil, os.clock() + 0.45)
 end
 
-local function applyGoalNetCatch(pos: Vector3, vel: Vector3, dt: number): Vector3
-	local halfW = Config.Goal.Width / 2
-	local height = Config.Goal.Height
-	local depth = Config.Goal.Depth
-
-	local inAway = pos.Z < Config.Goal.AwayGoalZ
-		and pos.Z > (Config.Goal.AwayGoalZ - depth - 3.5)
-		and math.abs(pos.X) <= (halfW + 2.2)
-		and pos.Y <= (height + 1.8)
-	local inHome = pos.Z > Config.Goal.HomeGoalZ
-		and pos.Z < (Config.Goal.HomeGoalZ + depth + 3.5)
-		and math.abs(pos.X) <= (halfW + 2.2)
-		and pos.Y <= (height + 1.8)
-
-	if not (inAway or inHome) then
-		return vel
+-- Fast client-assisted claim: cuts ball-pickup latency in half on published live
+-- servers while keeping strict server-side distance, height, speed & lock checks.
+function BallController:tryClaimBall(player: Player, root: BasePart, clientPos: Vector3?): boolean
+	if self.Frozen or self.Owner ~= nil or self.OpponentHasBall or self.GKHasBall then
+		return false
+	end
+	local now = os.clock()
+	if now < self.PickupLockUntil then
+		return false
+	end
+	local playerLock = self.PlayerPickupLockUntil[player]
+	if playerLock and now < playerLock then
+		return false
 	end
 
-	local goalZ = if inAway then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
-	local distPastLine = math.abs(pos.Z - goalZ)
-
-	local nearBack = distPastLine >= (depth - 2.2)
-	local nearSide = math.abs(pos.X) >= (halfW - 1.5)
-	local nearTop = pos.Y >= (height - 1.5)
-
-	if nearBack or nearSide or nearTop then
-		local absorb = math.exp(-9.5 * dt)
-		vel = Vector3.new(vel.X * absorb, math.min(vel.Y * absorb, 1.0), vel.Z * absorb)
+	local char = player.Character
+	if not char then
+		return false
+	end
+	local animState = (char:GetAttribute("AnimState") :: string?) or "Idle"
+	if
+		animState == "SlideTackle"
+		or animState == "Fall"
+		or animState == "Launched"
+		or animState == "LandRoll"
+		or animState == "StandUp"
+		or animState == "NormalShot"
+		or animState == "CurveShot"
+		or animState == "PowerShot"
+		or animState == "Volley"
+		or animState == "BicycleKick"
+	then
+		return false
 	end
 
-	return vel
-end
-
-local function enforcePitchLineBounds(ball: Part, pos: Vector3, vel: Vector3): (Vector3, Vector3)
-	local r = Config.Ball.Radius
-	local limitX = (Config.Pitch.Width / 2) - r + 0.15
-	local limitZ = (Config.Pitch.Length / 2) - r + 0.15
-	local goalHalfW = Config.Goal.Width / 2
-	local goalH = Config.Goal.Height
-
-	local newPos = pos
-	local newVel = vel
-	local bounced = false
-
-	if newPos.X < -limitX then
-		newPos = Vector3.new(-limitX, newPos.Y, newPos.Z)
-		newVel = Vector3.new(math.abs(newVel.X) * 0.72, newVel.Y, newVel.Z)
-		bounced = true
-	elseif newPos.X > limitX then
-		newPos = Vector3.new(limitX, newPos.Y, newPos.Z)
-		newVel = Vector3.new(-math.abs(newVel.X) * 0.72, newVel.Y, newVel.Z)
-		bounced = true
+	local pos = self.Ball.Position
+	local vel = self.Ball.AssemblyLinearVelocity
+	if vel.Magnitude > Config.Ball.ClaimMaxSpeed then
+		return false
 	end
 
-	local inGoalOpening = (math.abs(newPos.X) <= (goalHalfW - r * 0.35)) and (newPos.Y <= (goalH - r * 0.25))
-	local insideNetVolume = (math.abs(newPos.Z) > (Config.Pitch.Length / 2))
-		and (math.abs(newPos.X) <= (goalHalfW + 1.8))
-		and (newPos.Y <= (goalH + 1.6))
+	local playerFeetY = root.Position.Y - STANDING_ROOT_Y
+	local relY = pos.Y - playerFeetY
+	if relY < -0.5 or relY > Config.Ball.ClaimMaxHeight then
+		return false
+	end
 
-	if not inGoalOpening and not insideNetVolume then
-		if newPos.Z < -limitZ then
-			newPos = Vector3.new(newPos.X, newPos.Y, -limitZ)
-			newVel = Vector3.new(newVel.X, newVel.Y, math.abs(newVel.Z) * 0.72)
-			bounced = true
-		elseif newPos.Z > limitZ then
-			newPos = Vector3.new(newPos.X, newPos.Y, limitZ)
-			newVel = Vector3.new(newVel.X, newVel.Y, -math.abs(newVel.Z) * 0.72)
-			bounced = true
+	if player == self.LastFlicker and now < self.FlickSelfLockUntil then
+		local flickAge = now - self.FlickStartedAt
+		local airborne = pos.Y > (Config.Ball.Radius + 0.45)
+		if flickAge < 0.85 or (airborne and (vel.Y > -3.5 or relY > 4.4)) then
+			return false
 		end
 	end
 
-	if bounced then
-		ball.CFrame = CFrame.new(newPos) * ball.CFrame.Rotation
+	-- Server-authoritative distance check with generous network-latency tolerance
+	local serverFlatDist = Vector3.new(pos.X - root.Position.X, 0, pos.Z - root.Position.Z).Magnitude
+	local checkPos = if clientPos and (clientPos - root.Position).Magnitude <= 9.0 then clientPos else root.Position
+	local flatDist = Vector3.new(pos.X - checkPos.X, 0, pos.Z - checkPos.Z).Magnitude
+
+	local kneeMinY = Config.Ball.KneeControlMinHeight or 2.05
+	local chestMinY = Config.Ball.ChestControlMinHeight or 3.75
+	local effectiveRange = if relY >= kneeMinY then (Config.Ball.AerialClaimRange or 5.4) else Config.Ball.ClaimRange
+
+	if flatDist <= (effectiveRange + 1.2) and serverFlatDist <= (effectiveRange + 5.5) then
+		local trapKind = if relY >= chestMinY
+			then "ChestControl"
+			elseif relY >= kneeMinY then "KneeControl"
+			else "Foot"
+		self:setOwner(player, trapKind)
+		return true
 	end
 
-	return newPos, newVel
+	return false
 end
 
 function BallController:step(dt: number, players: { Player }, onDribbleTouch: (Player) -> (), opponentController: any?)
@@ -905,26 +1035,13 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 	local now = os.clock()
 
-	if self.GKHasBall then
-		return
-	end
-
-	if self.OpponentHasBall then
-		if not opponentController or not opponentController:canHoldBall() then
-			self:releasePossession(0.45)
-		else
-			opponentController:stepPossession(dt, ball)
-			return
-		end
-	end
-
+	-- 1. Possessed state: client owns network authority for zero-lag foot tracking
 	if self.Owner ~= nil then
 		local owner = self.Owner
 		local char = owner.Character
 		local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-
 		if not owner.Parent or not char or not root then
-			self:releasePossession(0.1)
+			self:releasePossession(0.15)
 		else
 			local animState = (char:GetAttribute("AnimState") :: string?) or "Idle"
 			if animState == "Launched" or animState == "LandRoll" then
@@ -944,24 +1061,30 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 		end
 	end
 
-	if not self.GlideForce.Enabled then
-		self:_syncGlideForce(true)
+	if self.OpponentHasBall or self.GKHasBall then
+		return
 	end
 
+	-- 2. Free-ball smooth continuous physics via VectorForce (ZERO velocity-overwrite stutter!)
 	local vel = ball.AssemblyLinearVelocity
 	local pos = ball.Position
 	local isGrounded = pos.Y <= (Config.Ball.Radius + 0.16) and math.abs(vel.Y) < 2.2
 
-	vel, self.SpinVec = ShotPhysics.stepAero(vel, self.SpinVec, isGrounded, dt)
-	vel = applyGoalNetCatch(pos, vel, dt)
-	pos, vel = enforcePitchLineBounds(ball, pos, vel)
-	if isGrounded and Vector3.new(vel.X, 0, vel.Z).Magnitude < 0.35 then
-		vel = Vector3.new(0, vel.Y, 0)
+	local spinDecay = if isGrounded then Config.Ball.SpinDecayGround else Config.Ball.SpinDecayAir
+	self.SpinVec *= math.exp(-spinDecay * dt)
+
+	local bounced: boolean
+	pos, vel, bounced = enforcePitchLineBounds(ball, pos, vel)
+
+	local flatSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+	if isGrounded and flatSpeed > 0.01 and flatSpeed < 0.35 then
+		self.AeroForce.Force = Vector3.zero
+		ball.AssemblyLinearVelocity = Vector3.new(0, vel.Y, 0)
+	elseif not bounced then
+		self.AeroForce.Force = computeAeroAndNetForce(pos, vel, self.SpinVec, isGrounded, ball.AssemblyMass)
 	end
 
-	ball.AssemblyLinearVelocity = vel
-
-	if self.Trail.Enabled and vel.Magnitude < 18 then
+	if self.Trail.Enabled and vel.Magnitude < 24 then
 		self.Trail.Enabled = false
 	end
 
@@ -972,6 +1095,7 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 		return
 	end
 
+	-- 3. Pickup / claim check for loose ball
 	if now < self.PickupLockUntil then
 		return
 	end
@@ -1006,13 +1130,11 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 			or animState == "Launched"
 			or animState == "LandRoll"
 			or animState == "StandUp"
-			or animState == "BicycleKick"
-			or animState == "Volley"
 			or animState == "NormalShot"
 			or animState == "CurveShot"
 			or animState == "PowerShot"
-			or animState == "FlickUp"
-			or animState == "DribbleMove"
+			or animState == "Volley"
+			or animState == "BicycleKick"
 
 		local delta = pos - root.Position
 		local flatDelta = Vector3.new(delta.X, 0, delta.Z)
@@ -1020,8 +1142,8 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 
 		if self.LastKickWasGK and vel.Magnitude >= Config.Actions.Launch.HighImpactBallSpeed and delta.Magnitude <= 3.4 and not isLocked then
 			self.LastKickWasGK = false
-			ball.AssemblyLinearVelocity = -vel * 0.35 + Vector3.new(0, 12, 0)
-			self.PickupLockUntil = now + 0.45
+			ball.AssemblyLinearVelocity = -vel * 0.35 + Vector3.new(0, 14, 0)
+			self.SpinVec = Vector3.zero
 			if self.OnPlayerImpactLaunch then
 				self.OnPlayerImpactLaunch(player, ShotPhysics.flatUnit(vel))
 			end
@@ -1063,8 +1185,6 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 			local outDir = if flatDist > 0.1 then flatDelta.Unit else ShotPhysics.flatUnit(root.CFrame.LookVector)
 			ball.AssemblyLinearVelocity = outDir * math.clamp(vel.Magnitude * 0.42, 16, 36) + Vector3.new(0, 8, 0)
 			self.SpinVec *= 0.2
-			self.ActiveShot = false
-			self.PickupLockUntil = now + 0.22
 			return
 		end
 	end

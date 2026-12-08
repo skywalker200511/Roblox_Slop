@@ -13,7 +13,7 @@
 -- 5. Drives the Post-Goal Scorer Celebration focus window followed by the 20Hz
 --    Goal Replay recorder + strike yardage + 3-phase speed curve + 75% skip voting
 -- 6. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
---    1.5s Standing Tackle / Poke) and handles opt-in 4v4 BotsEnabled toggle.
+--    1.5s Standing Tackle / Poke), fast ClaimBall handoff, and opt-in BotsEnabled toggle.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -722,7 +722,7 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		return
 	end
 
-	-- Route all Practice Mode actions (Shoot, FlickUp, ResetPlay) to PracticeManager
+	-- Route all Practice Mode actions (Shoot, FlickUp, ClaimBall, ResetPlay) to PracticeManager
 	if isPlayerInPractice(player) then
 		PracticeManager.handleAction(player, actionName, data)
 		return
@@ -745,6 +745,12 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	local char = player.Character
 	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
 	if not root then
+		return
+	end
+
+	if actionName == "ClaimBall" then
+		local clientPos = if typeof(data.pos) == "Vector3" then data.pos else nil
+		ballController:tryClaimBall(player, root, clientPos)
 		return
 	end
 

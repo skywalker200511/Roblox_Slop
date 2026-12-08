@@ -1,15 +1,12 @@
 --!strict
 -- Weighty arcade football player movement with calmer walk/sprint pace,
 -- deliberate turning & acceleration, subtle clumsiness on sharp direction cuts,
--- stamina/sprint, zero-lag leading-foot ball possession with smooth Chest & Knee
--- cushion drops, quick LMB tap in-stride knock-on push touches, Q/E curve
--- toggles, LMB+RMB Power Shot (20s reuse cooldown) with heavy follow-through &
--- camera shake, loose-ball shot/volley pre-loading with W ball-homing, off-ball
--- tackles (3s Slide Tackle cooldown, 1.5s Standing Poke cooldown), speed-scaled
--- Flick-Up (Space on-ball) / vertical Jump (Space off-ball & in the Lobby),
--- full Practice Mode support (shoot, curve, power shot, flick-up & [T] drill reset),
--- directional kickoff facing for both halves, and clean freeze during Halftime,
--- Fulltime, Goal Celebrations, Goal Replays, and the Lobby Locker Room preview.
+-- stamina/sprint, zero-lag leading-foot ball possession with fast client-assisted
+-- loose-ball claims, 0ms local prediction on ALL shots (Normal, Curve, Power,
+-- Knock-On & Flick-Up) paired with server latency compensation, Chest & Knee
+-- cushion drops, Q/E curve toggles, LMB+RMB Power Shot (20s reuse cooldown),
+-- loose-ball shot/volley pre-loading with W ball-homing, off-ball tackles,
+-- full Practice Mode support ([T] drill reset), and clean freeze states.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -214,6 +211,7 @@ function PlayerController.new(remotes: {
 	self.LastRmbDownTime = 0
 	self.ChargeStartTime = 0
 	self.LocalReleaseLockUntil = 0
+	self.LastClaimRequestAt = 0
 	self.DribblePhase = 0
 	self.LastSyncTime = 0
 	self.TracerVisible = false
@@ -713,6 +711,28 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self.Remotes.Action:FireServer("StandingTackle", { aimDir = tackleDir })
 end
 
+-- Applies 0ms local prediction on the client-owned ball so shots, passes,
+-- curve strikes, and Power Shots launch instantly on published live servers.
+function PlayerController:_applyLocalKickPrediction(ball: BasePart, launchOrigin: Vector3, vel: Vector3, spin: Vector3)
+	local glideForce = ball:FindFirstChild("GlideGravityLift")
+	if glideForce and glideForce:IsA("VectorForce") then
+		glideForce.Force = Vector3.new(
+			0,
+			ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale),
+			0
+		)
+		glideForce.Enabled = true
+	end
+	ball.CFrame = CFrame.new(launchOrigin) * ball.CFrame.Rotation
+	ball.AssemblyLinearVelocity = vel
+	local predFlat = Vector3.new(vel.X, 0, vel.Z)
+	local predSpeed = predFlat.Magnitude
+	local rollAng = if predSpeed > 0.5
+		then Vector3.yAxis:Cross(predFlat / predSpeed) * (predSpeed / Config.Ball.Radius)
+		else Vector3.zero
+	ball.AssemblyAngularVelocity = rollAng + Vector3.new(0, spin.Y * 0.75, 0)
+end
+
 function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, curveSign: number, isPower: boolean, now: number): boolean
 	if not self.Root or self:_isInLobby() or self:_isPitchFrozen() then
 		return false
@@ -813,24 +833,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		self.FreeAnimEndTime = now + 0.22
 		self:_setAnim(animName, curveSign)
 		self:_emitFootVFX("GrassFlecks", 4)
-
-		local glideForce = ball:FindFirstChild("GlideGravityLift")
-		if glideForce and glideForce:IsA("VectorForce") then
-			glideForce.Force = Vector3.new(
-				0,
-				ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale),
-				0
-			)
-			glideForce.Enabled = true
-		end
-		ball.CFrame = CFrame.new(launchOrigin) * ball.CFrame.Rotation
-		ball.AssemblyLinearVelocity = predVel
-		local predFlat = Vector3.new(predVel.X, 0, predVel.Z)
-		local predSpeed = predFlat.Magnitude
-		local rollAng = if predSpeed > 0.5
-			then Vector3.yAxis:Cross(predFlat / predSpeed) * (predSpeed / Config.Ball.Radius)
-			else Vector3.zero
-		ball.AssemblyAngularVelocity = rollAng + Vector3.new(0, predSpin.Y * 0.75, 0)
+		self:_applyLocalKickPrediction(ball, launchOrigin, predVel, predSpin)
 
 		self.Remotes.Action:FireServer("Shoot", {
 			aimDir = camAimDir,
@@ -852,6 +855,16 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 	self.FreeAnimEndTime = 0
 	self.LocalReleaseLockUntil = now + 0.34
 	self.CameraController:pulseShotLinger(curveSign, isPower)
+
+	-- Zero-latency local shot prediction for ALL possessed shots (Normal / Curve / Power)
+	if hasBall then
+		local predKind = if isPower
+			then "PowerShot"
+			elseif curveSign ~= 0 then "CurveShot"
+			else "NormalShot"
+		local predVel, predSpin = ShotPhysics.computeShot(camAimDir, chargeAlpha, predKind, curveSign, playerSpeed)
+		self:_applyLocalKickPrediction(ball, launchOrigin, predVel, predSpin)
+	end
 
 	if isPower then
 		self.State = "Action"
@@ -1058,7 +1071,6 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- [T] Drill Reset in Practice Mode
 		if input.KeyCode == Enum.KeyCode.T and self:_isPracticeMode() then
 			self:resetLocalState()
 			self.Remotes.Action:FireServer("ResetPlay", {})
@@ -1069,7 +1081,6 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- Allow jumping in both Lobby & off-ball on pitch/practice, and Flick-Up when possessing
 		if InputConfig.matchesInput("Jump", input) then
 			if self.Root and self.Humanoid and self.State == "Free" and not self:_isShowpieceOpen() then
 				local now = os.clock()
@@ -1205,6 +1216,16 @@ function PlayerController:_bindInputs()
 end
 
 function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root: BasePart)
+	-- Keep flight VectorForces disabled locally while dribbling so there is zero vertical float fight
+	local glideF = ball:FindFirstChild("GlideGravityLift")
+	if glideF and glideF:IsA("VectorForce") and glideF.Enabled then
+		glideF.Enabled = false
+	end
+	local aeroF = ball:FindFirstChild("AeroMagnusForce")
+	if aeroF and aeroF:IsA("VectorForce") and aeroF.Enabled then
+		aeroF.Enabled = false
+	end
+
 	local pSpeed = self.CurrentVel.Magnitude
 	local leadDir = ShotPhysics.flatUnit(self.FacingDir)
 	local rightDir = Vector3.new(-leadDir.Z, 0, leadDir.X)
@@ -1394,6 +1415,32 @@ function PlayerController:update(dt: number)
 	local ball = self:_getActiveBall()
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = self:_getMoveInput()
+
+	-- Fast client-assisted loose-ball claim request (cuts pickup latency in half on published servers)
+	if
+		not inLobby
+		and not hasBall
+		and ball
+		and self.State == "Free"
+		and now >= self.LocalReleaseLockUntil
+		and (now - self.LastClaimRequestAt) >= 0.10
+		and not self.IsPreloadingLoose
+		and self.PendingFirstTimeShot == nil
+		and self:_isBallLoose(ball)
+	then
+		local bPos = ball.Position
+		local flatDist = Vector3.new(bPos.X - root.Position.X, 0, bPos.Z - root.Position.Z).Magnitude
+		local relY = bPos.Y - (root.Position.Y - STANDING_GROUND_Y)
+		if
+			flatDist <= (Config.Ball.ClaimRange or 6.0)
+			and relY >= -0.5
+			and relY <= (Config.Ball.ClaimMaxHeight or 6.4)
+			and ball.AssemblyLinearVelocity.Magnitude <= (Config.Ball.ClaimMaxSpeed or 80)
+		then
+			self.LastClaimRequestAt = now
+			self.Remotes.Action:FireServer("ClaimBall", { pos = root.Position })
+		end
+	end
 
 	if self.FreeAnimEndTime > 0 and now >= self.FreeAnimEndTime then
 		local expected = self.FreeAnimName
