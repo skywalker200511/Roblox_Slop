@@ -1,9 +1,8 @@
 --!strict
 -- Rocket League-style 3D Ball Landing Marker (Client):
--- Predicts the exact landing point of an airborne loose football using the
--- shared ShotPhysics aero/gravity model (including pitch-line wall rebounds and
--- invisible stadium roof rebounds) and projects a crisp ground target ring +
--- shrinking impact-timing ring flat on the turf.
+-- Predicts the exact landing point of an airborne loose football (both in live
+-- 4v4 matches and inside the dedicated Practice Arena) using the shared
+-- ShotPhysics aero/gravity model including pitch-line wall & invisible roof rebounds.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -15,19 +14,18 @@ local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 
 local localPlayer = Players.LocalPlayer
 
+local PRACTICE_ARENA_Z = -1400
 local MARKER_SIZE = 7.4
 local MARKER_Y = 0.07
-local AIRBORNE_MIN_HEIGHT = 1.45 -- Height above resting ball radius before marker appears
+local AIRBORNE_MIN_HEIGHT = 1.45
 local MAX_PREDICT_TIME = 4.6
 local SIM_DT = 0.035
-local RING_MAX_TIME = 2.2 -- Inner timing ring starts full at >= 2.2s and shrinks to center at 0s
+local RING_MAX_TIME = 2.2
 
--- Color progression as the ball nears touchdown
-local COLOR_HIGH = Color3.fromRGB(76, 224, 255) -- Crisp cyan while high / far
-local COLOR_MID = Color3.fromRGB(255, 212, 74) -- Gold as it drops into volley range
-local COLOR_IMMINENT = Color3.fromRGB(132, 255, 142) -- Bright lime right before bounce
+local COLOR_HIGH = Color3.fromRGB(76, 224, 255)
+local COLOR_MID = Color3.fromRGB(255, 212, 74)
+local COLOR_IMMINENT = Color3.fromRGB(132, 255, 142)
 
--- Build the flat turf-projected reticle part + SurfaceGui
 local existing = Workspace:FindFirstChild("BallLandingMarker")
 if existing then
 	existing:Destroy()
@@ -62,7 +60,6 @@ rootFrame.Size = UDim2.fromScale(1, 1)
 rootFrame.BackgroundTransparency = 1
 rootFrame.Parent = surfaceGui
 
--- Subtle translucent turf disc so the ring stays readable on both light and dark grass stripes
 local discFill = Instance.new("Frame")
 discFill.Name = "DiscFill"
 discFill.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -74,7 +71,6 @@ discFill.BorderSizePixel = 0
 discFill.Parent = rootFrame
 Instance.new("UICorner", discFill).CornerRadius = UDim.new(0.5, 0)
 
--- Crisp outer target ring
 local outerRing = Instance.new("Frame")
 outerRing.Name = "OuterRing"
 outerRing.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -91,7 +87,6 @@ outerStroke.Thickness = 7
 outerStroke.Transparency = 0.12
 outerStroke.Parent = outerRing
 
--- Subtle 4-way cardinal tick marks on the outer ring
 local tickSpecs = {
 	{ pos = UDim2.fromScale(0.5, 0.08), size = UDim2.fromScale(0.035, 0.11) },
 	{ pos = UDim2.fromScale(0.5, 0.92), size = UDim2.fromScale(0.035, 0.11) },
@@ -111,7 +106,6 @@ for idx, spec in tickSpecs do
 	Instance.new("UICorner", tick).CornerRadius = UDim.new(0.5, 0)
 end
 
--- Shrinking inner countdown ring (contracts cleanly to the bullseye as ball lands)
 local innerRing = Instance.new("Frame")
 innerRing.Name = "InnerTimingRing"
 innerRing.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -128,7 +122,6 @@ innerStroke.Thickness = 6
 innerStroke.Transparency = 0.08
 innerStroke.Parent = innerRing
 
--- Center landing bullseye dot
 local centerDot = Instance.new("Frame")
 centerDot.Name = "CenterDot"
 centerDot.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -140,31 +133,32 @@ centerDot.BorderSizePixel = 0
 centerDot.Parent = rootFrame
 Instance.new("UICorner", centerDot).CornerRadius = UDim.new(0.5, 0)
 
-local function isLocalOnPitch(): boolean
-	if localPlayer:GetAttribute("InLobby") == true then
-		return false
+local function isLocalOnPitch(): (boolean, boolean)
+	local isPractice = localPlayer:GetAttribute("PracticeMode") == true
+	if not isPractice and localPlayer:GetAttribute("InLobby") == true then
+		return false, false
 	end
 	if localPlayer:GetAttribute("LockerRoomOpen") == true or localPlayer:GetAttribute("ShowpieceModalOpen") == true then
-		return false
+		return false, false
 	end
-	if
-		Workspace:GetAttribute("ReplayPlaying") == true
-		or Workspace:GetAttribute("MatchFrozen") == true
-		or Workspace:GetAttribute("GoalCelebrationActive") == true
-	then
-		return false
+	if not isPractice then
+		if
+			Workspace:GetAttribute("ReplayPlaying") == true
+			or Workspace:GetAttribute("MatchFrozen") == true
+			or Workspace:GetAttribute("GoalCelebrationActive") == true
+		then
+			return false, false
+		end
 	end
 	local char = localPlayer.Character
 	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
 	if root and root.Position.Y >= 60 then
-		return false
+		return false, false
 	end
-	return true
+	return true, isPractice
 end
 
--- Integrates the airborne football forward using the exact ShotPhysics aero/gravity
--- equations plus pitch-line wall & invisible roof rebounds to find touchdown (X, Z, tHit).
-local function predictLandingPoint(ball: BasePart): (Vector3?, number)
+local function predictLandingPoint(ball: BasePart, arenaCenterZ: number): (Vector3?, number)
 	local r = Config.Ball.Radius
 	local floorY = r + 0.02
 	local halfW = Config.Pitch.Width * 0.5
@@ -178,7 +172,6 @@ local function predictLandingPoint(ball: BasePart): (Vector3?, number)
 
 	local pos = ball.Position
 	local vel = ball.AssemblyLinearVelocity
-	-- Recover curve spinY from replicated angular velocity (BallController applies spin.Y * 0.75)
 	local rawSpinY = math.clamp(ball.AssemblyAngularVelocity.Y / 0.75, -55, 55)
 	local spin = Vector3.new(0, rawSpinY, 0)
 
@@ -193,7 +186,6 @@ local function predictLandingPoint(ball: BasePart): (Vector3?, number)
 		pos += vel * SIM_DT
 		elapsed += SIM_DT
 
-		-- Invisible stadium roof rebound
 		if pos.Y > maxBallY then
 			pos = Vector3.new(pos.X, maxBallY, pos.Z)
 			if vel.Y > 0 then
@@ -201,7 +193,6 @@ local function predictLandingPoint(ball: BasePart): (Vector3?, number)
 			end
 		end
 
-		-- Left / Right touchline rebounds
 		if pos.X < -limitX then
 			pos = Vector3.new(-limitX, pos.Y, pos.Z)
 			vel = Vector3.new(math.abs(vel.X) * 0.72, vel.Y, vel.Z)
@@ -210,19 +201,18 @@ local function predictLandingPoint(ball: BasePart): (Vector3?, number)
 			vel = Vector3.new(-math.abs(vel.X) * 0.72, vel.Y, vel.Z)
 		end
 
-		-- Goal-line rebounds (leave goal mouth open)
+		local relZ = pos.Z - arenaCenterZ
 		local inGoalOpening = (math.abs(pos.X) <= (goalHalfW - r * 0.35)) and (pos.Y <= (goalH - r * 0.25))
 		if not inGoalOpening then
-			if pos.Z < -limitZ then
-				pos = Vector3.new(pos.X, pos.Y, -limitZ)
+			if relZ < -limitZ then
+				pos = Vector3.new(pos.X, pos.Y, arenaCenterZ - limitZ)
 				vel = Vector3.new(vel.X, vel.Y, math.abs(vel.Z) * 0.72)
-			elseif pos.Z > limitZ then
-				pos = Vector3.new(pos.X, pos.Y, limitZ)
+			elseif relZ > limitZ then
+				pos = Vector3.new(pos.X, pos.Y, arenaCenterZ + limitZ)
 				vel = Vector3.new(vel.X, vel.Y, -math.abs(vel.Z) * 0.72)
 			end
 		end
 
-		-- Touchdown intersection
 		if pos.Y <= floorY and vel.Y <= 0 then
 			local dy = prevPos.Y - pos.Y
 			local frac = if dy > 0.0001 then math.clamp((prevPos.Y - floorY) / dy, 0, 1) else 1
@@ -235,7 +225,6 @@ local function predictLandingPoint(ball: BasePart): (Vector3?, number)
 	return Vector3.new(pos.X, MARKER_Y, pos.Z), elapsed
 end
 
-local cachedBall: BasePart? = nil
 local smoothedPos: Vector3? = nil
 local isVisible = false
 
@@ -248,29 +237,34 @@ local function hideMarker()
 end
 
 RunService.RenderStepped:Connect(function(dt: number)
-	if not isLocalOnPitch() then
+	local onPitch, isPractice = isLocalOnPitch()
+	if not onPitch then
 		hideMarker()
 		return
 	end
 
-	if not cachedBall or not cachedBall.Parent then
+	local ball: BasePart? = nil
+	if isPractice then
+		local arena = Workspace:FindFirstChild("PracticeArena")
+		local found = if arena then arena:FindFirstChild("PracticeFootball") else nil
+		ball = if found and found:IsA("BasePart") then found else nil
+	else
 		local found = Workspace:FindFirstChild("Football")
-		cachedBall = if found and found:IsA("BasePart") then found else nil
+		ball = if found and found:IsA("BasePart") then found else nil
 	end
 
-	local ball = cachedBall
 	if not ball or ball.Anchored or ball:GetAttribute("IsPossessed") == true then
 		hideMarker()
 		return
 	end
 
+	local arenaCenterZ = if isPractice then PRACTICE_ARENA_Z else 0
 	local pos = ball.Position
 	local vel = ball.AssemblyLinearVelocity
 	local r = Config.Ball.Radius
 	local halfL = Config.Pitch.Length * 0.5
 
-	-- Hide when ball is sitting inside a goal net or rolling along the turf
-	if math.abs(pos.Z) > (halfL + 1.0) then
+	if math.abs(pos.Z - arenaCenterZ) > (halfL + 1.0) then
 		hideMarker()
 		return
 	end
@@ -282,7 +276,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 		return
 	end
 
-	local landingPos, timeToLand = predictLandingPoint(ball)
+	local landingPos, timeToLand = predictLandingPoint(ball, arenaCenterZ)
 	if not landingPos then
 		hideMarker()
 		return
@@ -299,12 +293,10 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local finalPos = smoothedPos :: Vector3
 	markerPart.CFrame = CFrame.new(finalPos)
 
-	-- Inner timing ring contracts cleanly from outer edge (0.84) down to bullseye (0.16)
 	local timeAlpha = math.clamp(timeToLand / RING_MAX_TIME, 0, 1)
 	local innerScale = 0.16 + 0.68 * timeAlpha
 	innerRing.Size = UDim2.fromScale(innerScale, innerScale)
 
-	-- Color ramps Cyan -> Gold -> Bright Lime right before touchdown
 	local accentColor: Color3
 	if timeToLand <= 0.40 then
 		local u = math.clamp(timeToLand / 0.40, 0, 1)
@@ -320,7 +312,6 @@ RunService.RenderStepped:Connect(function(dt: number)
 	centerDot.BackgroundColor3 = accentColor
 	discFill.BackgroundColor3 = accentColor
 
-	-- Gentle fade-in right above the threshold so small hops don't pop harshly
 	local fadeAlpha = math.clamp((heightAboveTurf - 0.85) / 1.15, 0.25, 1)
 	outerStroke.Transparency = 1 - (0.88 * fadeAlpha)
 	innerStroke.Transparency = 1 - (0.92 * fadeAlpha)

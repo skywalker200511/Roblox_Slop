@@ -13,16 +13,16 @@ local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 
-local ROOF_Y = 92 -- Bottom collision face of the invisible roof (walls run 0..96, lobby is at 120)
+local ROOF_Y = 92
 local ROOF_THICKNESS = 4.0
 local ROOF_RESTITUTION = 0.76
 
 Workspace:SetAttribute("StadiumRoofY", ROOF_Y)
 
 local function buildInvisibleRoof()
-	local stadium = Workspace:WaitForChild("Stadium", 5) or Workspace
+	local parentFolder = Workspace:FindFirstChild("FootballStadium") or Workspace
 
-	local existing = stadium:FindFirstChild("StadiumInvisibleRoof")
+	local existing = parentFolder:FindFirstChild("StadiumInvisibleRoof")
 	if existing then
 		existing:Destroy()
 	end
@@ -47,12 +47,11 @@ local function buildInvisibleRoof()
 	roof.TopSurface = Enum.SurfaceType.Smooth
 	roof.BottomSurface = Enum.SurfaceType.Smooth
 	roof.CustomPhysicalProperties = PhysicalProperties.new(1.0, 0.18, 0.78, 1.0, 1.0)
-	roof.Parent = stadium
+	roof.Parent = parentFolder
 end
 
 buildInvisibleRoof()
 
--- Anti-tunneling ceiling rebound safety for high-speed shots/clears
 local cachedBall: BasePart? = nil
 RunService.Heartbeat:Connect(function()
 	if not cachedBall or not cachedBall.Parent then

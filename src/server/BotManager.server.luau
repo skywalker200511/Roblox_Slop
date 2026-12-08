@@ -1,18 +1,14 @@
 --!strict
 -- Section 5: 4v4 Autonomous AI Bot Manager (Server):
 -- - Dynamically fills Red and Blue teams up to 4 outfielders per side (4v4)
---   whenever at least 1 human player is on the pitch, yielding slots cleanly as
---   human players join and backfilling when players return to the lobby
+--   whenever at least 1 human player is on the live match pitch (ignoring Lobby
+--   & PracticeMode players), yielding slots cleanly as humans join/leave
 -- - Builds full CharacterBuilder footballers with randomized hairstyles, skin
 --   tones, boots, and squad numbers
--- - Drives role-based 4v4 football AI:
---     * Tactical formation spacing (ST, LW, RW, DEF) with automatic 2nd-half side flip
---     * Ball pressing, off-ball runs, dribbling, and obstacle/teammate separation
---     * Passing to open human & bot teammates (prioritizing open human teammates!)
---     * Aimed normal & curved shooting on goal with live TeammateArc preview attributes
---     * Vertical jumping to contest lofted / aerial balls
---     * Standing & slide tackles on defense
---     * Clean freeze & kickoff formation resets on goals, halftime, fulltime & replays.
+-- - Drives role-based 4v4 football AI: formation spacing, pressing, dribbling,
+--   distance-scaled passing to open human/bot teammates, aimed/curved shooting
+--   with live TeammateArc preview attributes, vertical jumping for aerials,
+--   and standing/slide tackling.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -44,7 +40,6 @@ local BOT_NAMES = {
 
 local ROLES = { "ST", "LW", "RW", "DEF" }
 
--- Role anchors in normalized pitch space (attackSign = +1 means attacking +Z, -1 means attacking -Z)
 local ROLE_OFFSETS: { [string]: { AttackZ: number, DefendZ: number, X: number } } = {
 	ST = { AttackZ = 108, DefendZ = 18, X = 0 },
 	LW = { AttackZ = 78, DefendZ = -18, X = -58 },
@@ -114,7 +109,7 @@ type BotAgent = {
 	Facing: Vector3,
 	VerticalVel: number,
 	JumpOffset: number,
-	State: string, -- "Free" | "ChargeKick" | "Action" | "Slide"
+	State: string,
 	StateEndTime: number,
 	SlideDir: Vector3,
 	JumpCooldownUntil: number,
@@ -122,7 +117,6 @@ type BotAgent = {
 	KickCooldownUntil: number,
 	HasBall: boolean,
 	DribbleStartTime: number,
-	-- Pending charged kick (shows live TeammateArc before releasing)
 	ChargeStartTime: number,
 	ChargeDuration: number,
 	PendingAimDir: Vector3,
@@ -130,7 +124,6 @@ type BotAgent = {
 	PendingCurveSign: number,
 	PendingIsPower: boolean,
 	PendingIsPass: boolean,
-	-- Live stats for TAB scoreboard
 	Passes: number,
 	Shots: number,
 	ShotsOnTarget: number,
@@ -172,9 +165,6 @@ local function makeRandomBotLoadout(jerseyNum: number): CosmeticsConfig.PlayerLo
 	return loadout
 end
 
--- Matches MatchManager half-aware attacking direction:
--- 1ST Half: Red attacks -Z (-1), Blue attacks +Z (+1)
--- 2ND Half: Red attacks +Z (+1), Blue attacks -Z (-1)
 local function getAttackSignForTeam(teamSide: string): number
 	local halfLabel = (Workspace:GetAttribute("MatchHalfLabel") :: string?) or "1ST"
 	local isSecond = (halfLabel == "2ND")
@@ -267,7 +257,6 @@ local function spawnBot(teamSide: string, roleIndex: number): BotAgent
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart
 	root.Anchored = true
 
-	-- Prevent HumanoidRootPart collider from randomly bumping the football
 	local ball = Workspace:FindFirstChild("Football") :: BasePart?
 	if ball then
 		local nc = Instance.new("NoCollisionConstraint")
@@ -363,12 +352,12 @@ local function getHumanPitchPlayers(): ({ Player }, { Player })
 	local redHumans: { Player } = {}
 	local blueHumans: { Player } = {}
 	for _, p in Players:GetPlayers() do
-		if p:GetAttribute("InLobby") == true then
+		if p:GetAttribute("InLobby") == true or p:GetAttribute("PracticeMode") == true then
 			continue
 		end
 		local char = p.Character
 		local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-		if not root or root.Position.Y >= 60 then
+		if not root or root.Position.Y >= 60 or math.abs(root.Position.Z) > 300 then
 			continue
 		end
 		local team = p:GetAttribute("TeamSide")
@@ -406,14 +395,12 @@ local function reconcile4v4Roster()
 			end
 		end
 
-		-- Trim excess bots if humans joined this side
 		while #sideIndices > desiredCount do
 			local removeIdx = sideIndices[#sideIndices]
 			table.remove(sideIndices)
 			destroyBot(removeIdx)
 		end
 
-		-- Spawn missing bots up to 4v4
 		while #sideIndices < desiredCount do
 			local nextRoleIdx = 1
 			for r = 1, TEAM_SIZE do
@@ -468,7 +455,6 @@ local function applyBotKickToBall(
 		math.clamp(launchOrigin.Z, -limZ, limZ)
 	)
 
-	-- Ensure GlideGravityLift is active on the server-owned football
 	local glideForce = ball:FindFirstChild("GlideGravityLift")
 	if glideForce and glideForce:IsA("VectorForce") then
 		glideForce.Force = Vector3.new(0, ball.AssemblyMass * Workspace.Gravity * (1 - Config.Ball.GravityScale), 0)
@@ -498,7 +484,6 @@ local function applyBotKickToBall(
 		bot.Passes += 1
 	else
 		bot.Shots += 1
-		-- Estimate on-target for bot stats
 		local attackSign = getAttackSignForTeam(bot.Team)
 		local goalZ = if attackSign < 0 then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
 		local dz = (goalZ - launchOrigin.Z) * attackSign
@@ -513,7 +498,6 @@ local function applyBotKickToBall(
 	syncBotStatAttributes(bot)
 end
 
--- Finds the best open teammate (strongly preferring open human teammates!)
 local function findBestPassTarget(bot: BotAgent, redHumans: { Player }, blueHumans: { Player }): (Vector3?, number)
 	local attackSign = getAttackSignForTeam(bot.Team)
 	local myPos = bot.Root.Position
@@ -531,7 +515,6 @@ local function findBestPassTarget(bot: BotAgent, redHumans: { Player }, blueHuma
 		local forwardGain = (pos.Z - myPos.Z) * attackSign
 		local leadPos = pos + Vector3.new(vel.X, 0, vel.Z) * math.clamp(dist / 75, 0.15, 0.55)
 
-		-- Check if an opponent is sitting right in the passing lane
 		local laneBlocked = false
 		local dir = toTarget.Unit
 		for _, other in bots do
@@ -653,12 +636,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local humanPossessed = (ball:GetAttribute("IsPossessed") == true)
 	local gkPossessed = (ball:GetAttribute("PossessedByGK") == true)
 
-	-- If a human or GK claimed the ball, immediately yield bot possession
 	if (humanPossessed or gkPossessed) and ballBotOwner ~= nil then
 		releaseBallFromBot(ballBotOwner, ball)
 	end
 
-	-- Determine possessing team for tactical attack/defense shift
 	local possessingTeam = ""
 	if humanPossessed then
 		local uid = (ball:GetAttribute("OwnerUserId") :: number?) or 0
@@ -670,7 +651,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 		possessingTeam = ballBotOwner.Team
 	end
 
-	-- Pick the single closest bot per team to press/chase the ball
 	local closestRedBot: BotAgent? = nil
 	local closestRedDist = math.huge
 	local closestBlueBot: BotAgent? = nil
@@ -698,7 +678,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 		local oppGoalZ = if attackSign < 0 then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
 		local isPresser = (bot == closestRedBot or bot == closestBlueBot)
 
-		-- 1. Check if bot can claim a loose ball
 		local distToBallFlat = Vector3.new(ballPos.X - pos.X, 0, ballPos.Z - pos.Z).Magnitude
 		if
 			not humanPossessed
@@ -718,7 +697,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 			ball:SetAttribute("BotOwnerTeam", bot.Team)
 		end
 
-		-- 2. Vertical Jump physics (bots jump to contest lofted / aerial balls!)
 		if
 			bot.State == "Free"
 			and not bot.HasBall
@@ -747,7 +725,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 			end
 		end
 
-		-- 3. Handle active ChargeKick / Action / Slide states
 		if bot.State == "ChargeKick" then
 			if not bot.HasBall or ballBotOwner ~= bot then
 				bot.State = "Free"
@@ -758,7 +735,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 				local curCharge = bot.PendingCharge * (0.35 + 0.65 * chargeProgress)
 				bot.Model:SetAttribute("ChargeAlpha", curCharge)
 
-				-- Publish live TeammateArc attributes so human teammates see this bot's pass/shot arc!
 				local arcOrigin = ShotPhysics.computeLaunchOrigin(pos, bot.PendingAimDir)
 				bot.Model:SetAttribute("ArcActive", true)
 				bot.Model:SetAttribute("ArcOrigin", arcOrigin)
@@ -767,7 +743,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 				bot.Model:SetAttribute("ArcCurveSign", bot.PendingCurveSign)
 				bot.Model:SetAttribute("ArcIsPower", bot.PendingIsPower)
 
-				-- Slow glide while winding up
 				bot.Vel *= math.exp(-7 * clampedDt)
 				if now >= bot.StateEndTime then
 					bot.Model:SetAttribute("ChargeAlpha", 0)
@@ -788,7 +763,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 			bot.Vel = bot.SlideDir * (24 * ratio)
 			bot.Facing = bot.SlideDir
 
-			-- Slide tackle ball contact against loose or bot-owned ball
 			if not humanPossessed and not gkPossessed and distToBallFlat <= 5.2 and ballPos.Y <= 2.6 then
 				if ballBotOwner ~= nil and ballBotOwner.Team ~= bot.Team then
 					releaseBallFromBot(ballBotOwner, ball)
@@ -812,20 +786,17 @@ RunService.Heartbeat:Connect(function(dt: number)
 				setBotAnim(bot, "Idle", 0)
 			end
 		else
-			-- 4. Free AI Decision Tree (On-Ball vs Off-Ball)
 			local targetPos: Vector3
 			local desiredSpeed = walkSpd
 			local wantsSprint = false
 
 			if bot.HasBall and ballBotOwner == bot then
-				-- ON-BALL DECISION: Shoot, Pass to open teammate, or Dribble toward goal
 				local distToGoalZ = (oppGoalZ - pos.Z) * attackSign
 				local goalTarget = Vector3.new(rng:NextNumber(-12, 12), 4.2, oppGoalZ)
 				local toGoal = goalTarget - pos
 				local distToGoal = Vector3.new(toGoal.X, 0, toGoal.Z).Magnitude
 				local heldTime = now - bot.DribbleStartTime
 
-				-- Find closest opposing defender
 				local nearestOppDist = 999
 				for _, other in bots do
 					if other.Team ~= bot.Team then
@@ -847,7 +818,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 					end
 				end
 
-				-- A. Shoot if in shooting range (< 88 studs from goal)
 				if distToGoalZ > 8 and distToGoal <= 88 and heldTime >= 0.45 then
 					local aimFlat = ShotPhysics.flatUnit(toGoal)
 					local loft = math.clamp(0.10 + (distToGoal / 140) * 0.16, 0.10, 0.26)
@@ -856,11 +826,12 @@ RunService.Heartbeat:Connect(function(dt: number)
 					local curveSign = if math.abs(pos.X) > 22 then (if pos.X > 0 then -1 else 1) else 0
 					beginBotChargedKick(bot, aimDir, charge, curveSign, false, false, now)
 				else
-					-- B. Pass if pressured or held > 1.3s and a good teammate (esp. human!) is open
 					local shouldLookForPass = (nearestOppDist < 15.0 and heldTime >= 0.35) or (heldTime >= 1.45)
-					local passTarget, passDist = if shouldLookForPass
-						then findBestPassTarget(bot, redHumans, blueHumans)
-						else nil, 0
+					local passTarget: Vector3? = nil
+					local passDist = 0
+					if shouldLookForPass then
+						passTarget, passDist = findBestPassTarget(bot, redHumans, blueHumans)
+					end
 
 					if passTarget then
 						local toPass = Vector3.new(passTarget.X - pos.X, 0, passTarget.Z - pos.Z)
@@ -872,12 +843,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 					end
 				end
 
-				-- C. Otherwise dribble toward goal with slight lane weaving
 				targetPos = Vector3.new(math.clamp(pos.X * 0.72, -62, 62), STANDING_Y, oppGoalZ - attackSign * 14)
 				desiredSpeed = dribbleSpd
 				wantsSprint = true
 			elseif isPresser and (possessingTeam ~= bot.Team) then
-				-- DEFENDING PRESSER: Intercept / chase the ball and tackle if close
 				local leadTime = math.clamp(distToBallFlat / 28, 0, 0.35)
 				targetPos = Vector3.new(ballPos.X + ballVel.X * leadTime, STANDING_Y, ballPos.Z + ballVel.Z * leadTime)
 				desiredSpeed = sprintSpd
@@ -909,7 +878,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 					end
 				end
 			else
-				-- OFF-BALL TACTICAL POSITIONING (role-based attack/defense runs)
 				local roleDef = ROLE_OFFSETS[bot.Role] or ROLE_OFFSETS.ST
 				local teamHasBall = (possessingTeam == bot.Team)
 				local baseZ = if teamHasBall then roleDef.AttackZ else roleDef.DefendZ
@@ -929,14 +897,12 @@ RunService.Heartbeat:Connect(function(dt: number)
 				end
 			end
 
-			-- Smooth movement + separation steering so bots never stack on top of each other
 			if bot.State == "Free" then
 				local toTarget = Vector3.new(targetPos.X - pos.X, 0, targetPos.Z - pos.Z)
 				local desiredVel = if toTarget.Magnitude > 1.8 and desiredSpeed > 0.1
 					then toTarget.Unit * desiredSpeed
 					else Vector3.zero
 
-				-- Soft teammate/opponent spacing repulsion
 				local sep = Vector3.zero
 				for _, other in bots do
 					if other ~= bot then
@@ -963,13 +929,11 @@ RunService.Heartbeat:Connect(function(dt: number)
 			end
 		end
 
-		-- 5. Apply kinematic root motion & update MoveSpeed
 		local nx, nz = clampPitchXZ(pos.X + bot.Vel.X * clampedDt, pos.Z + bot.Vel.Z * clampedDt)
 		local finalPos = Vector3.new(nx, STANDING_Y + bot.JumpOffset, nz)
 		bot.Root.CFrame = CFrame.lookAt(finalPos, finalPos + bot.Facing)
 		bot.Model:SetAttribute("MoveSpeed", bot.Vel.Magnitude)
 
-		-- 6. Keep possessed ball cleanly at the dribbling bot's leading foot
 		if bot.HasBall and ballBotOwner == bot and not humanPossessed and not gkPossessed then
 			local leadDist = Config.Ball.FootLeadForward + 0.35
 			local bx = math.clamp(finalPos.X + bot.Facing.X * leadDist, -(Config.Pitch.Width * 0.5) + 1.2, (Config.Pitch.Width * 0.5) - 1.2)

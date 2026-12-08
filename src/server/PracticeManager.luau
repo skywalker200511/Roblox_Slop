@@ -1,29 +1,36 @@
 --!strict
--- Section 6: Dedicated Empty Practice Stadium & Ball/Drill Manager (Server):
--- - Builds a clean, standalone empty Practice Arena offset far from the live
---   4v4 stadium and lobby (full pitch lines, goals & nets, rebound borders,
---   and a Y = 92 invisible roof — with ZERO goalkeepers and ZERO bots)
--- - Spawns a dedicated PracticeFootball inside the practice arena so practice
---   drills never interfere with the live 4v4 match football
--- - Supports instant [T] drill resets (`resetPlayerDrill`), resetting the
---   practice ball to the center spot and placing the player cleanly behind it.
+-- Section 6: Dedicated Empty Practice Stadium & Full Practice Ball Physics (Server):
+-- - Builds a standalone empty Practice Arena at Z = -1400 (pitch lines, goals,
+--   rebound containment walls, Y = 92 invisible roof — ZERO goalkeepers, ZERO bots)
+-- - Spawns a dedicated PracticeFootball with full gliding aero/curve physics,
+--   possession handoff, normal/curve/power shots, flick-ups, volleys, and wall/roof
+--   rebounds identical to the real match football
+-- - Supports instant [T] drill resets (`PracticeManager.resetDrill(player)`).
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 
 local PracticeManager = {}
 
-local ARENA_ORIGIN = Vector3.new(0, 0, -1400) -- Cleanly separated from live pitch (Z=-190..+190) and lobby (Z=700)
+local ARENA_ORIGIN = Vector3.new(0, 0, -1400)
 local BALL_RADIUS = Config.Ball.Radius or 0.88
 local STANDING_Y = 3.65
 local ROOF_Y = 92
 
 local arenaFolder: Folder? = nil
 local practiceBall: Part? = nil
-local lastTouchPlayer: Player? = nil
+local glideForce: VectorForce? = nil
+local ballOwner: Player? = nil
+local ballSpin = Vector3.zero
+local pickupLockUntil = 0
+local lastFlicker: Player? = nil
+local flickStartedAt = 0
+local flickLockUntil = 0
 
 local function makeArenaPart(props: {
 	Name: string,
@@ -123,7 +130,7 @@ local function buildPracticeGoal(parent: Instance, name: string, goalZ: number, 
 	backNet.CustomPhysicalProperties = netProps
 end
 
-local function createPracticeBall(parent: Instance): Part
+local function createPracticeBall(parent: Instance): (Part, VectorForce)
 	local ball = Instance.new("Part")
 	ball.Name = "PracticeFootball"
 	ball.Shape = Enum.PartType.Ball
@@ -135,8 +142,27 @@ local function createPracticeBall(parent: Instance): Part
 	ball.BottomSurface = Enum.SurfaceType.Smooth
 	ball.CanCollide = true
 	ball.CanTouch = false
-	ball.CustomPhysicalProperties = PhysicalProperties.new(0.14, 0.18, 0.66, 0.5, 0.82)
+	ball.CollisionGroup = "Ball"
+	ball.CustomPhysicalProperties = PhysicalProperties.new(0.14, 0.15, 0.64, 0.5, 0.82)
 	ball:SetAttribute("IsPracticeBall", true)
+	ball:SetAttribute("OwnerUserId", 0)
+	ball:SetAttribute("IsPossessed", false)
+	ball:SetAttribute("PossessedByOpponent", false)
+	ball:SetAttribute("PossessedByGK", false)
+	ball:SetAttribute("TrapKind", "")
+	ball:SetAttribute("TrapTime", 0)
+
+	local centerAtt = Instance.new("Attachment")
+	centerAtt.Name = "CenterAttachment"
+	centerAtt.Parent = ball
+
+	local vf = Instance.new("VectorForce")
+	vf.Name = "GlideGravityLift"
+	vf.Attachment0 = centerAtt
+	vf.RelativeTo = Enum.ActuatorRelativeTo.World
+	vf.ApplyAtCenterOfMass = true
+	vf.Enabled = true
+	vf.Parent = ball
 
 	local att0 = Instance.new("Attachment")
 	att0.Position = Vector3.new(0, BALL_RADIUS * 0.45, 0)
@@ -157,7 +183,42 @@ local function createPracticeBall(parent: Instance): Part
 	trail.Parent = ball
 
 	ball.Parent = parent
-	return ball
+	vf.Force = Vector3.new(0, ball.AssemblyMass * Workspace.Gravity * (1 - (Config.Ball.GravityScale or 0.08)), 0)
+	return ball, vf
+end
+
+local function syncPracticeGlide(enabled: boolean)
+	if not practiceBall or not glideForce then
+		return
+	end
+	glideForce.Force = Vector3.new(0, practiceBall.AssemblyMass * Workspace.Gravity * (1 - (Config.Ball.GravityScale or 0.08)), 0)
+	glideForce.Enabled = enabled
+end
+
+local function setPracticeOwner(player: Player?, trapKind: string?)
+	if not practiceBall or not practiceBall.Parent then
+		return
+	end
+	ballOwner = player
+	if player then
+		practiceBall:SetAttribute("OwnerUserId", player.UserId)
+		practiceBall:SetAttribute("IsPossessed", true)
+		practiceBall:SetAttribute("TrapKind", trapKind or "Foot")
+		practiceBall:SetAttribute("TrapTime", Workspace:GetServerTimeNow())
+		ballSpin = Vector3.zero
+		syncPracticeGlide(false)
+		pcall(function()
+			practiceBall:SetNetworkOwner(player)
+		end)
+	else
+		practiceBall:SetAttribute("OwnerUserId", 0)
+		practiceBall:SetAttribute("IsPossessed", false)
+		practiceBall:SetAttribute("TrapKind", "")
+		syncPracticeGlide(true)
+		pcall(function()
+			practiceBall:SetNetworkOwner(nil)
+		end)
+	end
 end
 
 local function ensureArenaBuilt()
@@ -180,7 +241,6 @@ local function ensureArenaBuilt()
 	local lineW = Config.Pitch.LineWidth or 1.1
 	local yLine = 0.03
 
-	-- Ground & mowed turf stripes
 	makeArenaPart({
 		Name = "PracticeApron",
 		Size = Vector3.new(Config.Pitch.Width + 90, 4, Config.Pitch.Length + 90),
@@ -206,7 +266,6 @@ local function ensureArenaBuilt()
 		})
 	end
 
-	-- White pitch boundary & center lines
 	local ox, oz = ARENA_ORIGIN.X, ARENA_ORIGIN.Z
 	makeArenaLine(folder, "TouchL", Vector3.new(ox - halfW, yLine, oz - halfL), Vector3.new(ox - halfW, yLine, oz + halfL), lineW)
 	makeArenaLine(folder, "TouchR", Vector3.new(ox + halfW, yLine, oz - halfL), Vector3.new(ox + halfW, yLine, oz + halfL), lineW)
@@ -214,14 +273,18 @@ local function ensureArenaBuilt()
 	makeArenaLine(folder, "GoalLineS", Vector3.new(ox - halfW, yLine, oz + halfL), Vector3.new(ox + halfW, yLine, oz + halfL), lineW)
 	makeArenaLine(folder, "Halfway", Vector3.new(ox - halfW, yLine, oz), Vector3.new(ox + halfW, yLine, oz), lineW)
 
-	-- Practice goals at both ends (no GKs!)
 	buildPracticeGoal(folder, "PracticeGoalNorth", Config.Goal.AwayGoalZ, -1)
 	buildPracticeGoal(folder, "PracticeGoalSouth", Config.Goal.HomeGoalZ, 1)
 
-	-- Rebound containment walls + high invisible ceiling (Y = 92)
 	local wallProps = PhysicalProperties.new(1.0, 0.25, 0.72, 1.0, 1.0)
 	local borderX = halfW + lineW * 0.5 + 0.7
 	local borderZ = halfL + lineW * 0.5 + 0.7
+	local goalHalfW = Config.Goal.Width * 0.5
+	local goalH = Config.Goal.Height
+	local wingInner = goalHalfW + 0.35
+	local wingSpan = borderX - wingInner
+	local wingCenter = (borderX + wingInner) * 0.5
+
 	for _, s in { -1, 1 } do
 		local wx = makeArenaPart({
 			Name = "PracticeWallX",
@@ -235,17 +298,32 @@ local function ensureArenaBuilt()
 		})
 		wx.CustomPhysicalProperties = wallProps
 
-		local wz = makeArenaPart({
-			Name = "PracticeWallZ",
-			Size = Vector3.new(borderX * 2 + 2, ROOF_Y + 4, 1.4),
-			CFrame = CFrame.new(ox, (ROOF_Y + 4) * 0.5, oz + s * borderZ),
+		-- Goal-line wings + over-crossbar wall (keeps goal mouths completely open!)
+		for _, xSign in { -1, 1 } do
+			local ww = makeArenaPart({
+				Name = "PracticeGoalWingWall",
+				Size = Vector3.new(wingSpan + 0.6, ROOF_Y + 4, 1.4),
+				CFrame = CFrame.new(ox + xSign * wingCenter, (ROOF_Y + 4) * 0.5, oz + s * borderZ),
+				Color = Color3.fromRGB(255, 255, 255),
+				Transparency = 1,
+				CanQuery = false,
+				CastShadow = false,
+				Parent = folder,
+			})
+			ww.CustomPhysicalProperties = wallProps
+		end
+		local overH = (ROOF_Y + 4) - (goalH + 0.5)
+		local ow = makeArenaPart({
+			Name = "PracticeOverCrossbarWall",
+			Size = Vector3.new(Config.Goal.Width + 1.0, overH, 1.4),
+			CFrame = CFrame.new(ox, goalH + 0.5 + overH * 0.5, oz + s * borderZ),
 			Color = Color3.fromRGB(255, 255, 255),
 			Transparency = 1,
 			CanQuery = false,
 			CastShadow = false,
 			Parent = folder,
 		})
-		wz.CustomPhysicalProperties = wallProps
+		ow.CustomPhysicalProperties = wallProps
 	end
 
 	local roof = makeArenaPart({
@@ -260,7 +338,7 @@ local function ensureArenaBuilt()
 	})
 	roof.CustomPhysicalProperties = wallProps
 
-	practiceBall = createPracticeBall(folder)
+	practiceBall, glideForce = createPracticeBall(folder)
 end
 
 function PracticeManager.getSpawnCF(): CFrame
@@ -272,13 +350,16 @@ end
 
 function PracticeManager.resetDrill(player: Player)
 	ensureArenaBuilt()
-	local ball = practiceBall
-	if ball and ball.Parent then
-		ball.Anchored = false
-		ball.CFrame = CFrame.new(ARENA_ORIGIN + Vector3.new(0, BALL_RADIUS + 0.08, 0))
-		ball.AssemblyLinearVelocity = Vector3.zero
-		ball.AssemblyAngularVelocity = Vector3.zero
-		lastTouchPlayer = nil
+	setPracticeOwner(nil)
+	ballSpin = Vector3.zero
+	pickupLockUntil = os.clock() + 0.15
+	lastFlicker = nil
+
+	if practiceBall and practiceBall.Parent then
+		practiceBall.Anchored = false
+		practiceBall.CFrame = CFrame.new(ARENA_ORIGIN + Vector3.new(0, BALL_RADIUS + 0.08, 0))
+		practiceBall.AssemblyLinearVelocity = Vector3.zero
+		practiceBall.AssemblyAngularVelocity = Vector3.zero
 	end
 
 	local char = player.Character
@@ -301,13 +382,6 @@ function PracticeManager.enterPlayer(player: Player)
 	player:SetAttribute("PracticeMode", true)
 	player:SetAttribute("InLobby", false)
 	player:SetAttribute("TeamSide", "Blue")
-	player:SetAttribute("Goals", 0)
-	player:SetAttribute("Assists", 0)
-	player:SetAttribute("Passes", 0)
-	player:SetAttribute("Shots", 0)
-	player:SetAttribute("ShotsOnTarget", 0)
-	player:SetAttribute("Tackles", 0)
-	player:SetAttribute("MatchRating", 6.0)
 
 	local char = player.Character
 	if char and char.Parent then
@@ -335,85 +409,183 @@ end
 
 function PracticeManager.exitPlayer(player: Player)
 	player:SetAttribute("PracticeMode", false)
-	if lastTouchPlayer == player then
-		lastTouchPlayer = nil
+	if ballOwner == player then
+		setPracticeOwner(nil)
 	end
 end
 
--- Simple self-contained practice ball physics (dribbling, kicks, flicks & ceiling/wall bounds)
-RunService.Heartbeat:Connect(function(dt: number)
-	if not practiceBall or not practiceBall.Parent then
+function PracticeManager.handleAction(player: Player, actionName: string, data: { [string]: any })
+	ensureArenaBuilt()
+	if actionName == "ResetPlay" then
+		PracticeManager.resetDrill(player)
 		return
 	end
+
+	local ball = practiceBall
+	local char = player.Character
+	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+	if not ball or not ball.Parent or not root then
+		return
+	end
+
+	local aimDir = if typeof(data.aimDir) == "Vector3" and data.aimDir.Magnitude > 0.001
+		then data.aimDir.Unit
+		else root.CFrame.LookVector
+	local charge = if typeof(data.charge) == "number" then math.clamp(data.charge, 0, 1) else 0.5
+	local curveSign = if typeof(data.curveSign) == "number" then math.clamp(math.round(data.curveSign), -1, 1) else 0
+	local isPowerShot = data.isPowerShot == true
+	local carryVel = if typeof(data.vel) == "Vector3" then data.vel else Vector3.zero
+	local flatSpeed = Vector3.new(carryVel.X, 0, carryVel.Z).Magnitude
+
+	if actionName == "Shoot" then
+		local dist = (ball.Position - root.Position).Magnitude
+		if ballOwner ~= player and dist > 14.0 then
+			return
+		end
+
+		local shotKind = if isPowerShot
+			then "PowerShot"
+			elseif curveSign ~= 0 then "CurveShot"
+			else "NormalShot"
+		local vel, spin = ShotPhysics.computeShot(aimDir, charge, shotKind, curveSign, flatSpeed)
+		local origin = if typeof(data.launchOrigin) == "Vector3" and (data.launchOrigin - root.Position).Magnitude <= 10
+			then data.launchOrigin
+			else ShotPhysics.computeLaunchOrigin(root.Position, aimDir)
+
+		setPracticeOwner(nil)
+		pickupLockUntil = os.clock() + 0.34
+		ball.CFrame = CFrame.new(origin) * ball.CFrame.Rotation
+		ball.AssemblyLinearVelocity = vel
+		ballSpin = spin
+		local flatVel = Vector3.new(vel.X, 0, vel.Z)
+		local fSpd = flatVel.Magnitude
+		local rollAng = if fSpd > 0.5
+			then Vector3.yAxis:Cross(flatVel / fSpd) * (fSpd / BALL_RADIUS)
+			else Vector3.zero
+		ball.AssemblyAngularVelocity = rollAng + Vector3.new(0, spin.Y * 0.75, 0)
+	elseif actionName == "FlickUp" then
+		local dist = (ball.Position - root.Position).Magnitude
+		if ballOwner ~= player and dist > 9.0 then
+			return
+		end
+		local vel, spin = ShotPhysics.computeFlickUp(aimDir, carryVel)
+		local origin = if typeof(data.launchOrigin) == "Vector3" and (data.launchOrigin - root.Position).Magnitude <= 10
+			then data.launchOrigin
+			else Vector3.new(ball.Position.X, math.max(ball.Position.Y, BALL_RADIUS + 0.42), ball.Position.Z)
+
+		setPracticeOwner(nil)
+		pickupLockUntil = os.clock() + 0.35
+		lastFlicker = player
+		flickStartedAt = os.clock()
+		flickLockUntil = flickStartedAt + 2.0
+		ball.CFrame = CFrame.new(origin) * ball.CFrame.Rotation
+		ball.AssemblyLinearVelocity = vel
+		ballSpin = spin
+		ball.AssemblyAngularVelocity = spin * 0.75
+	end
+end
+
+RunService.Heartbeat:Connect(function(dt: number)
+	local ball = practiceBall
+	if not ball or not ball.Parent then
+		return
+	end
+
 	local clampedDt = math.min(dt, 0.05)
+	local now = os.clock()
 
-	local pos = practiceBall.Position
-	local vel = practiceBall.AssemblyLinearVelocity
+	if ballOwner ~= nil then
+		if not ballOwner.Parent or ballOwner:GetAttribute("PracticeMode") ~= true then
+			setPracticeOwner(nil)
+		end
+		return
+	end
 
-	-- Check nearby practice players for smooth leading-foot dribbling
-	local closestPlayer: Player? = nil
-	local closestRoot: BasePart? = nil
-	local bestDist = 4.6
+	-- Aerodynamics, Magnus curve & wall/roof rebounds for loose practice ball
+	local pos = ball.Position
+	local vel = ball.AssemblyLinearVelocity
+	local isGrounded = (pos.Y <= (BALL_RADIUS + 0.16)) and (math.abs(vel.Y) < 2.4)
+	vel, ballSpin = ShotPhysics.stepAero(vel, ballSpin, isGrounded, clampedDt)
 
-	for _, p in game:GetService("Players"):GetPlayers() do
-		if p:GetAttribute("PracticeMode") == true and p:GetAttribute("InLobby") ~= true then
-			local c = p.Character
-			local r = if c then (c:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-			if r and math.abs(r.Position.Z - ARENA_ORIGIN.Z) < 260 then
-				local spd = Vector3.new(r.AssemblyLinearVelocity.X, 0, r.AssemblyLinearVelocity.Z).Magnitude
-				local d = Vector3.new(pos.X - r.Position.X, 0, pos.Z - r.Position.Z).Magnitude
-				if d <= bestDist and pos.Y <= 3.6 and vel.Magnitude < 24 and spd >= 0.4 then
-					bestDist = d
-					closestPlayer = p
-					closestRoot = r
-				end
+	local maxY = ROOF_Y - BALL_RADIUS
+	local halfW = (Config.Pitch.Width * 0.5) - BALL_RADIUS + 0.15
+	local halfL = (Config.Pitch.Length * 0.5) - BALL_RADIUS + 0.15
+	local goalHalfW = Config.Goal.Width * 0.5
+	local goalH = Config.Goal.Height
+	local bounced = false
+
+	if pos.Y > maxY then
+		pos = Vector3.new(pos.X, maxY, pos.Z)
+		if vel.Y > 0 then
+			vel = Vector3.new(vel.X, -math.abs(vel.Y) * 0.76, vel.Z)
+		end
+		bounced = true
+	end
+
+	if pos.X < -halfW then
+		pos = Vector3.new(-halfW, pos.Y, pos.Z)
+		vel = Vector3.new(math.abs(vel.X) * 0.72, vel.Y, vel.Z)
+		bounced = true
+	elseif pos.X > halfW then
+		pos = Vector3.new(halfW, pos.Y, pos.Z)
+		vel = Vector3.new(-math.abs(vel.X) * 0.72, vel.Y, vel.Z)
+		bounced = true
+	end
+
+	local relZ = pos.Z - ARENA_ORIGIN.Z
+	local inGoalOpening = (math.abs(pos.X) <= (goalHalfW - BALL_RADIUS * 0.35)) and (pos.Y <= (goalH - BALL_RADIUS * 0.25))
+	local insideNet = math.abs(relZ) > (Config.Pitch.Length * 0.5) and math.abs(pos.X) <= (goalHalfW + 1.8) and pos.Y <= (goalH + 1.6)
+	if not inGoalOpening and not insideNet then
+		if relZ < -halfL then
+			pos = Vector3.new(pos.X, pos.Y, ARENA_ORIGIN.Z - halfL)
+			vel = Vector3.new(vel.X, vel.Y, math.abs(vel.Z) * 0.72)
+			bounced = true
+		elseif relZ > halfL then
+			pos = Vector3.new(pos.X, pos.Y, ARENA_ORIGIN.Z + halfL)
+			vel = Vector3.new(vel.X, vel.Y, -math.abs(vel.Z) * 0.72)
+			bounced = true
+		end
+	elseif insideNet then
+		vel *= math.exp(-3.5 * clampedDt)
+	end
+
+	if bounced then
+		ball.CFrame = CFrame.new(pos) * ball.CFrame.Rotation
+	end
+	ball.AssemblyLinearVelocity = vel
+
+	if now < pickupLockUntil then
+		return
+	end
+
+	-- Claim loose practice ball when a practice player runs onto it
+	for _, p in Players:GetPlayers() do
+		if p:GetAttribute("PracticeMode") ~= true or p:GetAttribute("InLobby") == true then
+			continue
+		end
+		local c = p.Character
+		local r = if c then (c:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+		if not r or math.abs(r.Position.Z - ARENA_ORIGIN.Z) > 260 then
+			continue
+		end
+		if p == lastFlicker and now < flickLockUntil then
+			local flickAge = now - flickStartedAt
+			local airborne = pos.Y > (BALL_RADIUS + 0.45)
+			if flickAge < 0.85 or (airborne and vel.Y > -3.5) then
+				continue
 			end
 		end
-	end
 
-	if closestPlayer and closestRoot then
-		lastTouchPlayer = closestPlayer
-		local rVel = closestRoot.AssemblyLinearVelocity
-		local flatVel = Vector3.new(rVel.X, 0, rVel.Z)
-		local look = if flatVel.Magnitude > 1.2
-			then flatVel.Unit
-			else Vector3.new(closestRoot.CFrame.LookVector.X, 0, closestRoot.CFrame.LookVector.Z).Unit
-		if look.Magnitude < 0.01 then
-			look = Vector3.new(0, 0, -1)
+		local flatDist = Vector3.new(pos.X - r.Position.X, 0, pos.Z - r.Position.Z).Magnitude
+		local relY = pos.Y - (r.Position.Y - 3.625)
+		if flatDist <= (Config.Ball.ClaimRange or 6.0) and relY >= -0.5 and relY <= (Config.Ball.ClaimMaxHeight or 6.4) and vel.Magnitude <= (Config.Ball.ClaimMaxSpeed or 80) then
+			local trapKind = if relY >= (Config.Ball.ChestControlMinHeight or 3.75)
+				then "ChestControl"
+				elseif relY >= (Config.Ball.KneeControlMinHeight or 2.05) then "KneeControl"
+				else "Foot"
+			setPracticeOwner(p, trapKind)
+			return
 		end
-
-		local targetPos = Vector3.new(
-			closestRoot.Position.X + look.X * 2.15,
-			BALL_RADIUS + 0.03,
-			closestRoot.Position.Z + look.Z * 2.15
-		)
-		practiceBall.CFrame = CFrame.new(pos:Lerp(targetPos, 1 - math.exp(-32 * clampedDt))) * practiceBall.CFrame.Rotation
-		practiceBall.AssemblyLinearVelocity = Vector3.new(flatVel.X, 0, flatVel.Z)
-		if flatVel.Magnitude > 0.5 then
-			practiceBall.AssemblyAngularVelocity = Vector3.yAxis:Cross(flatVel.Unit) * (flatVel.Magnitude / BALL_RADIUS)
-		end
-		return
-	end
-
-	-- Gentle gliding gravity + ceiling/wall containment inside PracticeArena
-	local gravLift = practiceBall.AssemblyMass * Workspace.Gravity * (1 - (Config.Ball.GravityScale or 0.08))
-	practiceBall:ApplyImpulse(Vector3.new(0, gravLift * clampedDt, 0))
-
-	local curPos = practiceBall.Position
-	local curVel = practiceBall.AssemblyLinearVelocity
-	local maxY = ROOF_Y - BALL_RADIUS
-	local halfW = (Config.Pitch.Width * 0.5) - BALL_RADIUS
-	local halfL = (Config.Pitch.Length * 0.5) - BALL_RADIUS
-
-	if curPos.Y > maxY then
-		practiceBall.CFrame = CFrame.new(curPos.X, maxY, curPos.Z) * practiceBall.CFrame.Rotation
-		if curVel.Y > 0 then
-			practiceBall.AssemblyLinearVelocity = Vector3.new(curVel.X, -math.abs(curVel.Y) * 0.76, curVel.Z)
-		end
-	elseif math.abs(curPos.X - ARENA_ORIGIN.X) > halfW or math.abs(curPos.Z - ARENA_ORIGIN.Z) > halfL then
-		local cx = math.clamp(curPos.X, ARENA_ORIGIN.X - halfW, ARENA_ORIGIN.X + halfW)
-		local cz = math.clamp(curPos.Z, ARENA_ORIGIN.Z - halfL, ARENA_ORIGIN.Z + halfL)
-		practiceBall.CFrame = CFrame.new(cx, math.max(curPos.Y, BALL_RADIUS + 0.04), cz) * practiceBall.CFrame.Rotation
 	end
 end)
 

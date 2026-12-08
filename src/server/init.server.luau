@@ -716,10 +716,9 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		return
 	end
 
+	-- Route all Practice Mode actions (Shoot, FlickUp, ResetPlay) to PracticeManager
 	if isPlayerInPractice(player) then
-		if actionName == "ResetPlay" then
-			PracticeManager.resetDrill(player)
-		end
+		PracticeManager.handleAction(player, actionName, data)
 		return
 	end
 

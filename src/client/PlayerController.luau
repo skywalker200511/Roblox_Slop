@@ -7,13 +7,12 @@
 -- camera shake, loose-ball shot/volley pre-loading with W ball-homing, off-ball
 -- tackles (3s Slide Tackle cooldown, 1.5s Standing Poke cooldown), speed-scaled
 -- Flick-Up (Space on-ball) / vertical Jump (Space off-ball & in the Lobby),
--- [T] drill reset in Practice Mode, directional kickoff facing for both halves,
--- and clean freeze during Halftime, Fulltime, Goal Celebrations, Goal Replays,
--- and the Lobby Locker Room preview.
+-- full Practice Mode support (shoot, curve, power shot, flick-up & [T] drill reset),
+-- directional kickoff facing for both halves, and clean freeze during Halftime,
+-- Fulltime, Goal Celebrations, Goal Replays, and the Lobby Locker Room preview.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
@@ -26,19 +25,45 @@ local PlayerController = {}
 PlayerController.__index = PlayerController
 
 local STANDING_GROUND_Y = 3.625
+local PRACTICE_ARENA_Z = -1400
 
-local function rotateYawToward(currentDir: Vector3, desiredDir: Vector3, maxTurnSpeed: number, dt: number): Vector3
-	local curFlat = ShotPhysics.flatUnit(currentDir)
-	local desFlat = ShotPhysics.flatUnit(desiredDir)
-	local dot = math.clamp(curFlat:Dot(desFlat), -1, 1)
-	if dot > 0.9995 then
-		return desFlat
+type PendingFirstTimeShot = {
+	ChargeAlpha: number,
+	CurveSign: number,
+	IsPower: boolean,
+	ExpiresAt: number,
+}
+
+local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: number, dt: number): Vector3
+	local curYaw = math.atan2(currentDir.X, currentDir.Z)
+	local tgtYaw = math.atan2(targetDir.X, targetDir.Z)
+	local diff = tgtYaw - curYaw
+	while diff > math.pi do
+		diff -= math.pi * 2
 	end
-	local angle = math.acos(dot)
-	local step = math.min(angle, maxTurnSpeed * dt)
-	local crossY = curFlat.X * desFlat.Z - curFlat.Z * desFlat.X
-	local sign = if crossY >= 0 then -1 else 1
-	return (CFrame.Angles(0, sign * step, 0):VectorToWorldSpace(curFlat)).Unit
+	while diff < -math.pi do
+		diff += math.pi * 2
+	end
+	local alpha = 1 - math.exp(-rate * dt)
+	local nextYaw = curYaw + diff * alpha
+	return Vector3.new(math.sin(nextYaw), 0, math.cos(nextYaw))
+end
+
+local function computeChargeTrajectoryColor(chargeAlpha: number, isPowerShot: boolean): Color3
+	local t = math.clamp(chargeAlpha, 0, 1)
+	if isPowerShot then
+		t = math.clamp(t * 0.65 + 0.35, 0, 1)
+	end
+
+	local lowCol = Color3.fromRGB(72, 224, 255)
+	local midCol = Color3.fromRGB(255, 208, 56)
+	local highCol = Color3.fromRGB(255, 68, 48)
+
+	if t < 0.5 then
+		return lowCol:Lerp(midCol, t * 2)
+	else
+		return midCol:Lerp(highCol, (t - 0.5) * 2)
+	end
 end
 
 local function clampRootXZToPitch(x: number, z: number, centerZ: number?): (number, number)
@@ -48,29 +73,103 @@ local function clampRootXZToPitch(x: number, z: number, centerZ: number?): (numb
 	local goalHalfW = (Config.Goal.Width / 2) - 1.2
 	local goalDepth = Config.Goal.Depth
 
-	local relX = math.clamp(x, -halfW, halfW)
-	local inGoalMouth = math.abs(relX) <= goalHalfW
+	local clampedX = math.clamp(x, -halfW, halfW)
+	local inGoalMouth = math.abs(clampedX) <= goalHalfW
 	local maxZ = if inGoalMouth then (halfL + goalDepth - 1.2) else halfL
 	local clampedRelZ = math.clamp(z - cz, -maxZ, maxZ)
-	return relX, cz + clampedRelZ
+	return clampedX, cz + clampedRelZ
 end
 
-local function isBallPossessedByPlayer(ball: BasePart?, player: Player): boolean
-	if not ball or not ball.Parent then
-		return false
+local function clampRootXZToLobby(x: number, z: number): (number, number)
+	local lCfg = Config.Lobby
+	local cx = lCfg.Center.X
+	local cz = lCfg.Center.Z
+	local maxR = (lCfg.Radius or 56) - 2.2
+	local dx = x - cx
+	local dz = z - cz
+	local distSq = dx * dx + dz * dz
+	if distSq > (maxR * maxR) then
+		local dist = math.sqrt(distSq)
+		local scale = maxR / math.max(dist, 0.001)
+		return cx + dx * scale, cz + dz * scale
 	end
-	if ball:GetAttribute("IsPossessed") ~= true then
-		return false
+	return x, z
+end
+
+local function createClientVisuals(): (Part, Part, { Part })
+	local existing = Workspace:FindFirstChild("ClientIndicators")
+	if existing then
+		existing:Destroy()
 	end
-	return (ball:GetAttribute("OwnerUserId") :: number?) == player.UserId
+	local container = Instance.new("Folder")
+	container.Name = "ClientIndicators"
+	container.Parent = Workspace
+
+	local shadow = Instance.new("Part")
+	shadow.Name = "BallGroundRing"
+	shadow.Shape = Enum.PartType.Cylinder
+	shadow.Size = Vector3.new(0.05, 1.9, 1.9)
+	shadow.Anchored = true
+	shadow.CanCollide = false
+	shadow.CanQuery = false
+	shadow.CanTouch = false
+	shadow.CastShadow = false
+	shadow.Material = Enum.Material.SmoothPlastic
+	shadow.Color = Color3.fromRGB(24, 34, 44)
+	shadow.Transparency = 0.62
+	shadow.Parent = container
+
+	local possRing = Instance.new("Part")
+	possRing.Name = "PossessionRing"
+	possRing.Shape = Enum.PartType.Cylinder
+	possRing.Size = Vector3.new(0.04, 2.5, 2.5)
+	possRing.Anchored = true
+	possRing.CanCollide = false
+	possRing.CanQuery = false
+	possRing.CanTouch = false
+	possRing.CastShadow = false
+	possRing.Material = Enum.Material.SmoothPlastic
+	possRing.Color = Color3.fromRGB(238, 244, 250)
+	possRing.Transparency = 1
+	possRing.Parent = container
+
+	local tracerFolder = Instance.new("Folder")
+	tracerFolder.Name = "ShotTracer"
+	tracerFolder.Parent = container
+
+	local segCount = Config.Tracer.SegmentCount
+	local thick = Config.Tracer.Thickness
+	local startTrans = Config.Tracer.StartTransparency
+	local endTrans = Config.Tracer.EndTransparency
+	local segments: { Part } = table.create(segCount)
+	local hiddenCF = CFrame.new(0, -100, 0)
+
+	for i = 1, segCount do
+		local frac = (i - 1) / math.max(segCount - 1, 1)
+		local seg = Instance.new("Part")
+		seg.Name = "TracerSeg_" .. tostring(i)
+		seg.Shape = Enum.PartType.Cylinder
+		seg.Size = Vector3.new(1, thick, thick)
+		seg.Anchored = true
+		seg.CanCollide = false
+		seg.CanQuery = false
+		seg.CanTouch = false
+		seg.CastShadow = false
+		seg.Material = Enum.Material.SmoothPlastic
+		seg.Color = Color3.fromRGB(255, 255, 255)
+		local fadeT = math.clamp((frac - 0.35) / 0.65, 0, 1)
+		seg.Transparency = startTrans + (endTrans - startTrans) * (fadeT * fadeT)
+		seg.CFrame = hiddenCF
+		seg.Parent = tracerFolder
+		segments[i] = seg
+	end
+
+	return shadow, possRing, segments
 end
 
 function PlayerController.new(remotes: {
 	Action: RemoteEvent,
 	StateSync: RemoteEvent,
-	DribbleTouch: RemoteEvent?,
-	LaunchPlayer: RemoteEvent?,
-	ResetCamera: RemoteEvent?,
 }, cameraController: any, hudController: any)
 	local self = setmetatable({}, PlayerController)
 	self.Remotes = remotes
@@ -80,7 +179,6 @@ function PlayerController.new(remotes: {
 	self.Character = nil :: Model?
 	self.Humanoid = nil :: Humanoid?
 	self.Root = nil :: BasePart?
-	self.PossessionRing = nil :: Part?
 
 	self.CurrentVel = Vector3.zero
 	self.VerticalVel = 0
@@ -106,39 +204,28 @@ function PlayerController.new(remotes: {
 	self.LastSlideFleckTime = 0
 	self.LastCutFleckTime = 0
 
+	self.CurveMode = "Off"
 	self.IsChargingShot = false
 	self.IsPreloadingLoose = false
-	self.PendingFirstTimeShot = nil :: {
-		ChargeAlpha: number,
-		CurveSign: number,
-		IsPower: boolean,
-		ExpiresAt: number,
-	}?
-	self.ChargeStartTime = 0
+	self.PendingFirstTimeShot = nil :: PendingFirstTimeShot?
 	self.IsPowerShot = false
+	self.LmbDown = false
 	self.RmbDown = false
 	self.LastRmbDownTime = 0
-	self.CurveMode = "Off"
-	self.DribblePhase = 0
+	self.ChargeStartTime = 0
 	self.LocalReleaseLockUntil = 0
-	self.ModelTransparency = 0
-
-	self.LastSyncedAnim = ""
-	self.LastSyncedAnimStart = 0
-	self.LastSyncedAnimDir = 0
-	self.LastSyncedSprinting = false
-	self.LastSyncedSpeed = -1
-	self.LastSyncedCurve = 0
+	self.DribblePhase = 0
 	self.LastSyncTime = 0
-
-	self.TracerFolder = nil :: Folder?
-	self.TracerSegments = {} :: { Part }
 	self.TracerVisible = false
+	self.CurrentShootGhostAlpha = 0
 
-	self:_buildPossessionRing()
-	self:_buildTracer()
+	local shadow, possRing, segments = createClientVisuals()
+	self.BallShadow = shadow
+	self.PossessionRing = possRing
+	self.TracerSegments = segments
+
+	self.HUD:updateCurveMode(self.CurveMode)
 	self:_bindInputs()
-	self:_bindRemotes()
 	return self
 end
 
@@ -186,6 +273,22 @@ function PlayerController:_isPitchFrozen(): boolean
 		or workspace:GetAttribute("GoalCelebrationActive") == true
 end
 
+function PlayerController:_getActiveBall(): BasePart?
+	if self:_isInLobby() then
+		return nil
+	end
+	if self:_isPracticeMode() then
+		local arena = Workspace:FindFirstChild("PracticeArena")
+		local pBall = if arena then arena:FindFirstChild("PracticeFootball") else nil
+		if pBall and pBall:IsA("BasePart") then
+			return pBall
+		end
+		return nil
+	end
+	local ball = Workspace:FindFirstChild("Football")
+	return if ball and ball:IsA("BasePart") then ball else nil
+end
+
 function PlayerController:resetAbilityCooldowns()
 	self.PowerShotReadyAt = 0
 	self.StandingTackleReadyAt = 0
@@ -211,11 +314,19 @@ function PlayerController:resetLocalState(targetYaw: number?)
 	if self.Character then
 		RagdollUtil.setRagdoll(self.Character, false)
 	end
-	self.ModelTransparency = 0
+	if self.Humanoid then
+		self.Humanoid.PlatformStand = false
+		self.Humanoid.AutoRotate = false
+		pcall(function()
+			self.Humanoid:ChangeState(Enum.HumanoidStateType.Running)
+		end)
+	end
+	if self.Root then
+		self.Root.Anchored = false
+	end
 	self.CurrentVel = Vector3.zero
 	self.VerticalVel = 0
 	self.JumpHeightOffset = 0
-	self.LastJumpFoot = 1
 	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 9.8
 	self.ActiveJumpAnim = nil
 	self.FreeAnimName = nil
@@ -231,138 +342,20 @@ function PlayerController:resetLocalState(targetYaw: number?)
 	self.IsChargingShot = false
 	self.IsPreloadingLoose = false
 	self.PendingFirstTimeShot = nil
-	self.ChargeStartTime = 0
 	self.IsPowerShot = false
+	self.LmbDown = false
 	self.RmbDown = false
-	self.LocalReleaseLockUntil = 0
+	self.CurrentShootGhostAlpha = 0
+	self.CameraController:setExternalTransparency(0)
 	self.Stamina = Config.Movement.MaxStamina
 	self.ExhaustedUntil = 0
-	self.CurveMode = "Off"
-	self.LastSyncedAnim = ""
-	self.LastSyncedSpeed = -1
-
-	if self.Character then
-		self.Character:SetAttribute("IsRagdolled", false)
-		self.Character:SetAttribute("AnimState", "Idle")
-		self.Character:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
-		self.Character:SetAttribute("AnimDir", 0)
-		self.Character:SetAttribute("IsSprinting", false)
-		self.Character:SetAttribute("MoveSpeed", 0)
-		self.Character:SetAttribute("ChargeAlpha", 0)
-		self.Character:SetAttribute("CurveBias", 0)
-	end
-
-	if self.HUD then
-		self.HUD:updateCurveMode("Off")
-	end
-	if self.CameraController then
-		self.CameraController:setShotPresentation(false, 0, false)
-		self.CameraController:setExternalTransparency(0)
-	end
-	self:_hideBallIndicators()
-end
-
-function PlayerController:_buildPossessionRing()
-	local folder = Workspace:FindFirstChild("ClientIndicators")
-	if not folder then
-		folder = Instance.new("Folder")
-		folder.Name = "ClientIndicators"
-		folder.Parent = Workspace
-	end
-
-	local ring = Instance.new("Part")
-	ring.Name = "PossessionRing"
-	ring.Shape = Enum.PartType.Cylinder
-	ring.Anchored = true
-	ring.CanCollide = false
-	ring.CanQuery = false
-	ring.CanTouch = false
-	ring.CastShadow = false
-	ring.Material = Enum.Material.Neon
-	ring.Color = Color3.fromRGB(116, 178, 255)
-	ring.Transparency = 1
-	ring.Size = Vector3.new(0.08, 3.3, 3.3)
-	ring.CFrame = CFrame.new(0, -100, 0) * CFrame.Angles(0, 0, math.rad(90))
-	ring.Parent = folder
-	self.PossessionRing = ring
-end
-
-function PlayerController:_buildTracer()
-	local folder = Workspace:FindFirstChild("ClientIndicators")
-	if not folder then
-		folder = Instance.new("Folder")
-		folder.Name = "ClientIndicators"
-		folder.Parent = Workspace
-	end
-
-	local tracerFolder = Instance.new("Folder")
-	tracerFolder.Name = "ShotTracer"
-	tracerFolder.Parent = folder
-
-	local segCount = Config.Tracer.SegmentCount
-	local thick = Config.Tracer.Thickness
-	for i = 1, segCount do
-		local seg = Instance.new("Part")
-		seg.Name = "TracerSeg_" .. tostring(i)
-		seg.Anchored = true
-		seg.CanCollide = false
-		seg.CanQuery = false
-		seg.CanTouch = false
-		seg.CastShadow = false
-		seg.Material = Enum.Material.Neon
-		seg.Color = Color3.fromRGB(246, 248, 252)
-		seg.Transparency = 1
-		seg.Size = Vector3.new(thick, thick, 1)
-		seg.CFrame = CFrame.new(0, -100, 0)
-		seg.Parent = tracerFolder
-		table.insert(self.TracerSegments, seg)
-	end
-
-	self.TracerFolder = tracerFolder
-end
-
-function PlayerController:_hideTracer()
-	if not self.TracerVisible then
-		return
-	end
-	self.TracerVisible = false
-	for _, seg in self.TracerSegments do
-		seg.Transparency = 1
-	end
-end
-
-function PlayerController:_hideBallIndicators()
-	if self.PossessionRing then
-		self.PossessionRing.Transparency = 1
-	end
+	self:_setCurveMode("Off")
 	self:_hideTracer()
 end
 
-function PlayerController:_emitFootVFX(emitterName: string, count: number)
-	if not self.Root then
-		return
-	end
-	local att = self.Root:FindFirstChild("FootVFXAttachment")
-	if not att then
-		return
-	end
-	local emitter = att:FindFirstChild(emitterName) :: ParticleEmitter?
-	if emitter then
-		emitter:Emit(count)
-	end
-end
-
-function PlayerController:_setAnim(animState: string, animDir: number)
-	if not self.Character then
-		return
-	end
-	local nowServer = workspace:GetServerTimeNow()
-	self.Character:SetAttribute("AnimState", animState)
-	self.Character:SetAttribute("AnimStartTime", nowServer)
-	self.Character:SetAttribute("AnimDir", animDir)
-	self.LastSyncedAnim = animState
-	self.LastSyncedAnimStart = nowServer
-	self.LastSyncedAnimDir = animDir
+function PlayerController:_getChargeAlpha(now: number): number
+	local fillTime = math.max(Config.Actions.ChargeFillTime or 1.15, 0.1)
+	return math.clamp((now - self.ChargeStartTime) / fillTime, 0, 1)
 end
 
 function PlayerController:_getCurveSign(): number
@@ -374,47 +367,145 @@ function PlayerController:_getCurveSign(): number
 	return 0
 end
 
-function PlayerController:_setCurveMode(nextMode: string)
-	self.CurveMode = nextMode
-	if self.HUD then
-		self.HUD:updateCurveMode(nextMode)
+function PlayerController:_setCurveMode(mode: string)
+	self.CurveMode = mode
+	self.HUD:updateCurveMode(mode)
+end
+
+function PlayerController:_emitFootVFX(emitterName: string, count: number)
+	if not self.Root then
+		return
 	end
-	if self.Character then
-		self.Character:SetAttribute("CurveBias", self:_getCurveSign())
+	local att = self.Root:FindFirstChild("FootVFXAttachment")
+	if att then
+		local emitter = att:FindFirstChild(emitterName) :: ParticleEmitter?
+		if emitter then
+			emitter:Emit(count)
+		end
 	end
+end
+
+function PlayerController:_updateShootingModelTransparency(dt: number, isShootingPose: boolean)
+	local goalAlpha = if isShootingPose then 1 else 0
+	local rate = if goalAlpha > self.CurrentShootGhostAlpha then 24 else 14
+	self.CurrentShootGhostAlpha += (goalAlpha - self.CurrentShootGhostAlpha) * (1 - math.exp(-rate * dt))
+
+	local modValue = 0.88 * self.CurrentShootGhostAlpha
+	self.CameraController:setExternalTransparency(modValue)
+end
+
+function PlayerController:_hideTracer()
+	if not self.TracerVisible then
+		return
+	end
+	self.TracerVisible = false
+	local hiddenCF = CFrame.new(0, -100, 0)
+	for _, seg in self.TracerSegments do
+		seg.CFrame = hiddenCF
+	end
+end
+
+function PlayerController:_hideBallIndicators()
+	self.BallShadow.Transparency = 1
+	self.PossessionRing.Transparency = 1
+	self:_hideTracer()
+end
+
+function PlayerController:_updateTracer(
+	origin: Vector3,
+	velocity: Vector3,
+	spin: Vector3,
+	chargeAlpha: number,
+	isPowerShot: boolean,
+	visibilityAlpha: number?
+)
+	self.TracerVisible = true
+	local segs = self.TracerSegments
+	local points = ShotPhysics.sampleTrajectory(
+		origin,
+		velocity,
+		spin,
+		Config.Tracer.PreviewDuration,
+		#segs
+	)
+
+	local segCount = #segs
+	local thick = Config.Tracer.Thickness
+	local startTrans = Config.Tracer.StartTransparency
+	local endTrans = Config.Tracer.EndTransparency
+	local vis = math.clamp(if visibilityAlpha ~= nil then visibilityAlpha else 1.0, 0.05, 1.0)
+	local lineColor = computeChargeTrajectoryColor(chargeAlpha, isPowerShot)
+
+	for i = 1, segCount do
+		local p0 = points[i]
+		local p1 = points[i + 1]
+		local delta = p1 - p0
+		local len = delta.Magnitude
+		local seg = segs[i]
+		if len > 0.04 then
+			local frac = (i - 1) / math.max(segCount - 1, 1)
+			local fadeT = math.clamp((frac - 0.35) / 0.65, 0, 1)
+			local baseTrans = startTrans + (endTrans - startTrans) * (fadeT * fadeT)
+			local mid = (p0 + p1) * 0.5
+			seg.Color = lineColor
+			seg.Transparency = 1 - (1 - baseTrans) * vis
+			seg.Size = Vector3.new(len + 0.14, thick, thick)
+			seg.CFrame = CFrame.lookAt(mid, p1) * CFrame.Angles(0, math.rad(90), 0)
+		else
+			seg.CFrame = CFrame.new(0, -100, 0)
+		end
+	end
+end
+
+function PlayerController:_setAnim(animState: string, animDir: number?)
+	local char = self.Character
+	if not char then
+		return
+	end
+	if animState == "Idle" and char:GetAttribute("AnimState") == "Celebrate" then
+		return
+	end
+	local nowServer = workspace:GetServerTimeNow()
+	char:SetAttribute("AnimState", animState)
+	char:SetAttribute("AnimStartTime", nowServer)
+	char:SetAttribute("AnimDir", animDir or 0)
+	self.Remotes.StateSync:FireServer({
+		animState = animState,
+		animStartTime = nowServer,
+		animDir = animDir or 0,
+	})
 end
 
 function PlayerController:_getMoveInput(): (Vector3, number)
-	local forward = self.CameraController:getPlanarForward()
-	local right = self.CameraController:getPlanarRight()
-
-	local moveZ = 0
+	local x = 0
+	local z = 0
 	if UserInputService:IsKeyDown(Enum.KeyCode.W) then
-		moveZ += 1
+		z += 1
 	end
 	if UserInputService:IsKeyDown(Enum.KeyCode.S) then
-		moveZ -= 1
-	end
-
-	local moveX = 0
-	if UserInputService:IsKeyDown(Enum.KeyCode.D) then
-		moveX += 1
+		z -= 1
 	end
 	if UserInputService:IsKeyDown(Enum.KeyCode.A) then
-		moveX -= 1
+		x -= 1
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+		x += 1
 	end
 
-	local raw = forward * moveZ + right * moveX
-	if raw.Magnitude > 0.001 then
-		return raw.Unit, math.clamp(raw.Magnitude, 0, 1)
+	if x == 0 and z == 0 then
+		return Vector3.zero, 0
 	end
-	return Vector3.zero, 0
+
+	local fwd = self.CameraController:getPlanarForward()
+	local right = self.CameraController:getPlanarRight()
+	local worldDir = right * x + fwd * z
+	if worldDir.Magnitude < 0.01 then
+		return Vector3.zero, x
+	end
+	return worldDir.Unit, x
 end
 
 function PlayerController:_hasPossession(ball: BasePart?): boolean
-	if self:_isPracticeMode() then
-		return false
-	end
 	if not ball or os.clock() < self.LocalReleaseLockUntil or self:_isInLobby() or self:_isPitchFrozen() then
 		return false
 	end
@@ -422,12 +513,41 @@ function PlayerController:_hasPossession(ball: BasePart?): boolean
 end
 
 function PlayerController:_isBallLoose(ball: BasePart?): boolean
-	if not ball or not ball.Parent then
+	if not ball then
 		return false
 	end
-	return ball:GetAttribute("IsPossessed") ~= true
-		and ball:GetAttribute("PossessedByOpponent") ~= true
-		and ball:GetAttribute("PossessedByGK") ~= true
+	if (ball:GetAttribute("OwnerUserId") :: number?) ~= 0 then
+		return false
+	end
+	if ball:GetAttribute("PossessedByOpponent") == true or ball:GetAttribute("PossessedByGK") == true then
+		return false
+	end
+	return true
+end
+
+function PlayerController:_isLookingAtBall(ball: BasePart, minDotOverride: number?): boolean
+	local minDot = minDotOverride or (Config.Actions.PreloadLookDot or 0.68)
+	local cam = Workspace.CurrentCamera
+	if cam then
+		local toBall3D = ball.Position - cam.CFrame.Position
+		if toBall3D.Magnitude > 0.5 then
+			if cam.CFrame.LookVector:Dot(toBall3D.Unit) >= minDot then
+				return true
+			end
+		end
+	end
+
+	if self.Root then
+		local flatToBall = Vector3.new(ball.Position.X - self.Root.Position.X, 0, ball.Position.Z - self.Root.Position.Z)
+		if flatToBall.Magnitude <= 4.2 then
+			return true
+		end
+		local camFwd = self.CameraController:getPlanarForward()
+		if camFwd:Dot(flatToBall.Unit) >= minDot then
+			return true
+		end
+	end
+	return false
 end
 
 function PlayerController:_canPreloadLooseBall(
@@ -439,25 +559,22 @@ function PlayerController:_canPreloadLooseBall(
 		return false, 999
 	end
 	local flatDist = Vector3.new(ball.Position.X - self.Root.Position.X, 0, ball.Position.Z - self.Root.Position.Z).Magnitude
-	local maxDist = maxDistOverride or Config.Actions.PreloadMaxDistance
+	local maxDist = maxDistOverride or (Config.Actions.PreloadMaxDistance or 26)
 	if flatDist > maxDist then
 		return false, flatDist
 	end
-	local toBallFlat = Vector3.new(ball.Position.X - self.Root.Position.X, 0, ball.Position.Z - self.Root.Position.Z)
-	if toBallFlat.Magnitude < 0.25 then
-		return true, flatDist
+	if not self:_isLookingAtBall(ball, minDotOverride) then
+		return false, flatDist
 	end
-	local lookFlat = ShotPhysics.flatUnit(self.CameraController:getPlanarForward())
-	local dot = lookFlat:Dot(toBallFlat.Unit)
-	local minDot = minDotOverride or Config.Actions.PreloadLookDot
-	return dot >= minDot, flatDist
+	return true, flatDist
 end
 
 function PlayerController:_getBallHomingMoveDir(ball: BasePart): Vector3
-	if not self.Root then
+	local root = self.Root
+	if not root then
 		return Vector3.zero
 	end
-	local root = self.Root
+
 	local flatToBall = Vector3.new(ball.Position.X - root.Position.X, 0, ball.Position.Z - root.Position.Z)
 	local rawDist = flatToBall.Magnitude
 
@@ -472,13 +589,21 @@ function PlayerController:_getBallHomingMoveDir(ball: BasePart): Vector3
 		return Vector3.zero
 	end
 
-	local desiredDir = toTarget.Unit
-	local lookFlat = ShotPhysics.flatUnit(self.CameraController:getPlanarForward())
-	local blended = lookFlat * 0.22 + desiredDir * 0.78
-	if blended.Magnitude < 0.001 then
-		return desiredDir
+	local dirToBall = toTarget.Unit
+
+	local strafeX = 0
+	if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+		strafeX -= 1
 	end
-	return blended.Unit
+	if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+		strafeX += 1
+	end
+	if strafeX ~= 0 then
+		local rightOfBall = Vector3.new(-dirToBall.Z, 0, dirToBall.X)
+		dirToBall = (dirToBall + rightOfBall * (strafeX * 0.45)).Unit
+	end
+
+	return dirToBall
 end
 
 function PlayerController:_getAerialOption(ball: BasePart?): string?
@@ -486,28 +611,35 @@ function PlayerController:_getAerialOption(ball: BasePart?): string?
 		return nil
 	end
 	local ballPos = ball.Position
-	local ballY = ballPos.Y - Config.Ball.Radius
 	local flatDist = Vector3.new(ballPos.X - self.Root.Position.X, 0, ballPos.Z - self.Root.Position.Z).Magnitude
+	local ballY = ballPos.Y
 
-	local bikeCfg = Config.Actions.BicycleKick
 	local volleyCfg = Config.Actions.Volley
+	local bikeCfg = Config.Actions.BicycleKick
+	if ballY < volleyCfg.MinBallY then
+		return nil
+	end
+
+	local arenaCenterZ = if self:_isPracticeMode() then PRACTICE_ARENA_Z else 0
 	local forward = ShotPhysics.flatUnit(self.FacingDir)
 	local toBallFlat = Vector3.new(ballPos.X - self.Root.Position.X, 0, ballPos.Z - self.Root.Position.Z)
 	local forwardDot = if toBallFlat.Magnitude > 0.25 then forward:Dot(toBallFlat.Unit) else 0
-	local nearestGoalZ = if self.Root.Position.Z < 0 then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
+	local nearestGoalZ = if (self.Root.Position.Z - arenaCenterZ) < 0
+		then (arenaCenterZ + Config.Goal.AwayGoalZ)
+		else (arenaCenterZ + Config.Goal.HomeGoalZ)
 	local toGoal = ShotPhysics.flatUnit(Vector3.new(0, 0, nearestGoalZ) - self.Root.Position)
 	local facingGoalDot = forward:Dot(toGoal)
 
 	local inBikeHeight = ballY >= bikeCfg.MinBallY and ballY <= bikeCfg.MaxBallY
-	if flatDist <= bikeCfg.Range and inBikeHeight and forwardDot >= 0.05 and facingGoalDot <= 0.42 then
+	local inBikeRange = flatDist <= bikeCfg.Range
+	local overhead = (forwardDot <= 0.35) or (facingGoalDot <= -0.15) or (ballY >= 4.2 and flatDist <= 6.2)
+
+	if inBikeHeight and inBikeRange and overhead then
 		return "BicycleKick"
 	end
-
-	local inVolleyHeight = ballY >= volleyCfg.MinBallY and ballY <= volleyCfg.MaxBallY
-	if flatDist <= volleyCfg.Range and inVolleyHeight and forwardDot >= 0.15 then
+	if ballY >= volleyCfg.MinBallY and ballY <= volleyCfg.MaxBallY and flatDist <= volleyCfg.Range then
 		return "Volley"
 	end
-
 	return nil
 end
 
@@ -519,13 +651,6 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 		return
 	end
 
-	local char = self.Character :: Model
-	local root = self.Root :: BasePart
-	local hum = self.Humanoid :: Humanoid
-
-	self.CurrentVel = Vector3.zero
-	self.VerticalVel = 0
-	self.JumpHeightOffset = 0
 	self.IsChargingShot = false
 	self.IsPreloadingLoose = false
 	self.PendingFirstTimeShot = nil
@@ -536,34 +661,31 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 	self:_hideTracer()
 	self.State = "Launched"
 	self.LaunchStartTime = os.clock()
-	self.StateEndTime = self.LaunchStartTime + Config.Actions.Launch.HighImpactBallSpeed / 40
-	self.ActionCooldownUntil = self.StateEndTime + 0.45
-
-	self.CameraController:setShotPresentation(false, 0, false)
-	self.ModelTransparency = 0
-	self.CameraController:setExternalTransparency(0)
+	self.StateEndTime = self.LaunchStartTime + 1.85
 
 	local dir = ShotPhysics.flatUnit(impulseDir)
-	local launchCfg = Config.Actions.Launch
-	local launchVel = dir * launchCfg.HorizontalSpeed + Vector3.new(0, launchCfg.UpwardSpeed, 0)
-	local tumbleSpin = Vector3.new(
-		(math.random() - 0.5) * 14,
-		(math.random() - 0.5) * 16,
-		(math.random() - 0.5) * 14
-	)
+	local rightAxis = dir:Cross(Vector3.yAxis)
+	if rightAxis.Magnitude < 0.01 then
+		rightAxis = Vector3.new(1, 0, 0)
+	else
+		rightAxis = rightAxis.Unit
+	end
 
-	char:SetAttribute("AnimState", "Launched")
-	char:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
-	char:SetAttribute("MoveSpeed", launchVel.Magnitude)
-	char:SetAttribute("IsSprinting", false)
-	char:SetAttribute("ChargeAlpha", 0)
+	self.CurrentVel = Vector3.zero
+	self.VerticalVel = 0
+	self.JumpHeightOffset = 0
+	self.Humanoid:Move(Vector3.zero, false)
 
-	hum:Move(Vector3.zero, false)
-	RagdollUtil.setRagdoll(char, true, launchVel, tumbleSpin)
+	local launchVel = dir * Config.Actions.Launch.HorizontalSpeed
+		+ Vector3.new(0, Config.Actions.Launch.UpwardSpeed, 0)
+	local tumbleSpin = rightAxis * 9 + Vector3.new(0, 6, 0)
+
+	self:_setAnim("Launched", 0)
+	RagdollUtil.setRagdoll(self.Character, true, launchVel, tumbleSpin)
 end
 
 function PlayerController:_triggerStandingTackle(now: number)
-	if not self.Root or self:_isInLobby() or self:_isPracticeMode() or self:_isPitchFrozen() then
+	if not self.Root or self:_isInLobby() or self:_isPitchFrozen() then
 		return
 	end
 	if now < self.StandingTackleReadyAt then
@@ -604,25 +726,6 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 	local flatAim = ShotPhysics.flatUnit(camAimDir)
 	self.FacingDir = flatAim
 
-	local hasBall = self:_hasPossession(ball)
-	if not hasBall then
-		local canStrikeLoose, dist = self:_canPreloadLooseBall(ball, 28.0, 0.50)
-		if not canStrikeLoose then
-			return false
-		end
-		if dist > 8.2 then
-			self.PendingFirstTimeShot = {
-				ChargeAlpha = chargeAlpha,
-				CurveSign = curveSign,
-				IsPower = isPower,
-				ExpiresAt = now + (Config.Actions.FirstTimeQueueWindow or 1.15),
-			}
-			self.State = "Free"
-			self:_setAnim("Idle", 0)
-			return true
-		end
-	end
-
 	local aerial = self:_getAerialOption(ball)
 	if aerial == "BicycleKick" then
 		self.ActiveJumpAnim = nil
@@ -631,18 +734,17 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		self.State = "Action"
 		self.StateEndTime = now + Config.Actions.BicycleKick.RecoveryTime
 		self.ActionCooldownUntil = self.StateEndTime
-		self.CurrentVel = flatAim * 6
+		self.VerticalVel = math.max(self.VerticalVel, 14)
 		self:_setAnim("BicycleKick", 0)
-		self:_emitFootVFX("GrassFlecks", 10)
+		self.CameraController:pulseShotLinger(0, true)
+		self.CameraController:triggerShake(0.30, 0.22)
 		self.Remotes.Action:FireServer("Shoot", {
 			aimDir = camAimDir,
-			charge = math.max(chargeAlpha, 0.65),
+			charge = math.max(chargeAlpha, 0.72),
 			curveSign = 0,
 			isPowerShot = false,
 		})
-		if self.CurveMode ~= "Off" then
-			self:_setCurveMode("Off")
-		end
+		self:_setCurveMode("Off")
 		return true
 	elseif aerial == "Volley" then
 		self.ActiveJumpAnim = nil
@@ -651,28 +753,32 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		self.State = "Action"
 		self.StateEndTime = now + Config.Actions.Volley.RecoveryTime
 		self.ActionCooldownUntil = self.StateEndTime
-		self.CurrentVel = flatAim * 8
+		self.CurrentVel *= 0.45
+		self.VerticalVel = math.max(self.VerticalVel, 10)
 		self:_setAnim("Volley", 0)
-		self:_emitFootVFX("GrassFlecks", 8)
+		self.CameraController:pulseShotLinger(0, false)
 		self.Remotes.Action:FireServer("Shoot", {
 			aimDir = camAimDir,
-			charge = math.max(chargeAlpha, 0.55),
+			charge = chargeAlpha,
 			curveSign = 0,
 			isPowerShot = false,
 		})
-		if self.CurveMode ~= "Off" then
-			self:_setCurveMode("Off")
-		end
+		self:_setCurveMode("Off")
 		return true
 	end
 
-	if not hasBall then
-		local canKickNow, _ = self:_canPreloadLooseBall(ball, 8.2, 0.45)
-		if not canKickNow then
-			return false
-		end
+	local hasBall = self:_hasPossession(ball)
+	local maxRange = if isPower
+		then Config.Actions.PowerShot.Range
+		elseif curveSign ~= 0 then Config.Actions.CurveShot.Range
+		else Config.Actions.NormalShot.Range
+	local dist3D = (ball.Position - self.Root.Position).Magnitude
+
+	if not hasBall and (not self:_isBallLoose(ball) or dist3D > maxRange) then
+		return false
 	end
 
+	local arenaCenterZ = if self:_isPracticeMode() then PRACTICE_ARENA_Z else 0
 	local flatCarry = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
 	local playerSpeed = flatCarry.Magnitude
 	local knockOnMax = Config.Actions.KnockOnMaxCharge or 0.16
@@ -686,7 +792,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		launchOrigin = Vector3.new(
 			math.clamp(self.Root.Position.X + flatAim.X * leadForward, -limitX, limitX),
 			Config.Ball.Radius + 0.06,
-			math.clamp(self.Root.Position.Z + flatAim.Z * leadForward, -limitZ, limitZ)
+			arenaCenterZ + math.clamp((self.Root.Position.Z - arenaCenterZ) + flatAim.Z * leadForward, -limitZ, limitZ)
 		)
 	elseif hasBall then
 		launchOrigin = ShotPhysics.computeLaunchOrigin(self.Root.Position, camAimDir)
@@ -751,27 +857,23 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		self.State = "Action"
 		self.StateEndTime = now + 0.46
 		self.ActionCooldownUntil = now + Config.Actions.PowerShot.Cooldown
-		self.PowerShotReadyAt = now + (Config.Actions.PowerShot.ReuseCooldown or 20.0)
+		if not self:_isPracticeMode() then
+			self.PowerShotReadyAt = now + (Config.Actions.PowerShot.ReuseCooldown or 20.0)
+		end
 		self.CurrentVel = flatAim * 11
 		self.CameraController:triggerShake(0.42, 0.28)
 		self:_setAnim("PowerShot", 0)
 		self:_emitFootVFX("GrassFlecks", 14)
 	elseif curveSign ~= 0 then
 		self.State = "Action"
-		self.StateEndTime = now + 0.36
+		self.StateEndTime = now + 0.34
 		self.ActionCooldownUntil = now + Config.Actions.CurveShot.Cooldown
-		self.CurrentVel = flatAim * 6.5
-		self.CameraController:triggerShake(0.14, 0.14)
 		self:_setAnim("CurveShot", curveSign)
-		self:_emitFootVFX("GrassFlecks", 8)
 	else
 		self.State = "Action"
-		self.StateEndTime = now + 0.30
+		self.StateEndTime = now + 0.28
 		self.ActionCooldownUntil = now + Config.Actions.NormalShot.Cooldown
-		self.CurrentVel = flatAim * 5.5
-		self.CameraController:triggerShake(0.10, 0.12)
 		self:_setAnim("NormalShot", 0)
-		self:_emitFootVFX("GrassFlecks", 7)
 	end
 
 	self.Remotes.Action:FireServer("Shoot", {
@@ -791,55 +893,46 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 end
 
 function PlayerController:_releaseShot()
-	local wasCharging = self.IsChargingShot
-	self.IsChargingShot = false
 	self:_hideTracer()
 
-	if not wasCharging then
-		self.IsPreloadingLoose = false
-		self.IsPowerShot = false
-		return
-	end
-
-	local now = os.clock()
-	local rawHeld = math.max(0, now - self.ChargeStartTime)
-	local chargeAlpha = math.clamp(rawHeld / Config.Actions.ChargeFillTime, 0.08, 1.0)
-	local curveSign = self:_getCurveSign()
 	local isPower = self.IsPowerShot
-	local wasLoosePreload = self.IsPreloadingLoose
+	local wasPreloading = self.IsPreloadingLoose
+	self.IsChargingShot = false
 	self.IsPreloadingLoose = false
 	self.IsPowerShot = false
 
 	if not self.Root or self.State ~= "Free" or self:_isInLobby() or self:_isPitchFrozen() then
 		return
 	end
+	local now = os.clock()
+	if now < self.ActionCooldownUntil then
+		return
+	end
 
-	local ball = Workspace:FindFirstChild("Football") :: BasePart?
+	local ball = self:_getActiveBall()
 	if not ball then
 		return
 	end
 
-	local hasBall = self:_hasPossession(ball)
-	if not hasBall and not wasLoosePreload then
+	local chargeAlpha = self:_getChargeAlpha(now)
+	local curveSign = self:_getCurveSign()
+
+	if self:_executeStrike(ball, chargeAlpha, curveSign, isPower, now) then
+		self.PendingFirstTimeShot = nil
 		return
 	end
-	if not hasBall and self:_getAerialOption(ball) == nil then
-		local canStrike, dist = self:_canPreloadLooseBall(ball, 28.0, 0.50)
-		if not canStrike then
-			return
-		end
-		if dist > 8.2 then
+
+	if wasPreloading and self:_isBallLoose(ball) then
+		local canPreload = self:_canPreloadLooseBall(ball, (Config.Actions.PreloadMaxDistance or 26) + 2, 0.25)
+		if canPreload then
 			self.PendingFirstTimeShot = {
 				ChargeAlpha = chargeAlpha,
 				CurveSign = curveSign,
 				IsPower = isPower and (now >= self.PowerShotReadyAt),
 				ExpiresAt = now + (Config.Actions.FirstTimeQueueWindow or 1.15),
 			}
-			return
 		end
 	end
-
-	self:_executeStrike(ball, chargeAlpha, curveSign, isPower, now)
 end
 
 function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
@@ -852,6 +945,7 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	end
 
 	local cfg = Config.Actions.FlickUp
+	local arenaCenterZ = if self:_isPracticeMode() then PRACTICE_ARENA_Z else 0
 	local flatCarry = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
 	local playerSpeed = flatCarry.Magnitude
 	local flickVel, flickSpin, flickDir = ShotPhysics.computeFlickUp(self.FacingDir, flatCarry)
@@ -869,7 +963,7 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	local launchOrigin = Vector3.new(
 		math.clamp(self.Root.Position.X + flickDir.X * leadForward, -limitX, limitX),
 		Config.Ball.Radius + 0.42,
-		math.clamp(self.Root.Position.Z + flickDir.Z * leadForward, -limitZ, limitZ)
+		arenaCenterZ + math.clamp((self.Root.Position.Z - arenaCenterZ) + flickDir.Z * leadForward, -limitZ, limitZ)
 	)
 
 	self.LocalReleaseLockUntil = now + 0.85
@@ -964,7 +1058,7 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- [T] Reset drill in Practice Mode
+		-- [T] Drill Reset in Practice Mode
 		if input.KeyCode == Enum.KeyCode.T and self:_isPracticeMode() then
 			self:resetLocalState()
 			self.Remotes.Action:FireServer("ResetPlay", {})
@@ -975,13 +1069,14 @@ function PlayerController:_bindInputs()
 			return
 		end
 
+		-- Allow jumping in both Lobby & off-ball on pitch/practice, and Flick-Up when possessing
 		if InputConfig.matchesInput("Jump", input) then
 			if self.Root and self.Humanoid and self.State == "Free" and not self:_isShowpieceOpen() then
 				local now = os.clock()
-				if self:_isInLobby() or self:_isPracticeMode() then
+				if self:_isInLobby() then
 					self:_tryJump(now)
 				else
-					local ball = Workspace:FindFirstChild("Football") :: BasePart?
+					local ball = self:_getActiveBall()
 					if self:_hasPossession(ball) then
 						self:_tryFlickUp(now, ball)
 					else
@@ -993,6 +1088,14 @@ function PlayerController:_bindInputs()
 		end
 
 		if self:_isInLobby() then
+			return
+		end
+
+		if InputConfig.matchesInput("CurveLeftToggle", input) then
+			self:_setCurveMode(if self.CurveMode == "Left" then "Off" else "Left")
+			return
+		elseif InputConfig.matchesInput("CurveRightToggle", input) then
+			self:_setCurveMode(if self.CurveMode == "Right" then "Off" else "Right")
 			return
 		end
 
@@ -1011,12 +1114,15 @@ function PlayerController:_bindInputs()
 			return
 		end
 
+		if self.State ~= "Free" then
+			return
+		end
+
+		local ball = self:_getActiveBall()
+		local hasBall = self:_hasPossession(ball)
+
 		if InputConfig.matchesInput("NormalShot", input) then
-			if self.State ~= "Free" then
-				return
-			end
-			local ball = Workspace:FindFirstChild("Football") :: BasePart?
-			local hasBall = self:_hasPossession(ball)
+			self.LmbDown = true
 			if now < self.ActionCooldownUntil then
 				return
 			end
@@ -1025,13 +1131,15 @@ function PlayerController:_bindInputs()
 			if hasBall then
 				self.IsChargingShot = true
 				self.IsPreloadingLoose = false
+				self.PendingFirstTimeShot = nil
 				self.IsPowerShot = isPowerChord
 				self.ChargeStartTime = now
-			elseif not self:_isPracticeMode() then
-				local canPreload, _ = self:_canPreloadLooseBall(ball)
+			else
+				local canPreload = self:_canPreloadLooseBall(ball)
 				if canPreload then
 					self.IsChargingShot = true
 					self.IsPreloadingLoose = true
+					self.PendingFirstTimeShot = nil
 					self.IsPowerShot = isPowerChord
 					self.ChargeStartTime = now
 				elseif self:_getAerialOption(ball) ~= nil then
@@ -1045,19 +1153,8 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		if InputConfig.matchesInput("CurveLeftToggle", input) then
-			local nextMode = if self.CurveMode == "Left" then "Off" else "Left"
-			self:_setCurveMode(nextMode)
-			return
-		elseif InputConfig.matchesInput("CurveRightToggle", input) then
-			local nextMode = if self.CurveMode == "Right" then "Off" else "Right"
-			self:_setCurveMode(nextMode)
-			return
-		end
-
 		if InputConfig.matchesInput("StandingTackle", input) then
-			local ball = Workspace:FindFirstChild("Football") :: BasePart?
-			if self:_hasPossession(ball) or now < self.ActionCooldownUntil or now < self.StandingTackleReadyAt then
+			if hasBall or now < self.ActionCooldownUntil or now < self.StandingTackleReadyAt then
 				return
 			end
 			self:_triggerStandingTackle(now)
@@ -1065,14 +1162,14 @@ function PlayerController:_bindInputs()
 		end
 
 		if InputConfig.matchesInput("SlideTackle", input) then
-			local ball = Workspace:FindFirstChild("Football") :: BasePart?
-			if self:_hasPossession(ball) or now < self.ActionCooldownUntil or now < self.SlideTackleReadyAt then
+			if hasBall or now < self.ActionCooldownUntil or now < self.SlideTackleReadyAt then
 				return
 			end
 			local cfg = Config.Actions.SlideTackle
 			local moveDir = self:_getMoveInput()
 			local slideDir = if moveDir.Magnitude > 0.1 then moveDir else self.CameraController:getPlanarForward()
 			self.FacingDir = slideDir
+			self.SlideDir = slideDir
 			self.IsChargingShot = false
 			self.IsPreloadingLoose = false
 			self.PendingFirstTimeShot = nil
@@ -1093,51 +1190,23 @@ function PlayerController:_bindInputs()
 	end)
 
 	UserInputService.InputEnded:Connect(function(input: InputObject)
-		if InputConfig.matchesInput("PowerShotMod", input) then
-			self.RmbDown = false
-			if not self.IsChargingShot then
-				self.IsPowerShot = false
-			end
-		elseif InputConfig.matchesInput("NormalShot", input) then
+		if InputConfig.matchesInput("NormalShot", input) then
+			self.LmbDown = false
 			if self.IsChargingShot then
+				self:_releaseShot()
+			end
+		elseif InputConfig.matchesInput("PowerShotMod", input) then
+			self.RmbDown = false
+			if self.IsChargingShot and self.IsPowerShot then
 				self:_releaseShot()
 			end
 		end
 	end)
 end
 
-function PlayerController:_bindRemotes()
-	if self.Remotes.DribbleTouch then
-		self.Remotes.DribbleTouch.OnClientEvent:Connect(function(ownerUserId: any)
-			if ownerUserId == Players.LocalPlayer.UserId then
-				self.DribblePhase += 1.45
-			end
-		end)
-	end
-
-	if self.Remotes.LaunchPlayer then
-		self.Remotes.LaunchPlayer.OnClientEvent:Connect(function(impulseDir: Vector3)
-			if typeof(impulseDir) == "Vector3" then
-				self:triggerLaunch(impulseDir)
-			end
-		end)
-	end
-
-	if self.Remotes.ResetCamera then
-		self.Remotes.ResetCamera.OnClientEvent:Connect(function(targetYaw: any)
-			local yawNum = if typeof(targetYaw) == "number" then targetYaw else nil
-			self:resetLocalState(yawNum)
-			if self.CameraController then
-				self.CameraController:resetView(yawNum)
-			end
-		end)
-	end
-end
-
 function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root: BasePart)
-	local flatVel = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
-	local pSpeed = flatVel.Magnitude
-	local leadDir = if pSpeed > 1.2 then flatVel.Unit else ShotPhysics.flatUnit(self.FacingDir)
+	local pSpeed = self.CurrentVel.Magnitude
+	local leadDir = ShotPhysics.flatUnit(self.FacingDir)
 	local rightDir = Vector3.new(-leadDir.Z, 0, leadDir.X)
 
 	if pSpeed > 1.5 then
@@ -1145,10 +1214,53 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	end
 
 	local sideWeave = if pSpeed > 1.5
-		then math.sin(self.DribblePhase) * Config.Ball.FootSideOffset
-		else 0
+		then math.sin(self.DribblePhase) * 0.34 + 0.18
+		else Config.Ball.FootSideOffset
 	local forwardDist = Config.Ball.FootLeadForward + math.min(pSpeed * 0.015, 0.45)
 
+	local groundY = Config.Ball.Radius + 0.02
+	local targetY = groundY
+	local yFollowRate = 18
+
+	local trapKind = (ball:GetAttribute("TrapKind") :: string?) or ""
+	local trapTime = (ball:GetAttribute("TrapTime") :: number?) or 0
+	local trapElapsed = math.max(0, workspace:GetServerTimeNow() - trapTime)
+
+	if trapKind == "ChestControl" and trapElapsed < 0.46 then
+		local u = trapElapsed / 0.46
+		local chestY = root.Position.Y + 0.90
+		if u <= 0.30 then
+			local p = u / 0.30
+			targetY = chestY + math.sin(p * math.pi) * 0.28
+			forwardDist = 1.28 + 0.30 * p
+			sideWeave = 0
+		else
+			local dropT = (u - 0.30) / 0.70
+			local dropEase = dropT * dropT
+			targetY = chestY + (groundY - chestY) * dropEase
+			forwardDist = 1.58 + (forwardDist - 1.58) * dropT
+			sideWeave *= dropT
+		end
+		yFollowRate = 28
+	elseif trapKind == "KneeControl" and trapElapsed < 0.36 then
+		local u = trapElapsed / 0.36
+		local kneeY = math.max(root.Position.Y - 1.05, groundY + 0.8)
+		if u <= 0.32 then
+			local p = u / 0.32
+			targetY = kneeY + math.sin(p * math.pi) * 0.26
+			forwardDist = 1.55 + 0.20 * p
+			sideWeave = 0.34
+		else
+			local dropT = (u - 0.32) / 0.68
+			local dropEase = dropT * dropT
+			targetY = kneeY + (groundY - kneeY) * dropEase
+			forwardDist = 1.75 + (forwardDist - 1.75) * dropT
+			sideWeave = 0.34 + (sideWeave - 0.34) * dropT
+		end
+		yFollowRate = 28
+	end
+
+	local arenaCenterZ = if self:_isPracticeMode() then PRACTICE_ARENA_Z else 0
 	local limitX = (Config.Pitch.Width / 2) - Config.Ball.Radius - 0.05
 	local rawX = root.Position.X + leadDir.X * forwardDist + rightDir.X * sideWeave
 	local targetX = math.clamp(rawX, -limitX, limitX)
@@ -1157,18 +1269,32 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	local limitZ = if inGoalMouthX
 		then (Config.Pitch.Length / 2) + Config.Goal.Depth - Config.Ball.Radius
 		else (Config.Pitch.Length / 2) - Config.Ball.Radius - 0.05
-	local rawZ = root.Position.Z + leadDir.Z * forwardDist + rightDir.Z * sideWeave
-	local targetZ = math.clamp(rawZ, -limitZ, limitZ)
-	local targetPos = Vector3.new(targetX, Config.Ball.Radius + 0.02, targetZ)
+	local rawRelZ = (root.Position.Z - arenaCenterZ) + leadDir.Z * forwardDist + rightDir.Z * sideWeave
+	local targetZ = arenaCenterZ + math.clamp(rawRelZ, -limitZ, limitZ)
 
-	local followAlpha = 1 - math.exp(-36 * dt)
-	ball.CFrame = CFrame.new(ball.Position:Lerp(targetPos, followAlpha)) * ball.CFrame.Rotation
-	ball.AssemblyLinearVelocity = Vector3.new(flatVel.X, 0, flatVel.Z)
+	local prevPos = ball.Position
+	local xzAlpha = 1 - math.exp(-36 * dt)
+	local yAlpha = 1 - math.exp(-yFollowRate * dt)
+	local nextPos = Vector3.new(
+		prevPos.X + (targetX - prevPos.X) * xzAlpha,
+		math.max(prevPos.Y + (targetY - prevPos.Y) * yAlpha, groundY),
+		prevPos.Z + (targetZ - prevPos.Z) * xzAlpha
+	)
+	local stepDelta = nextPos - prevPos
+	local stepFlat = Vector3.new(stepDelta.X, 0, stepDelta.Z)
 
-	if pSpeed > 0.4 then
-		local rollAxis = Vector3.yAxis:Cross(leadDir)
-		local rollSpeed = pSpeed / Config.Ball.Radius
-		ball.AssemblyAngularVelocity = rollAxis * rollSpeed
+	local nextRot = ball.CFrame.Rotation
+	if stepFlat.Magnitude > 0.002 then
+		local rollAxis = Vector3.yAxis:Cross(stepFlat.Unit)
+		local rollAngle = stepFlat.Magnitude / Config.Ball.Radius
+		nextRot = CFrame.fromAxisAngle(rollAxis, rollAngle) * nextRot
+	end
+
+	ball.CFrame = CFrame.new(nextPos) * nextRot
+	ball.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
+	if stepFlat.Magnitude > 0.002 and dt > 0.001 then
+		local rollAxis = Vector3.yAxis:Cross(stepFlat.Unit)
+		ball.AssemblyAngularVelocity = rollAxis * ((stepFlat.Magnitude / dt) / Config.Ball.Radius)
 	else
 		ball.AssemblyAngularVelocity = Vector3.zero
 	end
@@ -1183,191 +1309,43 @@ function PlayerController:_stepVerticalMotion(dt: number, groundY: number): numb
 
 		if self.JumpHeightOffset <= 0 then
 			if wasAirborne then
-				self:_emitFootVFX("DustPuff", 4)
+				self:_emitFootVFX("DustPuff", 5)
 			end
 			self.JumpHeightOffset = 0
 			self.VerticalVel = 0
+
+			if self.ActiveJumpAnim ~= nil then
+				self.ActiveJumpAnim = nil
+				local char = self.Character
+				if char then
+					local curAnim = char:GetAttribute("AnimState")
+					if curAnim == "JumpRun" or curAnim == "JumpStand" then
+						self:_setAnim("Idle", 0)
+					end
+				end
+			end
 		end
 	end
 	return groundY + self.JumpHeightOffset
 end
 
-function PlayerController:_updateShootingModelTransparency(dt: number, active: boolean)
-	local targetAlpha = if active then 0.72 else 0.0
-	local rate = if active then 18 else 12
-	self.ModelTransparency += (targetAlpha - self.ModelTransparency) * (1 - math.exp(-rate * dt))
-	if math.abs(self.ModelTransparency - targetAlpha) < 0.01 then
-		self.ModelTransparency = targetAlpha
-	end
-	if self.CameraController then
-		self.CameraController:setExternalTransparency(self.ModelTransparency)
-	end
-end
-
-function PlayerController:_updateTracer(
-	origin: Vector3,
-	velocity: Vector3,
-	spin: Vector3,
-	chargeRatio: number,
-	isPower: boolean,
-	visAlpha: number?
-)
-	local points = ShotPhysics.sampleTrajectory(
-		origin,
-		velocity,
-		spin,
-		Config.Tracer.PreviewDuration,
-		Config.Tracer.SegmentCount
-	)
-
-	local lineColor: Color3
-	if isPower then
-		lineColor = Color3.fromRGB(255, 132, 42)
-	elseif chargeRatio < 0.45 then
-		lineColor = Color3.fromRGB(92, 224, 255):Lerp(Color3.fromRGB(120, 245, 156), chargeRatio / 0.45)
-	elseif chargeRatio < 0.78 then
-		lineColor = Color3.fromRGB(120, 245, 156):Lerp(Color3.fromRGB(255, 208, 64), (chargeRatio - 0.45) / 0.33)
-	else
-		lineColor = Color3.fromRGB(255, 208, 64):Lerp(Color3.fromRGB(255, 76, 128), (chargeRatio - 0.78) / 0.22)
-	end
-
-	local scaleFactor = (if isPower then 1.38 else (0.85 + 0.45 * chargeRatio)) * (Config.Tracer.Thickness / 0.22)
-	local mult = math.clamp(visAlpha or 1, 0, 1)
-	local baseStart = Config.Tracer.StartTransparency
-	local baseEnd = Config.Tracer.EndTransparency
-	local count = #self.TracerSegments
-
-	for i, seg in ipairs(self.TracerSegments) do
-		local p0 = points[i]
-		local p1 = points[i + 1]
-		if p0 and p1 then
-			local delta = p1 - p0
-			local len = delta.Magnitude
-			if len > 0.04 then
-				local mid = (p0 + p1) * 0.5
-				local frac = (i - 1) / math.max(count - 1, 1)
-				local segTransp = baseStart + (baseEnd - baseStart) * frac
-				seg.Size = Vector3.new(scaleFactor, scaleFactor, len)
-				seg.CFrame = CFrame.lookAt(mid, p1)
-				seg.Color = lineColor
-				seg.Transparency = math.clamp(1 - ((1 - segTransp) * mult), 0, 1)
-			else
-				seg.Transparency = 1
-			end
-		else
-			seg.Transparency = 1
-		end
-	end
-
-	self.TracerVisible = true
-end
-
-function PlayerController:_syncAttributes(now: number, char: Model, moveDir: Vector3, isSprinting: boolean, chargeAlpha: number)
-	local speed = self.CurrentVel.Magnitude
-	char:SetAttribute("MoveSpeed", speed)
-	char:SetAttribute("IsSprinting", isSprinting and speed > 1.0)
-	char:SetAttribute("ChargeAlpha", chargeAlpha)
-	char:SetAttribute("CurveBias", self:_getCurveSign())
-
-	local desiredAnim = "Idle"
-	local desiredDir = 0
-
-	if self.State == "Slide" then
-		desiredAnim = "SlideTackle"
-		desiredDir = 0
-	elseif self.State == "SlideFall" then
-		desiredAnim = "Fall"
-		desiredDir = 0
-	elseif self.State == "Launched" then
-		desiredAnim = "Launched"
-		desiredDir = 0
-	elseif self.State == "StandUp" then
-		desiredAnim = "StandUp"
-		desiredDir = 0
-	elseif self.State == "Action" then
-		local cur = (char:GetAttribute("AnimState") :: string?) or "Idle"
-		desiredAnim = cur
-		desiredDir = (char:GetAttribute("AnimDir") :: number?) or 0
-	elseif self.FreeAnimEndTime > 0 and now < self.FreeAnimEndTime and self.FreeAnimName then
-		desiredAnim = self.FreeAnimName
-		desiredDir = (char:GetAttribute("AnimDir") :: number?) or 0
-	elseif self.JumpHeightOffset > 0.08 or self.VerticalVel > 1.0 then
-		desiredAnim = self.ActiveJumpAnim or (if speed > 2.8 then "JumpRun" else "JumpStand")
-		desiredDir = self.LastJumpFoot
-	elseif speed > 1.2 then
-		local fwd = ShotPhysics.flatUnit(self.FacingDir)
-		local right = Vector3.new(-fwd.Z, 0, fwd.X)
-		local moveUnit = if moveDir.Magnitude > 0.1 then moveDir else self.CurrentVel.Unit
-		local forwardDot = fwd:Dot(moveUnit)
-		local sideDot = right:Dot(moveUnit)
-
-		if isSprinting then
-			desiredAnim = "Sprint"
-			desiredDir = 0
-		elseif forwardDot < -0.45 then
-			desiredAnim = "JogBack"
-			desiredDir = 0
-		elseif math.abs(sideDot) > 0.58 and math.abs(sideDot) > math.abs(forwardDot) then
-			desiredAnim = if sideDot < 0 then "StrafeLeft" else "StrafeRight"
-			desiredDir = if sideDot < 0 then -1 else 1
-		else
-			desiredAnim = "Jog"
-			desiredDir = 0
-		end
-	else
-		self.ActiveJumpAnim = nil
-		desiredAnim = "Idle"
-		desiredDir = 0
-	end
-
-	local curAttrAnim = (char:GetAttribute("AnimState") :: string?) or "Idle"
-	if desiredAnim ~= self.LastSyncedAnim or (desiredAnim == "Idle" and curAttrAnim == "Celebrate") then
-		self:_setAnim(desiredAnim, desiredDir)
-	end
-
-	local speedDelta = math.abs(speed - self.LastSyncedSpeed)
-	local sprintingBool = isSprinting and speed > 1.0
-	local curveSign = self:_getCurveSign()
-	if
-		speedDelta > 0.6
-		or sprintingBool ~= self.LastSyncedSprinting
-		or curveSign ~= self.LastSyncedCurve
-		or (now - self.LastSyncTime) >= 0.12
-	then
-		self.LastSyncedSpeed = speed
-		self.LastSyncedSprinting = sprintingBool
-		self.LastSyncedCurve = curveSign
-		self.LastSyncTime = now
-		self.Remotes.StateSync:FireServer({
-			animState = desiredAnim,
-			animStartTime = self.LastSyncedAnimStart,
-			animDir = desiredDir,
-			isSprinting = sprintingBool,
-			moveSpeed = speed,
-			chargeAlpha = chargeAlpha,
-			curveBias = curveSign,
-		})
-	end
-end
-
 function PlayerController:update(dt: number)
 	local char = self.Character
-	local root = self.Root
 	local hum = self.Humanoid
-	if not char or not char.Parent or not root or not hum then
+	local root = self.Root
+	if not char or not hum or not root or not root.Parent then
 		self:_hideBallIndicators()
 		return
 	end
 
-	local now = os.clock()
 	local isPractice = self:_isPracticeMode()
 	local inLobby = self:_isInLobby()
 	local pitchFrozen = self:_isPitchFrozen()
-	local lobbyBaseY = (Config.Lobby.Center.Y or 120) + STANDING_GROUND_Y
-	local baseGroundY = if inLobby then lobbyBaseY else STANDING_GROUND_Y
-	local arenaCenterZ = if isPractice then -1400 else 0
+	local matchPhase = (workspace:GetAttribute("MatchPhase") :: string?) or ""
+	local baseGroundY = if inLobby then ((Config.Lobby.Center.Y or 120) + STANDING_GROUND_Y) else STANDING_GROUND_Y
+	local arenaCenterZ = if isPractice then PRACTICE_ARENA_Z else 0
 
-	if inLobby or pitchFrozen or isPractice then
+	if inLobby or isPractice or matchPhase == "Halftime" or matchPhase == "Fulltime" or matchPhase == "Waiting" then
 		self:resetAbilityCooldowns()
 	end
 
@@ -1386,6 +1364,13 @@ function PlayerController:update(dt: number)
 		if inLobby and self:_isLockerOpen() and root.Position.Y > (baseGroundY + 0.05) then
 			local groundedPos = Vector3.new(root.Position.X, baseGroundY, root.Position.Z)
 			root.CFrame = CFrame.lookAt(groundedPos, groundedPos + self.FacingDir)
+			if self.ActiveJumpAnim ~= nil then
+				self.ActiveJumpAnim = nil
+				local curAnim = char:GetAttribute("AnimState")
+				if curAnim == "JumpRun" or curAnim == "JumpStand" then
+					self:_setAnim("Idle", 0)
+				end
+			end
 		end
 		root.AssemblyLinearVelocity = Vector3.zero
 		char:SetAttribute("MoveSpeed", 0)
@@ -1405,6 +1390,11 @@ function PlayerController:update(dt: number)
 		end
 	end
 
+	local now = os.clock()
+	local ball = self:_getActiveBall()
+	local hasBall = self:_hasPossession(ball)
+	local moveDir = self:_getMoveInput()
+
 	if self.FreeAnimEndTime > 0 and now >= self.FreeAnimEndTime then
 		local expected = self.FreeAnimName
 		self.FreeAnimName = nil
@@ -1414,29 +1404,95 @@ function PlayerController:update(dt: number)
 		end
 	end
 
-	local ball = if isPractice
-		then (Workspace:FindFirstChild("PracticeFootball") :: BasePart?)
-		else (Workspace:FindFirstChild("Football") :: BasePart?)
-	local hasBall = self:_hasPossession(ball)
-	local moveDir = self:_getMoveInput()
+	local preloadFlatDist = 999
+	if self.IsChargingShot and not inLobby then
+		if self.IsPreloadingLoose then
+			if hasBall then
+				self.IsPreloadingLoose = false
+			else
+				local canKeep, dist = self:_canPreloadLooseBall(ball, (Config.Actions.PreloadMaxDistance or 26) + 2.5, 0.25)
+				preloadFlatDist = dist
+				if not canKeep then
+					self.IsChargingShot = false
+					self.IsPreloadingLoose = false
+					self.IsPowerShot = false
+					self:_hideTracer()
+				end
+			end
+		elseif not hasBall then
+			self.IsChargingShot = false
+			self.IsPowerShot = false
+			self:_hideTracer()
+		end
+	end
 
-	if self.IsChargingShot and not hasBall and not self.IsPreloadingLoose then
-		self.IsChargingShot = false
-		self.IsPowerShot = false
-		self:_hideTracer()
+	local pending = self.PendingFirstTimeShot
+	if pending and not inLobby then
+		if now >= pending.ExpiresAt or self.State ~= "Free" or not ball then
+			self.PendingFirstTimeShot = nil
+		elseif not hasBall and not self:_isBallLoose(ball) then
+			self.PendingFirstTimeShot = nil
+		elseif now >= self.ActionCooldownUntil then
+			if self:_executeStrike(ball, pending.ChargeAlpha, pending.CurveSign, pending.IsPower, now) then
+				self.PendingFirstTimeShot = nil
+				hasBall = false
+			end
+		end
+	end
+
+	if
+		not inLobby
+		and self.State == "Free"
+		and ball
+		and (not hasBall)
+		and (self.IsPreloadingLoose or self.PendingFirstTimeShot ~= nil)
+		and UserInputService:IsKeyDown(Enum.KeyCode.W)
+		and not UserInputService:IsKeyDown(Enum.KeyCode.S)
+	then
+		moveDir = self:_getBallHomingMoveDir(ball)
+	end
+
+	local function clampXZ(x: number, z: number): (number, number)
+		if inLobby then
+			return clampRootXZToLobby(x, z)
+		end
+		return clampRootXZToPitch(x, z, arenaCenterZ)
 	end
 
 	if self.State == "Action" then
 		if now >= self.StateEndTime then
 			self.State = "Free"
+			self:_setAnim("Idle", 0)
 		end
 	elseif self.State == "Slide" then
+		local remain = math.max(0, self.StateEndTime - now)
+		local ratio = math.clamp(remain / Config.Actions.SlideTackle.SlideDuration, 0.25, 1)
+		local slideVel = self.SlideDir * (Config.Actions.SlideTackle.SlideSpeed * ratio)
+		self.CurrentVel = slideVel
+		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
+		local nx, nz = clampXZ(root.Position.X + slideVel.X * dt, root.Position.Z + slideVel.Z * dt)
+		local finalPos = Vector3.new(nx, nextY, nz)
+		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
+		root.AssemblyLinearVelocity = Vector3.new(slideVel.X, self.VerticalVel, slideVel.Z)
+
+		if (now - self.LastSlideFleckTime) >= 0.08 then
+			self.LastSlideFleckTime = now
+			self:_emitFootVFX("GrassFlecks", 5)
+		end
+
 		if now >= self.StateEndTime then
 			self.State = "SlideFall"
 			self.StateEndTime = now + Config.Actions.SlideTackle.FallDuration
 			self:_setAnim("Fall", 0)
+			self:_emitFootVFX("DustPuff", 8)
 		end
 	elseif self.State == "SlideFall" then
+		self.CurrentVel *= math.exp(-6 * dt)
+		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
+		local nx, nz = clampXZ(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
+		local finalPos = Vector3.new(nx, nextY, nz)
+		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
+		root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
 		if now >= self.StateEndTime then
 			self.State = "StandUp"
 			self.StateEndTime = now + Config.Actions.SlideTackle.StandUpDuration
@@ -1449,7 +1505,8 @@ function PlayerController:update(dt: number)
 			and (root.AssemblyLinearVelocity.Magnitude < 5.5)
 
 		if settledOnTurf or now >= self.StateEndTime then
-			local recoverX, recoverZ = clampRootXZToPitch(root.Position.X, root.Position.Z, arenaCenterZ)
+			local recoverX = math.clamp(root.Position.X, -(Config.Pitch.Width / 2) + 3, (Config.Pitch.Width / 2) - 3)
+			local recoverZ = arenaCenterZ + math.clamp(root.Position.Z - arenaCenterZ, -(Config.Pitch.Length / 2) + 3, (Config.Pitch.Length / 2) - 3)
 			local recoverPos = Vector3.new(recoverX, STANDING_GROUND_Y, recoverZ)
 			RagdollUtil.setRagdoll(char, false)
 			self.VerticalVel = 0
@@ -1457,104 +1514,45 @@ function PlayerController:update(dt: number)
 			root.CFrame = CFrame.lookAt(recoverPos, recoverPos + self.FacingDir)
 			self.State = "StandUp"
 			self.StateEndTime = now + Config.Actions.Launch.StandUpDuration
-			self.ActionCooldownUntil = self.StateEndTime + 0.25
-			char:SetAttribute("IsRagdolled", false)
 			self:_setAnim("StandUp", 0)
+			self:_emitFootVFX("DustPuff", 10)
 		end
 	elseif self.State == "StandUp" then
+		self.CurrentVel = Vector3.zero
+		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
+		local nx, nz = clampXZ(root.Position.X, root.Position.Z)
+		local finalPos = Vector3.new(nx, nextY, nz)
+		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
+		root.AssemblyLinearVelocity = Vector3.new(0, self.VerticalVel, 0)
 		if now >= self.StateEndTime then
 			self.State = "Free"
+			self.ActionCooldownUntil = now + 0.12
+			self:_setAnim("Idle", 0)
 		end
 	end
 
-	if self.PendingFirstTimeShot and not isPractice then
-		if now >= self.PendingFirstTimeShot.ExpiresAt then
-			self.PendingFirstTimeShot = nil
-		elseif ball and not hasBall then
-			local canStrikeNow, distNow = self:_canPreloadLooseBall(ball, 28.0, 0.45)
-			if not canStrikeNow then
-				self.PendingFirstTimeShot = nil
-			elseif distNow <= 8.2 then
-				local queued = self.PendingFirstTimeShot
-				self.PendingFirstTimeShot = nil
-				self:_executeStrike(ball, queued.ChargeAlpha, queued.CurveSign, queued.IsPower, now)
-			end
-		end
-	end
-
-	if self.IsChargingShot and self.IsPreloadingLoose and ball and not hasBall and self.State == "Free" then
-		local stillValid, _ = self:_canPreloadLooseBall(ball, 30.0, 0.42)
-		if not stillValid then
-			self.IsChargingShot = false
-			self.IsPreloadingLoose = false
-			self.IsPowerShot = false
-			self:_hideTracer()
-		end
-	end
-
-	local isExhausted = now < self.ExhaustedUntil
+	local isAirborne = (self.JumpHeightOffset > 0.05) or (self.VerticalVel > 0.5)
+	local isSprinting = false
 	local wantsSprint = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
 		or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
-	local isSprinting = wantsSprint and (not isExhausted) and (self.Stamina > 0.5) and (moveDir.Magnitude > 0.1)
-
-	local chargeAlpha = 0
-	if self.IsChargingShot then
-		local rawHeld = math.max(0, now - self.ChargeStartTime)
-		chargeAlpha = math.clamp(rawHeld / Config.Actions.ChargeFillTime, 0.08, 1.0)
-	end
-
-	if self.State == "Launched" then
-		self._updateShootingModelTransparency(dt, false)
-		self.CameraController:setShotPresentation(false, 0, false)
-		self.HUD:updateMeters(
-			self.Stamina / Config.Movement.MaxStamina,
-			isExhausted,
-			0,
-			false,
-			false,
-			nil,
-			false,
-			math.max(0, self.PowerShotReadyAt - now),
-			math.max(0, self.SlideTackleReadyAt - now),
-			math.max(0, self.StandingTackleReadyAt - now)
-		)
-		self:_hideTracer()
-		return
-	end
+	local isExhausted = now < self.ExhaustedUntil
 
 	if self.State == "Free" then
-		if isSprinting then
+		if wantsSprint and not isExhausted and not isAirborne and moveDir.Magnitude > 0.1 and self.Stamina > 1 then
+			isSprinting = true
 			self.Stamina = math.max(0, self.Stamina - Config.Movement.StaminaDrainPerSec * dt)
-			if self.Stamina <= 0 then
+			if self.Stamina <= 0.1 then
 				self.ExhaustedUntil = now + Config.Movement.StaminaExhaustCooldown
+				isSprinting = false
 			end
 		else
 			self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + Config.Movement.StaminaRegenPerSec * dt)
 		end
 
-		local effectiveMoveDir = moveDir
-		local isHomingBall = false
-		if self.IsChargingShot and self.IsPreloadingLoose and ball and not hasBall and moveDir.Magnitude < 0.1 then
-			local homeDir = self:_getBallHomingMoveDir(ball)
-			if homeDir.Magnitude > 0.1 then
-				effectiveMoveDir = homeDir
-				isHomingBall = true
-			end
-		end
-
-		local isAirborne = self.JumpHeightOffset > 0.05 or math.abs(self.VerticalVel) > 0.5
-		local targetSpeed = if isSprinting then Config.Movement.SprintSpeed else Config.Movement.WalkSpeed
-		if hasBall then
-			targetSpeed *= Config.Movement.DribbleSpeedMultiplier
-		end
-		if self.IsChargingShot then
-			targetSpeed *= 0.76
-		end
-
 		if isAirborne then
 			local airAccel = Config.Movement.JumpAirControlAccel or 11
-			if effectiveMoveDir.Magnitude > 0.1 then
-				local targetAirVel = effectiveMoveDir * self.AirMaxSpeed
+			if moveDir.Magnitude > 0.1 then
+				local targetAirVel = moveDir * self.AirMaxSpeed
 				local diff = targetAirVel - self.CurrentVel
 				local maxStep = airAccel * dt
 				if diff.Magnitude <= maxStep then
@@ -1563,15 +1561,26 @@ function PlayerController:update(dt: number)
 					self.CurrentVel += diff.Unit * maxStep
 				end
 			else
-				self.CurrentVel *= math.exp(-2.2 * dt)
+				self.CurrentVel *= math.exp(-1.1 * dt)
+			end
+			if self.CurrentVel.Magnitude > self.AirMaxSpeed then
+				self.CurrentVel = self.CurrentVel.Unit * self.AirMaxSpeed
 			end
 		else
-			local targetVel = effectiveMoveDir * targetSpeed
+			local targetSpeed = if isSprinting then Config.Movement.SprintSpeed else Config.Movement.WalkSpeed
+			if hasBall then
+				targetSpeed *= Config.Movement.DribbleSpeedMultiplier
+			end
+			if self.IsChargingShot and not self.IsPreloadingLoose then
+				targetSpeed *= 0.76
+			end
+
+			local targetVel = moveDir * targetSpeed
 			local rate = Config.Movement.Deceleration
 
-			if effectiveMoveDir.Magnitude > 0.1 then
+			if moveDir.Magnitude > 0.1 then
 				local curSpeed = self.CurrentVel.Magnitude
-				local turnDot = if curSpeed > 1.0 then self.CurrentVel.Unit:Dot(effectiveMoveDir) else 1.0
+				local turnDot = if curSpeed > 1.0 then self.CurrentVel.Unit:Dot(moveDir) else 1.0
 
 				if curSpeed > 1.0 and turnDot < 0.55 then
 					local cutSeverity = (0.55 - turnDot) / 1.55
@@ -1595,12 +1604,12 @@ function PlayerController:update(dt: number)
 		end
 
 		local desiredFace = self.FacingDir
+		local turnRate = if isAirborne then (Config.Movement.TurnResponsiveness * 0.42) else Config.Movement.TurnResponsiveness
 		if self.CurrentVel.Magnitude > 0.3 then
-			local faceGoal = if self.IsChargingShot and not isHomingBall
+			local faceGoal = if self.IsChargingShot
 				then self.CameraController:getPlanarForward()
-				elseif effectiveMoveDir.Magnitude > 0.1 then effectiveMoveDir
+				elseif moveDir.Magnitude > 0.1 then moveDir
 				else self.CurrentVel.Unit
-			local turnRate = if isAirborne then (Config.Movement.TurnResponsiveness * 0.45) else Config.Movement.TurnResponsiveness
 			desiredFace = rotateYawToward(self.FacingDir, faceGoal, turnRate, dt)
 			self.FacingDir = desiredFace
 		elseif self.IsChargingShot or hasBall then
@@ -1609,91 +1618,66 @@ function PlayerController:update(dt: number)
 		end
 
 		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
-		local nx, nz = if inLobby
-			then (root.Position.X + self.CurrentVel.X * dt), (root.Position.Z + self.CurrentVel.Z * dt)
-			else clampRootXZToPitch(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt, arenaCenterZ)
+		local nx, nz = clampXZ(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
 		local finalPos = Vector3.new(nx, nextY, nz)
 		root.CFrame = CFrame.lookAt(finalPos, finalPos + desiredFace)
 		root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
 	else
 		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
-		if self.State == "Slide" then
-			local remain = math.max(0, self.StateEndTime - now)
-			local ratio = math.clamp(remain / Config.Actions.SlideTackle.SlideDuration, 0.25, 1)
-			local slideVel = self.SlideDir * (Config.Actions.SlideTackle.SlideSpeed * ratio)
-			self.CurrentVel = slideVel
-			local nextY = self:_stepVerticalMotion(dt, baseGroundY)
-			local nx, nz = clampRootXZToPitch(root.Position.X + slideVel.X * dt, root.Position.Z + slideVel.Z * dt, arenaCenterZ)
-			local finalPos = Vector3.new(nx, nextY, nz)
-			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
-			root.AssemblyLinearVelocity = Vector3.new(slideVel.X, self.VerticalVel, slideVel.Z)
-
-			if (now - self.LastSlideFleckTime) >= 0.08 then
-				self.LastSlideFleckTime = now
-				self:_emitFootVFX("GrassFlecks", 4)
-			end
-		elseif self.State == "Action" then
+		if self.State == "Action" then
 			self.CurrentVel *= math.exp(-6 * dt)
 			local nextY = self:_stepVerticalMotion(dt, baseGroundY)
-			local nx, nz = clampRootXZToPitch(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt, arenaCenterZ)
+			local nx, nz = clampXZ(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
 			local finalPos = Vector3.new(nx, nextY, nz)
 			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 			root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
-		else
-			self.CurrentVel *= math.exp(-8 * dt)
+		elseif self.State ~= "Launched" and self.State ~= "Slide" and self.State ~= "SlideFall" and self.State ~= "StandUp" then
 			local nextY = self:_stepVerticalMotion(dt, baseGroundY)
-			local nx, nz = if inLobby
-				then (root.Position.X + self.CurrentVel.X * dt), (root.Position.Z + self.CurrentVel.Z * dt)
-				else clampRootXZToPitch(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt, arenaCenterZ)
+			local nx, nz = clampXZ(root.Position.X, root.Position.Z)
 			local finalPos = Vector3.new(nx, nextY, nz)
 			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
-			root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
+			root.AssemblyLinearVelocity = Vector3.new(0, self.VerticalVel, 0)
 		end
 	end
 
-	local curveSign = self:_getCurveSign()
-	local showShootingFade = not inLobby and ((self.IsChargingShot and self.State == "Free") or (self.State == "Action" and self.ModelTransparency > 0.02))
-	self:_updateShootingModelTransparency(dt, showShootingFade)
-
-	local showCamZoom = not inLobby and (self.IsChargingShot and self.State == "Free")
-	self.CameraController:setShotPresentation(showCamZoom, curveSign, self.IsPowerShot)
-
-	if ball and hasBall and not inLobby and not isPractice then
+	if hasBall and ball and not inLobby then
 		self:_updatePossessedBall(dt, ball, root)
-		if self.PossessionRing then
-			self.PossessionRing.Position = Vector3.new(ball.Position.X, 0.06, ball.Position.Z)
-			self.PossessionRing.Transparency = 0.25
-		end
-	elseif self.PossessionRing then
-		self.PossessionRing.Transparency = 1
 	end
 
-	if self.IsChargingShot and self.State == "Free" and not inLobby and not isPractice then
-		local camAim = self.CameraController:getAimDirection()
-		local launchOrigin = if hasBall
-			then ShotPhysics.computeLaunchOrigin(root.Position, camAim)
-			else (if ball then ball.Position else ShotPhysics.computeLaunchOrigin(root.Position, camAim))
+	local moveSpeed = if self.State == "Free" then self.CurrentVel.Magnitude else 0
+	local chargeAlpha = if self.IsChargingShot and not inLobby then self:_getChargeAlpha(now) else 0
+	local curveSign = if inLobby then 0 else self:_getCurveSign()
 
-		local shotKind = if self.IsPowerShot
-			then "PowerShot"
-			elseif curveSign ~= 0 then "CurveShot"
-			else "NormalShot"
+	local isShootingPose = (not inLobby) and (
+		self.IsChargingShot
+		or (self.State == "Action" and (
+			(char:GetAttribute("AnimState") == "NormalShot")
+			or (char:GetAttribute("AnimState") == "CurveShot")
+			or (char:GetAttribute("AnimState") == "PowerShot")
+			or (char:GetAttribute("AnimState") == "Volley")
+			or (char:GetAttribute("AnimState") == "BicycleKick")
+		))
+	)
+	self:_updateShootingModelTransparency(dt, isShootingPose)
 
-		local visAlpha = 1.0
-		if not hasBall and ball then
-			local flatDist = Vector3.new(ball.Position.X - root.Position.X, 0, ball.Position.Z - root.Position.Z).Magnitude
-			local maxPreload = Config.Actions.PreloadMaxDistance
-			local proxT = math.clamp(1 - (flatDist / math.max(maxPreload, 1)), 0, 1)
-			visAlpha = 0.14 + 0.86 * (proxT * proxT)
-		end
+	self.CameraController:setShotPresentation(self.IsChargingShot and not inLobby, curveSign, self.IsPowerShot and not inLobby)
 
-		local vel, spin = ShotPhysics.computeShot(camAim, chargeAlpha, shotKind, curveSign, self.CurrentVel.Magnitude)
-		self:_updateTracer(launchOrigin, vel, spin, chargeAlpha, self.IsPowerShot, visAlpha)
-	else
-		self:_hideTracer()
+	char:SetAttribute("MoveSpeed", moveSpeed)
+	char:SetAttribute("IsSprinting", isSprinting)
+	char:SetAttribute("ChargeAlpha", chargeAlpha)
+	char:SetAttribute("CurveBias", 0)
+
+	if (now - self.LastSyncTime) >= 0.08 then
+		self.LastSyncTime = now
+		self.Remotes.StateSync:FireServer({
+			moveSpeed = moveSpeed,
+			isSprinting = isSprinting,
+			chargeAlpha = chargeAlpha,
+			curveBias = 0,
+		})
 	end
 
-	local aerialOption = if (self.State == "Free" and not inLobby and not isPractice) then self:_getAerialOption(ball) else nil
+	local aerialOption = if (self.State == "Free" and not inLobby) then self:_getAerialOption(ball) else nil
 	local powerRemain = math.max(0, self.PowerShotReadyAt - now)
 	local slideRemain = math.max(0, self.SlideTackleReadyAt - now)
 	local pokeRemain = math.max(0, self.StandingTackleReadyAt - now)
@@ -1701,7 +1685,7 @@ function PlayerController:update(dt: number)
 	self.HUD:updateMeters(
 		self.Stamina / Config.Movement.MaxStamina,
 		isExhausted,
-		if isPractice then 0 else chargeAlpha,
+		chargeAlpha,
 		curveSign ~= 0,
 		self.IsPowerShot,
 		aerialOption,
@@ -1711,13 +1695,55 @@ function PlayerController:update(dt: number)
 		pokeRemain
 	)
 
-	if ball and not inLobby and not isPractice then
-		self.HUD:updateFrame(ball, char)
-	else
-		self.HUD:updateFrame(nil, char)
-	end
+	if ball and not inLobby then
+		local h = math.max(0, ball.Position.Y - Config.Ball.Radius)
+		local ringScale = math.clamp(1.9 + h * 0.15, 1.7, 4.4)
+		self.BallShadow.Size = Vector3.new(0.05, ringScale, ringScale)
+		self.BallShadow.CFrame = CFrame.new(ball.Position.X, 0.04, ball.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
+		self.BallShadow.Color = if aerialOption == "BicycleKick"
+			then Color3.fromRGB(224, 114, 42)
+			elseif aerialOption == "Volley" then Color3.fromRGB(228, 184, 52)
+			else Color3.fromRGB(24, 34, 44)
+		self.BallShadow.Transparency = if hasBall then 1 elseif aerialOption then 0.30 else math.clamp(0.54 + h * 0.03, 0.54, 0.85)
 
-	self:_syncAttributes(now, char, moveDir, isSprinting, chargeAlpha)
+		if hasBall then
+			self.PossessionRing.Size = Vector3.new(0.04, 2.5, 2.5)
+			self.PossessionRing.CFrame = CFrame.new(ball.Position.X, 0.05, ball.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
+			self.PossessionRing.Transparency = 0.55
+		else
+			self.PossessionRing.Transparency = 1
+		end
+
+		if self.IsChargingShot and self.State == "Free" and (hasBall or self.IsPreloadingLoose) then
+			local camAim = self.CameraController:getAimDirection()
+			local launchOrigin = if hasBall
+				then ShotPhysics.computeLaunchOrigin(root.Position, camAim)
+				else ball.Position
+
+			local isAirBall = (not hasBall) and (ball.Position.Y >= Config.Actions.Volley.MinBallY)
+			local shotKind = if aerialOption == "BicycleKick"
+				then "BicycleKick"
+				elseif aerialOption == "Volley" or isAirBall then "Volley"
+				elseif self.IsPowerShot then "PowerShot"
+				elseif curveSign ~= 0 then "CurveShot"
+				else "NormalShot"
+
+			local visAlpha = 1.0
+			if self.IsPreloadingLoose then
+				local strikeRange = if isAirBall then Config.Actions.Volley.Range else Config.Actions.NormalShot.Range
+				local maxDist = Config.Actions.PreloadMaxDistance or 26
+				local proxT = math.clamp((maxDist - preloadFlatDist) / math.max(maxDist - strikeRange, 1), 0, 1)
+				visAlpha = 0.14 + 0.86 * (proxT * proxT)
+			end
+
+			local vel, spin = ShotPhysics.computeShot(camAim, chargeAlpha, shotKind, curveSign, self.CurrentVel.Magnitude)
+			self:_updateTracer(launchOrigin, vel, spin, chargeAlpha, self.IsPowerShot, visAlpha)
+		else
+			self:_hideTracer()
+		end
+	else
+		self:_hideBallIndicators()
+	end
 end
 
 return PlayerController
