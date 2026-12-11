@@ -1,19 +1,17 @@
 --!strict
--- Section 6 / Part 3: Fan-Free Open Practice Field, Smooth Practice Ball Physics,
--- [T] Drill Reset, and Toggleable Chasing & Tackling Practice Defender (Server):
--- - Builds a clean, standalone open Practice Field at Z = -1400 with full
---   regulation pitch markings (boxes, center circle, penalty/corner arcs),
---   goals with visible braided nets & soft-catch colliders, low pitch border
---   boards, rebound containment walls, and a Y = 92 invisible roof — with ZERO
---   stands, ZERO fans, and ZERO goalkeepers
+-- Section 6 / Part 1: Fan-Free Open Practice Field Inside the City Environment,
+-- Smooth Practice Ball Physics, [T] Drill Reset, and Toggleable Practice Defender:
+-- - Builds a clean, standalone open Practice Field at Z = -1400 surrounded by the
+--   city park, perimeter avenue, street lamps, trees, 360-degree city skyline
+--   buildings, and horizon hills — with ZERO stands, ZERO fans, and ZERO goalkeepers
+-- - Full regulation pitch markings (boxes, center circle, penalty/corner arcs),
+--   netted goals with soft-catch colliders, low pitch border boards, rebound
+--   containment walls, and a Y = 92 invisible roof
 -- - Spawns a 32-panel Leather PracticeFootball driven by continuous VectorForce
 --   aerodynamics & Magnus curve, latency-compensated kicks/flick-ups, and fast
 --   client-assisted ball claims
--- - Supports instant [T] drill resets (`PracticeManager.resetDrill`)
--- - Provides an opt-in Practice Defender (`PracticeDefenderEnabled`, OFF by
---   default) that chases you around the field and performs standing pokes &
---   ragdoll-launching slide tackles (and can also be slide-tackled into full
---   ragdoll physics by the player!).
+-- - Supports instant [T] drill resets (`PracticeManager.resetDrill`) and the
+--   opt-in chasing/tackling Practice Defender (`PracticeDefenderEnabled`).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -161,6 +159,315 @@ local function makeArenaSpot(parent: Instance, name: string, pos: Vector3, diame
 	})
 end
 
+-- Wraps the fan-free Practice Field inside a clean daylight city environment
+-- (park lawn, concrete sidewalks, asphalt loop road, trees, slim corner training
+-- light poles, 360-degree skyline buildings with window bands, and distant hills)
+-- with zero stands and zero fans.
+local function buildPracticeCityEnvironment(parent: Instance, halfW: number, halfL: number)
+	local envFolder = Instance.new("Folder")
+	envFolder.Name = "PracticeCityEnvironment"
+	envFolder.Parent = parent
+
+	local ox, oz = ARENA_ORIGIN.X, ARENA_ORIGIN.Z
+	local rng = Random.new(20261211)
+
+	-- 1. Wide city park ground beneath the entire surrounding block (no void edges)
+	makeArenaPart({
+		Name = "CityParkGround",
+		Size = Vector3.new(980, 4, 980),
+		CFrame = CFrame.new(ox, -2.18, oz),
+		Color = Color3.fromRGB(78, 124, 68),
+		Material = Enum.Material.Grass,
+		CanCollide = false,
+		CanQuery = false,
+		CastShadow = false,
+		Parent = envFolder,
+	})
+
+	-- 2. Concrete sidewalk apron & dark asphalt city avenue loop around the field
+	local roadInnerX = halfW + 46
+	local roadInnerZ = halfL + 46
+	local roadWidth = 22
+	local roadCenterX = roadInnerX + roadWidth * 0.5
+	local roadCenterZ = roadInnerZ + roadWidth * 0.5
+	local roadSpanX = (roadCenterX + roadWidth * 0.5) * 2
+	local roadSpanZ = (roadCenterZ + roadWidth * 0.5) * 2
+
+	local asphaltCol = Color3.fromRGB(54, 58, 66)
+	local sidewalkCol = Color3.fromRGB(192, 196, 204)
+	local stripeCol = Color3.fromRGB(234, 236, 224)
+
+	-- Sidewalk slabs framing the pitch complex
+	makeArenaPart({
+		Name = "SidewalkPerimeter",
+		Size = Vector3.new(roadSpanX + 20, 0.14, roadSpanZ + 20),
+		CFrame = CFrame.new(ox, -0.15, oz),
+		Color = sidewalkCol,
+		Material = Enum.Material.Concrete,
+		CanCollide = false,
+		CanQuery = false,
+		CastShadow = false,
+		Parent = envFolder,
+	})
+	-- Inner grass pad inside sidewalk so grass extends cleanly up to the road
+	makeArenaPart({
+		Name = "InnerParkGrass",
+		Size = Vector3.new(roadInnerX * 2 - 8, 0.16, roadInnerZ * 2 - 8),
+		CFrame = CFrame.new(ox, -0.12, oz),
+		Color = Color3.fromRGB(64, 118, 58),
+		Material = Enum.Material.Grass,
+		CanCollide = false,
+		CanQuery = false,
+		CastShadow = false,
+		Parent = envFolder,
+	})
+
+	-- 4 straight avenue segments forming the city block loop
+	for _, sign in { -1, 1 } do
+		makeArenaPart({
+			Name = "CityRoadSide",
+			Size = Vector3.new(roadWidth, 0.12, roadSpanZ),
+			CFrame = CFrame.new(ox + sign * roadCenterX, -0.07, oz),
+			Color = asphaltCol,
+			Material = Enum.Material.Asphalt,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = envFolder,
+		})
+		makeArenaPart({
+			Name = "CityRoadEnd",
+			Size = Vector3.new(roadSpanX, 0.12, roadWidth),
+			CFrame = CFrame.new(ox, -0.07, oz + sign * roadCenterZ),
+			Color = asphaltCol,
+			Material = Enum.Material.Asphalt,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = envFolder,
+		})
+
+		-- Dashed center road markings
+		for zDash = -roadInnerZ, roadInnerZ, 28 do
+			makeArenaPart({
+				Name = "RoadDashZ",
+				Size = Vector3.new(0.7, 0.04, 12),
+				CFrame = CFrame.new(ox + sign * roadCenterX, 0.0, oz + zDash),
+				Color = stripeCol,
+				CanCollide = false,
+				CanQuery = false,
+				CastShadow = false,
+				Parent = envFolder,
+			})
+		end
+		for xDash = -roadInnerX, roadInnerX, 28 do
+			makeArenaPart({
+				Name = "RoadDashX",
+				Size = Vector3.new(12, 0.04, 0.7),
+				CFrame = CFrame.new(ox + xDash, 0.0, oz + sign * roadCenterZ),
+				Color = stripeCol,
+				CanCollide = false,
+				CanQuery = false,
+				CastShadow = false,
+				Parent = envFolder,
+			})
+		end
+	end
+
+	-- 3. Four slim corner training light poles (no stands, no crowd)
+	local poleDistX = halfW + 16
+	local poleDistZ = halfL + 16
+	for _, sx in { -1, 1 } do
+		for _, sz in { -1, 1 } do
+			local px = ox + sx * poleDistX
+			local pz = oz + sz * poleDistZ
+			makeArenaPart({
+				Name = "TrainingLightPole",
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(44, 1.3, 1.3),
+				CFrame = CFrame.new(px, 22, pz) * CFrame.Angles(0, 0, math.rad(90)),
+				Color = Color3.fromRGB(186, 194, 204),
+				Material = Enum.Material.Metal,
+				CanCollide = false,
+				CanQuery = false,
+				CastShadow = false,
+				Parent = envFolder,
+			})
+			local headPos = Vector3.new(px, 44.2, pz)
+			local headCF = CFrame.lookAt(headPos, Vector3.new(ox, 10, oz))
+			makeArenaPart({
+				Name = "TrainingLightHead",
+				Size = Vector3.new(7.5, 2.4, 1.2),
+				CFrame = headCF,
+				Color = Color3.fromRGB(40, 46, 56),
+				Material = Enum.Material.Metal,
+				CanCollide = false,
+				CanQuery = false,
+				CastShadow = false,
+				Parent = envFolder,
+			})
+			makeArenaPart({
+				Name = "TrainingLightLamp",
+				Size = Vector3.new(6.8, 1.7, 0.35),
+				CFrame = headCF * CFrame.new(0, 0, -0.65),
+				Color = Color3.fromRGB(252, 250, 240),
+				Material = Enum.Material.Neon,
+				CanCollide = false,
+				CanQuery = false,
+				CastShadow = false,
+				Parent = envFolder,
+			})
+		end
+	end
+
+	-- 4. Park trees lining the green strip outside the pitch
+	local treeCanopyColors = {
+		Color3.fromRGB(68, 132, 62),
+		Color3.fromRGB(58, 118, 54),
+		Color3.fromRGB(80, 144, 68),
+	}
+	local function spawnTree(x: number, z: number)
+		local trunkH = rng:NextNumber(8.5, 12.5)
+		local canopyR = rng:NextNumber(8.5, 13.0)
+		makeArenaPart({
+			Name = "CityTreeTrunk",
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(trunkH, 1.8, 1.8),
+			CFrame = CFrame.new(x, trunkH * 0.5, z) * CFrame.Angles(0, 0, math.rad(90)),
+			Color = Color3.fromRGB(108, 78, 54),
+			Material = Enum.Material.Wood,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = envFolder,
+		})
+		makeArenaPart({
+			Name = "CityTreeCanopy",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(canopyR * 1.15, canopyR, canopyR * 1.15),
+			CFrame = CFrame.new(x, trunkH + canopyR * 0.34, z),
+			Color = treeCanopyColors[rng:NextInteger(1, #treeCanopyColors)],
+			Material = Enum.Material.Grass,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = envFolder,
+		})
+	end
+
+	for i = 1, 26 do
+		local ang = (i / 26) * math.pi * 2
+		local rx = (roadInnerX - 18) + rng:NextNumber(-6, 6)
+		local rz = (roadInnerZ - 18) + rng:NextNumber(-6, 6)
+		spawnTree(ox + math.cos(ang) * rx, oz + math.sin(ang) * rz)
+	end
+
+	-- 5. 360-degree City Skyline Buildings surrounding the avenue loop
+	local buildingPalette = {
+		Color3.fromRGB(168, 178, 192),
+		Color3.fromRGB(146, 158, 174),
+		Color3.fromRGB(186, 188, 194),
+		Color3.fromRGB(128, 142, 162),
+		Color3.fromRGB(198, 186, 172),
+		Color3.fromRGB(112, 134, 158),
+	}
+	local windowTint = Color3.fromRGB(186, 218, 242)
+	local roofCapCol = Color3.fromRGB(78, 86, 98)
+
+	local function spawnBuilding(bx: number, bz: number, w: number, d: number, h: number)
+		local col = buildingPalette[rng:NextInteger(1, #buildingPalette)]
+		local isGlassTower = h >= 82 and (rng:NextNumber() < 0.45)
+
+		makeArenaPart({
+			Name = "CityBuilding",
+			Size = Vector3.new(w, h, d),
+			CFrame = CFrame.new(bx, h * 0.5 - 0.1, bz),
+			Color = if isGlassTower then Color3.fromRGB(118, 150, 182) else col,
+			Material = if isGlassTower then Enum.Material.Glass else Enum.Material.Concrete,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = envFolder,
+		})
+
+		-- Subtle rooftop penthouse / mechanical cap
+		makeArenaPart({
+			Name = "CityBuildingRoof",
+			Size = Vector3.new(w * 0.72, rng:NextNumber(3.5, 8.0), d * 0.72),
+			CFrame = CFrame.new(bx, h + 1.8, bz),
+			Color = roofCapCol,
+			Material = Enum.Material.Concrete,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = envFolder,
+		})
+
+		-- Crisp horizontal window bands for urban silhouette depth
+		local bands = math.min(5, math.max(2, math.floor(h / 22)))
+		for bIdx = 1, bands do
+			local wy = (bIdx / (bands + 1)) * h
+			makeArenaPart({
+				Name = "CityWindowBand",
+				Size = Vector3.new(w + 0.35, 3.2, d + 0.35),
+				CFrame = CFrame.new(bx, wy, bz),
+				Color = windowTint,
+				Material = Enum.Material.Glass,
+				Transparency = 0.22,
+				CanCollide = false,
+				CanQuery = false,
+				CastShadow = false,
+				Parent = envFolder,
+			})
+		end
+	end
+
+	-- Inner city ring (mid-rise apartments & offices right across the avenue)
+	local innerCount = 28
+	for b = 1, innerCount do
+		local ang = (b / innerCount) * math.pi * 2 + rng:NextNumber(-0.04, 0.04)
+		local distX = (roadCenterX + 46) + rng:NextNumber(0, 32)
+		local distZ = (roadCenterZ + 46) + rng:NextNumber(0, 32)
+		local w = rng:NextNumber(24, 44)
+		local d = rng:NextNumber(24, 44)
+		local h = rng:NextNumber(34, 86)
+		spawnBuilding(ox + math.cos(ang) * distX, oz + math.sin(ang) * distZ, w, d, h)
+	end
+
+	-- Outer high-rise skyline ring for tall city backdrop
+	local outerCount = 20
+	for b = 1, outerCount do
+		local ang = ((b + 0.5) / outerCount) * math.pi * 2 + rng:NextNumber(-0.05, 0.05)
+		local distX = (roadCenterX + 108) + rng:NextNumber(0, 48)
+		local distZ = (roadCenterZ + 108) + rng:NextNumber(0, 48)
+		local w = rng:NextNumber(28, 52)
+		local d = rng:NextNumber(28, 52)
+		local h = rng:NextNumber(72, 148)
+		spawnBuilding(ox + math.cos(ang) * distX, oz + math.sin(ang) * distZ, w, d, h)
+	end
+
+	-- 6. Soft distant rolling hills around the outer city horizon (kept well clear of main stadium)
+	for hIdx = 1, 12 do
+		local ang = (hIdx / 12) * math.pi * 2
+		local rx = 405 + rng:NextNumber(0, 40)
+		local rz = 415 + rng:NextNumber(0, 40)
+		local hillW = rng:NextNumber(160, 230)
+		local hillH = rng:NextNumber(38, 72)
+		makeArenaPart({
+			Name = "CityHorizonHill",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(hillW, hillH, hillW * 0.72),
+			CFrame = CFrame.new(ox + math.cos(ang) * rx, hillH * 0.14 - 4, oz + math.sin(ang) * rz),
+			Color = if hIdx % 2 == 0 then Color3.fromRGB(98, 134, 88) else Color3.fromRGB(88, 122, 82),
+			Material = Enum.Material.Grass,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = envFolder,
+		})
+	end
+end
+
 local function buildPracticeGoal(parent: Instance, name: string, goalZ: number, outwardDir: number)
 	local ox, oz = ARENA_ORIGIN.X, ARENA_ORIGIN.Z
 	local halfW = Config.Goal.Width * 0.5
@@ -189,7 +496,6 @@ local function buildPracticeGoal(parent: Instance, name: string, goalZ: number, 
 		})
 		post.CustomPhysicalProperties = postProps
 
-		-- Rear stanchion supports
 		makeArenaPart({
 			Name = "RearStanchion",
 			Size = Vector3.new(0.42, height, 0.42),
@@ -243,7 +549,6 @@ local function buildPracticeGoal(parent: Instance, name: string, goalZ: number, 
 		Parent = gModel,
 	})
 
-	-- Clean visible training net fabric + crisp grid strands (no fans/crowds)
 	local netColor = Color3.fromRGB(242, 246, 250)
 	local netMesh = Instance.new("Folder")
 	netMesh.Name = "NetMesh"
@@ -344,7 +649,6 @@ local function buildPracticeGoal(parent: Instance, name: string, goalZ: number, 
 		end
 	end
 
-	-- Invisible recessed soft-catch net colliders so shots settle cleanly inside the net
 	local netProps = PhysicalProperties.new(0.5, 1.0, 0.02, 1, 1)
 	local backBulge = 1.6
 	local sideBulge = 1.0
@@ -622,10 +926,13 @@ local function ensureArenaBuilt()
 	local lineW = Config.Pitch.LineWidth or 1.1
 	local yLine = 0.03
 
-	-- Wide open, peaceful fan-free grass training ground (no stands, no crowd!)
+	-- Wrap the open, fan-free Practice Field inside the city environment
+	buildPracticeCityEnvironment(folder, halfW, halfL)
+
+	-- Practice pitch turf apron
 	makeArenaPart({
 		Name = "PracticeApron",
-		Size = Vector3.new(Config.Pitch.Width + 160, 4, Config.Pitch.Length + 160),
+		Size = Vector3.new(Config.Pitch.Width + 64, 4, Config.Pitch.Length + 64),
 		CFrame = CFrame.new(ox, -2.04, oz),
 		Color = Color3.fromRGB(54, 112, 50),
 		Material = Enum.Material.Grass,
@@ -679,17 +986,14 @@ local function ensureArenaBuilt()
 		local boxFrontZ = goalLineZ + inward * goalBoxDepth
 		local penSpotZ = goalLineZ + inward * penSpotDist
 
-		-- 18-yard penalty box
 		makeArenaLine(linesFolder, "PenBoxL", Vector3.new(ox - penHalfW, yLine, goalLineZ), Vector3.new(ox - penHalfW, yLine, penFrontZ), lineW)
 		makeArenaLine(linesFolder, "PenBoxR", Vector3.new(ox + penHalfW, yLine, goalLineZ), Vector3.new(ox + penHalfW, yLine, penFrontZ), lineW)
 		makeArenaLine(linesFolder, "PenBoxF", Vector3.new(ox - penHalfW, yLine, penFrontZ), Vector3.new(ox + penHalfW, yLine, penFrontZ), lineW)
 
-		-- 6-yard goal box
 		makeArenaLine(linesFolder, "GoalBoxL", Vector3.new(ox - goalBoxHalfW, yLine, goalLineZ), Vector3.new(ox - goalBoxHalfW, yLine, boxFrontZ), lineW)
 		makeArenaLine(linesFolder, "GoalBoxR", Vector3.new(ox + goalBoxHalfW, yLine, goalLineZ), Vector3.new(ox + goalBoxHalfW, yLine, boxFrontZ), lineW)
 		makeArenaLine(linesFolder, "GoalBoxF", Vector3.new(ox - goalBoxHalfW, yLine, boxFrontZ), Vector3.new(ox + goalBoxHalfW, yLine, boxFrontZ), lineW)
 
-		-- Penalty spot & penalty arc
 		makeArenaSpot(linesFolder, "PenaltySpot", Vector3.new(ox, yLine, penSpotZ), 1.8)
 		local dzArc = penDepth - penSpotDist
 		if penArcR > dzArc then
@@ -698,7 +1002,6 @@ local function ensureArenaBuilt()
 			makeArenaArc(linesFolder, "PenaltyArc", Vector3.new(ox, yLine, penSpotZ), penArcR, midAng - halfSpan, midAng + halfSpan, 14, lineW)
 		end
 
-		-- Corner arcs
 		for _, xSign in { -1, 1 } do
 			local cx = ox + xSign * halfW
 			local cz = goalLineZ
@@ -1020,7 +1323,6 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 		return
 	end
 
-	-- 1. Active physical ragdoll tumble & stand-up recovery
 	if def.State == "Ragdoll" then
 		local pastMin = now >= def.RagdollMinEndTime
 		local settled = pastMin
@@ -1041,7 +1343,6 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 		return
 	end
 
-	-- Pick closest active practice player
 	local targetPlayer: Player? = nil
 	local targetRoot: BasePart? = nil
 	local targetDist = math.huge
@@ -1060,7 +1361,6 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 		end
 	end
 
-	-- 2. Slide tackle state (sweeps for player -> dispossess & full ragdoll launch!)
 	if def.State == "Slide" then
 		local slideCfg = Config.Actions.SlideTackle
 		local remain = math.max(0, def.StateEndTime - now)
@@ -1120,7 +1420,6 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 			setDefenderAnim(def, "Idle", 0)
 		end
 	else
-		-- 3. Free chasing & tackling logic
 		if targetPlayer and targetRoot then
 			local tChar = targetPlayer.Character
 			local targetIsRagdolled = tChar ~= nil
@@ -1135,7 +1434,6 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 			local toTarget = Vector3.new(chaseX - defPos.X, 0, chaseZ - defPos.Z)
 			local flatDir = if toTarget.Magnitude > 0.1 then toTarget.Unit else def.Facing
 
-			-- If target is currently ragdolled/recovering, hold off respectfully at ~12 studs
 			if targetIsRagdolled then
 				local holdVel = if targetDist < 10 then -flatDir * 6.5 else Vector3.zero
 				def.Vel = def.Vel:Lerp(holdVel, 1 - math.exp(-7 * dt))
@@ -1146,7 +1444,6 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 					and (now >= (playerTackleGraceUntil[targetPlayer] or 0))
 					and (targetRoot.Position.Y <= 7.0)
 
-				-- Trigger Slide Tackle (launches player!) or Standing Poke when within range
 				if canTackle and targetDist <= 11.5 then
 					local wantSlide = (targetDist >= 5.2) or (math.random() < 0.62)
 					if wantSlide then
@@ -1327,7 +1624,6 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 		return
 	end
 
-	-- Block practice gameplay actions while player is ragdolled
 	if char and (char:GetAttribute("IsRagdolled") == true or char:GetAttribute("AnimState") == "Launched") then
 		return
 	end
@@ -1461,10 +1757,8 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local now = os.clock()
 	local practicePlayers = getActivePracticePlayers()
 
-	-- 1. Step Practice Defender (if enabled & player is on Practice Field)
 	stepPracticeDefender(clampedDt, now, practicePlayers)
 
-	-- 2. Step active player slide tackles in Practice Mode (can ragdoll-launch Practice Defender!)
 	local slideHitRange = Config.Actions.SlideTackle.PlayerHitRange or 7.8
 	for player, slide in activePracticeSlides do
 		if now >= slide.endTime or not player.Parent or player:GetAttribute("PracticeMode") ~= true then
@@ -1495,7 +1789,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 	end
 
-	-- 3. Practice Football continuous VectorForce aero/curve & bounds
 	local ball = practiceBall
 	if not ball or not ball.Parent then
 		return
