@@ -6,8 +6,8 @@
 -- possessed shots & flick-ups, pressTime latency compensation on loose-ball
 -- shots/volleys/bicycle kicks, Chest & Knee cushion drops, Q/E curve toggles,
 -- LMB+RMB Power Shot (20s reuse cooldown), loose-ball shot/volley pre-loading
--- with W ball-homing, off-ball tackles, full Practice Mode support ([T] reset),
--- and clean freeze states.
+-- with W ball-homing, off-ball tackles (5s Slide Tackle with ragdoll launch,
+-- 2.5s Standing Poke), full Practice Mode support ([T] reset), and clean freezes.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -199,6 +199,7 @@ function PlayerController.new(remotes: {
 	self.SlideTackleReadyAt = 0
 	self.SlideDir = Vector3.new(0, 0, -1)
 	self.LaunchStartTime = 0
+	self.LaunchStandUpDuration = Config.Actions.Launch.StandUpDuration or 0.56
 	self.LastSlideFleckTime = 0
 	self.LastCutFleckTime = 0
 
@@ -642,13 +643,22 @@ function PlayerController:_getAerialOption(ball: BasePart?): string?
 	return nil
 end
 
-function PlayerController:triggerLaunch(impulseDir: Vector3)
+function PlayerController:triggerLaunch(impulseDir: Vector3, launchKind: string?)
 	if self:_isInLobby() or self:_isPracticeMode() or self:_isPitchFrozen() or not self.Character or not self.Root or not self.Humanoid then
 		return
 	end
 	if self.State == "Launched" then
 		return
 	end
+
+	local isTackleLaunch = (launchKind == "SlideTackle")
+	local launchCfg = Config.Actions.Launch
+	local horizSpeed = if isTackleLaunch then (launchCfg.TackleHorizontalSpeed or 24) else (launchCfg.HorizontalSpeed or 38)
+	local upSpeed = if isTackleLaunch then (launchCfg.TackleUpwardSpeed or 16.5) else (launchCfg.UpwardSpeed or 24)
+	local duration = if isTackleLaunch then (launchCfg.TackleDuration or 1.35) else 1.85
+	self.LaunchStandUpDuration = if isTackleLaunch
+		then (launchCfg.TackleStandUpDuration or 0.48)
+		else (launchCfg.StandUpDuration or 0.56)
 
 	self.IsChargingShot = false
 	self.IsPreloadingLoose = false
@@ -660,7 +670,7 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 	self:_hideTracer()
 	self.State = "Launched"
 	self.LaunchStartTime = os.clock()
-	self.StateEndTime = self.LaunchStartTime + 1.85
+	self.StateEndTime = self.LaunchStartTime + duration
 
 	local dir = ShotPhysics.flatUnit(impulseDir)
 	local rightAxis = dir:Cross(Vector3.yAxis)
@@ -675,11 +685,12 @@ function PlayerController:triggerLaunch(impulseDir: Vector3)
 	self.JumpHeightOffset = 0
 	self.Humanoid:Move(Vector3.zero, false)
 
-	local launchVel = dir * Config.Actions.Launch.HorizontalSpeed
-		+ Vector3.new(0, Config.Actions.Launch.UpwardSpeed, 0)
-	local tumbleSpin = rightAxis * 9 + Vector3.new(0, 6, 0)
+	local launchVel = dir * horizSpeed + Vector3.new(0, upSpeed, 0)
+	local tumbleSpin = rightAxis * (if isTackleLaunch then 8.5 else 9.0) + Vector3.new(0, if isTackleLaunch then 5.5 else 6.0, 0)
 
 	self:_setAnim("Launched", 0)
+	self:_emitFootVFX("DustPuff", 8)
+	self.CameraController:triggerShake(if isTackleLaunch then 0.24 else 0.34, 0.20)
 	RagdollUtil.setRagdoll(self.Character, true, launchVel, tumbleSpin)
 end
 
@@ -705,16 +716,13 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self.State = "Action"
 	self.StateEndTime = now + cfg.ActiveTime + cfg.RecoveryTime
 	self.ActionCooldownUntil = self.StateEndTime
-	self.StandingTackleReadyAt = now + (cfg.Cooldown or 1.5)
+	self.StandingTackleReadyAt = now + (cfg.Cooldown or 2.5)
 	self.CurrentVel = tackleDir * cfg.LungeSpeed
 	self:_setAnim("StandingTackle", 0)
 	self:_emitFootVFX("GrassFlecks", 8)
 	self.Remotes.Action:FireServer("StandingTackle", { aimDir = tackleDir })
 end
 
--- Applies 0ms local prediction on the client-owned ball (including exact matching
--- GlideGravityLift + AeroMagnusForce curve/drag) so shots, passes, curve strikes,
--- flick-ups, and Power Shots leave your foot the instant you release LMB/Space.
 function PlayerController:_applyLocalKickPrediction(ball: BasePart, launchOrigin: Vector3, vel: Vector3, spin: Vector3)
 	local mass = ball.AssemblyMass
 	local glideForce = ball:FindFirstChild("GlideGravityLift")
@@ -883,7 +891,6 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 	self.LocalReleaseLockUntil = now + 0.34
 	self.CameraController:pulseShotLinger(curveSign, isPower)
 
-	-- Zero-latency local shot prediction for ALL possessed shots (Normal / Curve / Power)
 	if hasBall then
 		local predKind = if isPower
 			then "PowerShot"
@@ -1207,7 +1214,7 @@ function PlayerController:_bindInputs()
 			self:_hideTracer()
 			self.State = "Slide"
 			self.StateEndTime = now + cfg.SlideDuration
-			self.SlideTackleReadyAt = now + (cfg.Cooldown or 3.0)
+			self.SlideTackleReadyAt = now + (cfg.Cooldown or 5.0)
 			self.LastSlideFleckTime = now
 			self:_setAnim("SlideTackle", 0)
 			self:_emitFootVFX("GrassFlecks", 14)
@@ -1561,8 +1568,8 @@ function PlayerController:update(dt: number)
 		end
 	elseif self.State == "Launched" then
 		local elapsedLaunch = now - self.LaunchStartTime
-		local settledOnTurf = (elapsedLaunch >= 0.85)
-			and (root.Position.Y <= 3.8)
+		local settledOnTurf = (elapsedLaunch >= 0.65)
+			and (root.Position.Y <= 3.85)
 			and (root.AssemblyLinearVelocity.Magnitude < 5.5)
 
 		if settledOnTurf or now >= self.StateEndTime then
@@ -1574,7 +1581,7 @@ function PlayerController:update(dt: number)
 			self.JumpHeightOffset = 0
 			root.CFrame = CFrame.lookAt(recoverPos, recoverPos + self.FacingDir)
 			self.State = "StandUp"
-			self.StateEndTime = now + Config.Actions.Launch.StandUpDuration
+			self.StateEndTime = now + self.LaunchStandUpDuration
 			self:_setAnim("StandUp", 0)
 			self:_emitFootVFX("DustPuff", 10)
 		end

@@ -5,6 +5,9 @@
 --   pitch (ignoring Lobby & PracticeMode players), fills Red and Blue up to 4v4
 -- - Immediately spawns or despawns bots when `BotsEnabled` is toggled live, and
 --   yields slots cleanly as human players join/leave
+-- - Supports full multi-target Slide Tackle ragdoll launches (reacts to
+--   SlideHitSeq / SlideHitDir attributes, drops ball, tumbles physically, and
+--   stands back up cleanly)
 -- - Drives role-based 4v4 football AI: formation spacing, pressing, dribbling,
 --   distance-scaled passing to open human/bot teammates, aimed/curved shooting
 --   with live TeammateArc preview attributes, vertical jumping for aerials,
@@ -18,6 +21,7 @@ local Workspace = game:GetService("Workspace")
 local CharacterBuilder = require(script.Parent.CharacterBuilder)
 local Config = require(ReplicatedStorage.Shared.Config)
 local CosmeticsConfig = require(ReplicatedStorage.Shared.CosmeticsConfig)
+local RagdollUtil = require(ReplicatedStorage.Shared.RagdollUtil)
 local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 
 local TEAM_SIZE = 4
@@ -115,6 +119,8 @@ type BotAgent = {
 	JumpOffset: number,
 	State: string,
 	StateEndTime: number,
+	RagdollStartTime: number,
+	LastSlideHitSeq: number,
 	SlideDir: Vector3,
 	JumpCooldownUntil: number,
 	TackleCooldownUntil: number,
@@ -240,6 +246,23 @@ local function releaseBallFromBot(bot: BotAgent, ball: BasePart?)
 	end
 end
 
+local function clampPitchXZ(x: number, z: number): (number, number)
+	local halfW = (Config.Pitch.Width * 0.5) - 2.5
+	local halfL = (Config.Pitch.Length * 0.5) - 2.5
+	return math.clamp(x, -halfW, halfW), math.clamp(z, -halfL, halfL)
+end
+
+local function clearBotRagdoll(bot: BotAgent)
+	if bot.Model and bot.Model.Parent and bot.Model:GetAttribute("IsRagdolled") == true then
+		RagdollUtil.setRagdoll(bot.Model, false)
+	end
+	if bot.Root and bot.Root.Parent then
+		bot.Root.Anchored = true
+		bot.Root.AssemblyLinearVelocity = Vector3.zero
+		bot.Root.AssemblyAngularVelocity = Vector3.zero
+	end
+end
+
 local function spawnBot(teamSide: string, roleIndex: number): BotAgent
 	botCounter += 1
 	local role = ROLES[math.clamp(roleIndex, 1, #ROLES)]
@@ -256,6 +279,7 @@ local function spawnBot(teamSide: string, roleIndex: number): BotAgent
 	rig:SetAttribute("BotRole", role)
 	rig:SetAttribute("TeamSide", teamSide)
 	rig:SetAttribute("ArcActive", false)
+	rig:SetAttribute("SlideHitSeq", 0)
 	rig.Parent = botsFolder
 
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart
@@ -285,6 +309,8 @@ local function spawnBot(teamSide: string, roleIndex: number): BotAgent
 		JumpOffset = 0,
 		State = "Free",
 		StateEndTime = 0,
+		RagdollStartTime = 0,
+		LastSlideHitSeq = 0,
 		SlideDir = flatLook,
 		JumpCooldownUntil = 0,
 		TackleCooldownUntil = 0,
@@ -319,6 +345,7 @@ local function destroyBot(index: number)
 	end
 	local ball = Workspace:FindFirstChild("Football") :: BasePart?
 	releaseBallFromBot(bot, ball)
+	clearBotRagdoll(bot)
 	if bot.Model and bot.Model.Parent then
 		bot.Model:Destroy()
 	end
@@ -337,6 +364,7 @@ local function resetAllBotsToKickoff()
 	for _, bot in bots do
 		releaseBallFromBot(bot, ball)
 		clearBotArc(bot)
+		clearBotRagdoll(bot)
 		local cf = getKickoffSpawnCF(bot.Team, bot.RoleIndex)
 		bot.Root.CFrame = cf
 		bot.Vel = Vector3.zero
@@ -431,16 +459,9 @@ local function reconcile4v4Roster()
 	balanceSide("Blue", desiredBlueBots)
 end
 
--- React immediately when a player toggles Bots ON or OFF
 Workspace:GetAttributeChangedSignal("BotsEnabled"):Connect(function()
 	reconcile4v4Roster()
 end)
-
-local function clampPitchXZ(x: number, z: number): (number, number)
-	local halfW = (Config.Pitch.Width * 0.5) - 2.5
-	local halfL = (Config.Pitch.Length * 0.5) - 2.5
-	return math.clamp(x, -halfW, halfW), math.clamp(z, -halfL, halfL)
-end
 
 local function applyBotKickToBall(
 	bot: BotAgent,
@@ -569,7 +590,7 @@ local function findBestPassTarget(bot: BotAgent, redHumans: { Player }, blueHuma
 	end
 
 	for _, mate in bots do
-		if mate ~= bot and mate.Team == bot.Team then
+		if mate ~= bot and mate.Team == bot.Team and mate.State ~= "Ragdoll" then
 			evaluateCandidate(mate.Root.Position, mate.Vel, false)
 		end
 	end
@@ -631,6 +652,12 @@ RunService.Heartbeat:Connect(function(dt: number)
 			for _, bot in bots do
 				releaseBallFromBot(bot, ball)
 				clearBotArc(bot)
+				if bot.State == "Ragdoll" then
+					clearBotRagdoll(bot)
+					local rx, rz = clampPitchXZ(bot.Root.Position.X, bot.Root.Position.Z)
+					bot.Root.CFrame = CFrame.lookAt(Vector3.new(rx, STANDING_Y, rz), Vector3.new(rx, STANDING_Y, rz) + bot.Facing)
+					bot.State = "Free"
+				end
 				bot.Vel = Vector3.zero
 				bot.Model:SetAttribute("MoveSpeed", 0)
 				bot.Model:SetAttribute("IsSprinting", false)
@@ -674,6 +701,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local closestBlueDist = math.huge
 
 	for _, bot in bots do
+		if bot.State == "Ragdoll" then
+			continue
+		end
 		local d = Vector3.new(ballPos.X - bot.Root.Position.X, 0, ballPos.Z - bot.Root.Position.Z).Magnitude
 		if bot.Team == "Red" and d < closestRedDist then
 			closestRedDist = d
@@ -690,6 +720,67 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local dribbleSpd = sprintSpd * (Config.Movement.DribbleSpeedMultiplier or 0.89)
 
 	for _, bot in bots do
+		-- 0. Check for Slide Tackle ragdoll launch hits from human players
+		local hitSeq = (bot.Model:GetAttribute("SlideHitSeq") :: number?) or 0
+		if hitSeq > bot.LastSlideHitSeq then
+			bot.LastSlideHitSeq = hitSeq
+			if bot.State ~= "Ragdoll" then
+				local rawDir = bot.Model:GetAttribute("SlideHitDir")
+				local hitDir = if typeof(rawDir) == "Vector3" and rawDir.Magnitude > 0.01
+					then ShotPhysics.flatUnit(rawDir)
+					else -bot.Facing
+
+				if bot.HasBall and ballBotOwner == bot then
+					releaseBallFromBot(bot, ball)
+					ball.AssemblyLinearVelocity = hitDir * (Config.Actions.SlideTackle.DeflectPower or 20) + Vector3.new(0, 3.0, 0)
+					ballBotLockUntil = now + 0.45
+				end
+
+				clearBotArc(bot)
+				bot.State = "Ragdoll"
+				bot.RagdollStartTime = now
+				bot.StateEndTime = now + (Config.Actions.Launch.TackleDuration or 1.35)
+				bot.Vel = Vector3.zero
+				bot.VerticalVel = 0
+				bot.JumpOffset = 0
+				bot.Model:SetAttribute("MoveSpeed", 0)
+				bot.Model:SetAttribute("IsSprinting", false)
+				bot.Model:SetAttribute("ChargeAlpha", 0)
+
+				local launchCfg = Config.Actions.Launch
+				local launchVel = hitDir * (launchCfg.TackleHorizontalSpeed or 24)
+					+ Vector3.new(0, launchCfg.TackleUpwardSpeed or 16.5, 0)
+				local rightAxis = hitDir:Cross(Vector3.yAxis)
+				rightAxis = if rightAxis.Magnitude > 0.01 then rightAxis.Unit else Vector3.new(1, 0, 0)
+				local tumbleSpin = rightAxis * 8.5 + Vector3.new(0, 5.5, 0)
+
+				bot.Root.Anchored = false
+				pcall(function()
+					bot.Root:SetNetworkOwner(nil)
+				end)
+				setBotAnim(bot, "Launched", 0)
+				RagdollUtil.setRagdoll(bot.Model, true, launchVel, tumbleSpin)
+			end
+		end
+
+		-- Active physical ragdoll tumble & recovery (skip kinematic CFrame overwrite!)
+		if bot.State == "Ragdoll" then
+			local elapsedRag = now - bot.RagdollStartTime
+			local settled = (elapsedRag >= 0.65)
+				and (bot.Root.Position.Y <= 4.0)
+				and (bot.Root.AssemblyLinearVelocity.Magnitude < 5.5)
+			if settled or now >= bot.StateEndTime or bot.Root.Position.Y < -6 then
+				local rx, rz = clampPitchXZ(bot.Root.Position.X, bot.Root.Position.Z)
+				clearBotRagdoll(bot)
+				local recoverPos = Vector3.new(rx, STANDING_Y, rz)
+				bot.Root.CFrame = CFrame.lookAt(recoverPos, recoverPos + bot.Facing)
+				bot.State = "Action"
+				bot.StateEndTime = now + (Config.Actions.Launch.TackleStandUpDuration or 0.48)
+				setBotAnim(bot, "StandUp", 0)
+			end
+			continue
+		end
+
 		local pos = bot.Root.Position
 		local attackSign = getAttackSignForTeam(bot.Team)
 		local oppGoalZ = if attackSign < 0 then Config.Goal.AwayGoalZ else Config.Goal.HomeGoalZ
@@ -816,7 +907,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 				local nearestOppDist = 999
 				for _, other in bots do
-					if other.Team ~= bot.Team then
+					if other.Team ~= bot.Team and other.State ~= "Ragdoll" then
 						local od = (other.Root.Position - pos).Magnitude
 						if od < nearestOppDist then
 							nearestOppDist = od
@@ -876,7 +967,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 					and (ballBotOwner ~= nil and ballBotOwner.Team ~= bot.Team)
 				then
 					local tackleDir = ShotPhysics.flatUnit(Vector3.new(ballPos.X - pos.X, 0, ballPos.Z - pos.Z))
-					bot.TackleCooldownUntil = now + 2.8
+					bot.TackleCooldownUntil = now + 3.2
 					if distToBallFlat > 4.2 and rng:NextNumber() < 0.45 then
 						bot.State = "Slide"
 						bot.StateEndTime = now + 0.44
@@ -922,7 +1013,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 				local sep = Vector3.zero
 				for _, other in bots do
-					if other ~= bot then
+					if other ~= bot and other.State ~= "Ragdoll" then
 						local diff = Vector3.new(pos.X - other.Root.Position.X, 0, pos.Z - other.Root.Position.Z)
 						local d = diff.Magnitude
 						if d > 0.05 and d < 7.5 then

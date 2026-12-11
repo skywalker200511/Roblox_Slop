@@ -12,8 +12,9 @@
 --    side swap at halftime, 5s halftime stats/ratings screen, fulltime stats + Coins)
 -- 5. Drives the Post-Goal Scorer Celebration focus window followed by the 20Hz
 --    Goal Replay recorder + strike yardage + 3-phase speed curve + 75% skip voting
--- 6. Authoritatively enforces action cooldowns (20s Power Shot, 3s Slide Tackle,
---    1.5s Standing Tackle / Poke), fast ClaimBall handoff, and opt-in BotsEnabled toggle.
+-- 6. Authoritatively enforces action cooldowns (20s Power Shot, 5s Slide Tackle with
+--    multi-target ragdoll launches, 2.5s Standing Poke), fast ClaimBall handoff,
+--    and opt-in BotsEnabled toggle.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -30,7 +31,9 @@ local MatchManager = require(script.MatchManager)
 local PitchBuilder = require(script.PitchBuilder)
 local PlayerDataManager = require(script.PlayerDataManager)
 local PracticeManager = require(script.PracticeManager)
+local RagdollUtil = require(ReplicatedStorage.Shared.RagdollUtil)
 local ReplayManager = require(script.ReplayManager)
+local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 
 Players.CharacterAutoLoads = false
 
@@ -84,8 +87,22 @@ type PlayerCooldowns = {
 	slideTackleReadyAt: number,
 }
 
+type ActiveSlide = {
+	endTime: number,
+	dir: Vector3,
+	hitBall: boolean,
+	hitPlayers: { [Player]: boolean },
+	hitBots: { [Model]: boolean },
+}
+
+type ServerRagdollState = {
+	startedAt: number,
+	maxEndAt: number,
+}
+
 local playerCooldowns: { [Player]: PlayerCooldowns } = {}
 local playerAppearances: { [Player]: CharacterBuilder.Appearance } = {}
+local ragdolledPlayers: { [Player]: ServerRagdollState } = {}
 
 local function getOrRollAppearance(player: Player): CharacterBuilder.Appearance
 	local appearance = playerAppearances[player]
@@ -122,6 +139,14 @@ local function resetAllCooldowns()
 		cd.powerShotReadyAt = 0
 		cd.standingTackleReadyAt = 0
 		cd.slideTackleReadyAt = 0
+	end
+end
+
+local function clearServerRagdoll(player: Player)
+	ragdolledPlayers[player] = nil
+	local char = player.Character
+	if char and char.Parent and char:GetAttribute("IsRagdolled") == true then
+		RagdollUtil.setRagdoll(char, false)
 	end
 end
 
@@ -268,11 +293,26 @@ local function sendGoalFeedback(text: string)
 	end
 end
 
-local function triggerPlayerLaunch(player: Player, impulseDir: Vector3)
-	LaunchPlayerRemote:FireClient(player, impulseDir)
+-- Triggers full replicated ragdoll physics across all clients + client impulse launch
+local function triggerPlayerLaunch(player: Player, impulseDir: Vector3, launchKind: string?)
+	local char = player.Character
+	if char and char.Parent then
+		RagdollUtil.setRagdoll(char, true)
+		local now = os.clock()
+		local maxDur = if launchKind == "SlideTackle"
+			then ((Config.Actions.Launch.TackleDuration or 1.35) + 0.55)
+			else 2.40
+		ragdolledPlayers[player] = {
+			startedAt = now,
+			maxEndAt = now + maxDur,
+		}
+	end
+	LaunchPlayerRemote:FireClient(player, impulseDir, launchKind)
 end
 
-local ballController = BallController.new(noOpFeedback, triggerPlayerLaunch, function(player: Player)
+local ballController = BallController.new(noOpFeedback, function(player: Player, impulseDir: Vector3)
+	triggerPlayerLaunch(player, impulseDir, "BallImpact")
+end, function(player: Player)
 	matchManager:recordTouch(player)
 end)
 
@@ -280,7 +320,7 @@ local gkNorth = GoalkeeperController.new(ballController, noOpFeedback, -1, "Goal
 local gkSouth = GoalkeeperController.new(ballController, noOpFeedback, 1, "GoalkeeperSouth", matchManager:getDefendingTeamForGoal(1))
 local goalkeepers = { gkNorth, gkSouth }
 
-local activeSlides: { [Player]: { endTime: number, dir: Vector3, hitBall: boolean } } = {}
+local activeSlides: { [Player]: ActiveSlide } = {}
 
 local function syncGoalkeeperTeams()
 	gkNorth:setDefendingTeam(matchManager:getDefendingTeamForGoal(-1))
@@ -288,6 +328,9 @@ local function syncGoalkeeperTeams()
 end
 
 local function pivotRigTo(rig: Model, targetCF: CFrame, teamSide: string)
+	if rig:GetAttribute("IsRagdolled") == true then
+		RagdollUtil.setRagdoll(rig, false)
+	end
 	rig:PivotTo(targetCF)
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if root then
@@ -375,6 +418,7 @@ local function resetPitchForKickoff(resetCameraForLobbyToo: boolean?)
 		if isPlayerInPractice(player) then
 			continue
 		end
+		clearServerRagdoll(player)
 		local st = matchManager:ensurePlayer(player)
 		local char = player.Character
 		if st.Team == "Red" or st.Team == "Blue" then
@@ -471,6 +515,7 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 	local profile = playerDataManager:loadPlayer(player)
 	local st = matchManager:ensurePlayer(player)
 	resetPlayerCooldowns(player)
+	ragdolledPlayers[player] = nil
 	getOrRollAppearance(player)
 	local idx = slotIndex or #Players:GetPlayers()
 	local inPractice = isPlayerInPractice(player)
@@ -502,6 +547,7 @@ end
 
 local function enterMatchOnTeam(player: Player, teamSide: string)
 	PracticeManager.exitPlayer(player)
+	clearServerRagdoll(player)
 	matchManager:setPlayerTeam(player, teamSide)
 	resetPlayerCooldowns(player)
 	activeSlides[player] = nil
@@ -526,6 +572,7 @@ local function enterMatchOnTeam(player: Player, teamSide: string)
 end
 
 local function enterPracticeMode(player: Player)
+	clearServerRagdoll(player)
 	if ballController.Owner == player then
 		ballController:releasePossession(0.25)
 	end
@@ -553,6 +600,7 @@ end
 
 local function exitMatchToLobby(player: Player)
 	PracticeManager.exitPlayer(player)
+	clearServerRagdoll(player)
 	if ballController.Owner == player then
 		ballController:releasePossession(0.25)
 	end
@@ -646,6 +694,7 @@ end)
 
 Players.PlayerRemoving:Connect(function(player: Player)
 	PracticeManager.exitPlayer(player)
+	ragdolledPlayers[player] = nil
 	if ballController.Owner == player then
 		ballController:releasePossession(0.1)
 	end
@@ -685,6 +734,15 @@ StateSyncRemote.OnServerEvent:Connect(function(player: Player, stateData: any)
 	end
 	if char:GetAttribute("AnimState") == "Celebrate" and stateData.animState == "Idle" then
 		return
+	end
+
+	-- Re-enable server-replicated Motor6Ds cleanly as soon as a ragdolled player stands back up
+	local ragState = ragdolledPlayers[player]
+	if ragState and typeof(stateData.animState) == "string" then
+		local now = os.clock()
+		if stateData.animState == "StandUp" or (stateData.animState == "Idle" and (now - ragState.startedAt) >= 0.45) then
+			clearServerRagdoll(player)
+		end
 	end
 
 	if typeof(stateData.animState) == "string" then
@@ -804,7 +862,7 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		if ballController.Owner == player or now < (cd.standingTackleReadyAt - 0.08) then
 			return
 		end
-		cd.standingTackleReadyAt = now + (Config.Actions.StandingTackle.Cooldown or 1.5)
+		cd.standingTackleReadyAt = now + (Config.Actions.StandingTackle.Cooldown or 2.5)
 		if ballController:performStandingTackle(player, root, aimDir) then
 			matchManager:recordTackle(player)
 			replayManager:markStrike(ballController.Ball.Position)
@@ -813,11 +871,13 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		if ballController.Owner == player or now < (cd.slideTackleReadyAt - 0.08) then
 			return
 		end
-		cd.slideTackleReadyAt = now + (Config.Actions.SlideTackle.Cooldown or 3.0)
+		cd.slideTackleReadyAt = now + (Config.Actions.SlideTackle.Cooldown or 5.0)
 		activeSlides[player] = {
 			endTime = now + Config.Actions.SlideTackle.SlideDuration,
-			dir = aimDir,
+			dir = ShotPhysics.flatUnit(aimDir),
 			hitBall = false,
+			hitPlayers = {},
+			hitBots = {},
 		}
 	elseif actionName == "TestLaunch" then
 		if ballController.Owner == player then
@@ -833,6 +893,13 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local now = os.clock()
 	local activePitchPlayers = getActivePitchPlayers()
 
+	-- Safety timeout to guarantee no player ever stays stuck in server ragdoll
+	for player, ragState in ragdolledPlayers do
+		if not player.Parent or now >= ragState.maxEndAt then
+			clearServerRagdoll(player)
+		end
+	end
+
 	local isReplayBusy = replayManager:isBusy()
 	matchManager:step(clampedDt, #activePitchPlayers, isReplayBusy, {
 		onFreeze = function()
@@ -840,6 +907,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 			replayManager:stopReplay()
 			ballController:setFrozen(true)
 			table.clear(activeSlides)
+			for p in ragdolledPlayers do
+				clearServerRagdoll(p)
+			end
 		end,
 		onStartHalf = function()
 			resetAllCooldowns()
@@ -862,17 +932,99 @@ RunService.Heartbeat:Connect(function(dt: number)
 		ballController:setFrozen(shouldFreezeBall)
 	end
 
+	local slideHitRange = Config.Actions.SlideTackle.PlayerHitRange or 7.8
+	local botsFolder = workspace:FindFirstChild("MatchBots")
+
 	for player, slide in activeSlides do
 		if now >= slide.endTime or not player.Parent or isPlayerInLobby(player) or isPlayerInPractice(player) or shouldFreezeBall then
 			activeSlides[player] = nil
 		else
 			local char = player.Character
 			local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-			if root and not slide.hitBall then
-				if ballController:performSlideTackleTouch(player, root, slide.dir) then
-					slide.hitBall = true
-					matchManager:recordTackle(player)
-					replayManager:markStrike(ballController.Ball.Position)
+			if root then
+				-- 1. Ball contact
+				if not slide.hitBall then
+					if ballController:performSlideTackleTouch(player, root, slide.dir) then
+						slide.hitBall = true
+						matchManager:recordTackle(player)
+						replayManager:markStrike(ballController.Ball.Position)
+					end
+				end
+
+				-- 2. Multi-target ragdoll sweep against ALL opposing human players within range
+				local tacklerTeam = (player:GetAttribute("TeamSide") :: string?) or ""
+				local tacklerPos = root.Position
+				for _, target in activePitchPlayers do
+					if target == player or slide.hitPlayers[target] then
+						continue
+					end
+					local targetTeam = (target:GetAttribute("TeamSide") :: string?) or ""
+					if tacklerTeam ~= "" and targetTeam == tacklerTeam then
+						continue
+					end
+					local tChar = target.Character
+					local tRoot = if tChar then (tChar:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+					if not tChar or not tRoot or tChar:GetAttribute("IsRagdolled") == true or tChar:GetAttribute("AnimState") == "Launched" then
+						continue
+					end
+
+					local diff = Vector3.new(tRoot.Position.X - tacklerPos.X, 0, tRoot.Position.Z - tacklerPos.Z)
+					if diff.Magnitude <= slideHitRange and tRoot.Position.Y <= 7.5 then
+						slide.hitPlayers[target] = true
+						local awayDir = if diff.Magnitude > 0.1 then diff.Unit else slide.dir
+						local launchDir = ShotPhysics.flatUnit(slide.dir * 0.72 + awayDir * 0.28)
+
+						if ballController.Owner == target and not slide.hitBall then
+							ballController:dispossess(
+								slide.dir,
+								Config.Actions.SlideTackle.DeflectPower,
+								Config.Actions.SlideTackle.Lift,
+								"SLIDE TACKLE!",
+								"Info"
+							)
+							slide.hitBall = true
+							matchManager:recordTackle(player)
+							replayManager:markStrike(ballController.Ball.Position)
+						end
+
+						triggerPlayerLaunch(target, launchDir, "SlideTackle")
+					end
+				end
+
+				-- 3. Multi-target ragdoll sweep against ALL opposing 4v4 AI bots within range
+				if botsFolder then
+					for _, child in botsFolder:GetChildren() do
+						if not child:IsA("Model") or slide.hitBots[child] then
+							continue
+						end
+						local botTeam = (child:GetAttribute("TeamSide") :: string?) or ""
+						if tacklerTeam ~= "" and botTeam == tacklerTeam then
+							continue
+						end
+						if child:GetAttribute("IsRagdolled") == true then
+							continue
+						end
+						local bRoot = child:FindFirstChild("HumanoidRootPart") :: BasePart?
+						if not bRoot then
+							continue
+						end
+
+						local diff = Vector3.new(bRoot.Position.X - tacklerPos.X, 0, bRoot.Position.Z - tacklerPos.Z)
+						if diff.Magnitude <= slideHitRange and bRoot.Position.Y <= 7.5 then
+							slide.hitBots[child] = true
+							local awayDir = if diff.Magnitude > 0.1 then diff.Unit else slide.dir
+							local launchDir = ShotPhysics.flatUnit(slide.dir * 0.72 + awayDir * 0.28)
+
+							if ballController.Ball:GetAttribute("BotOwnerName") == child.Name and not slide.hitBall then
+								slide.hitBall = true
+								matchManager:recordTackle(player)
+								replayManager:markStrike(ballController.Ball.Position)
+							end
+
+							child:SetAttribute("SlideHitDir", launchDir)
+							child:SetAttribute("SlideHitSeq", ((child:GetAttribute("SlideHitSeq") :: number?) or 0) + 1)
+						end
+					end
 				end
 			end
 		end

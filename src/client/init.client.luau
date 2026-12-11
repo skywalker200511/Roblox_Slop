@@ -1,329 +1,163 @@
 --!strict
 -- Client bootstrap:
--- - Disables conflicting default Roblox Backpack & ControlModule cleanly
--- - Initializes CameraController, HUDController (wired to ExitToLobby),
---   LockerRoomController (Lobby Locker Room / Shop UI + 3D Orbit Preview Camera),
---   ShowpieceController (Lobby Showpiece walk-up bundle inspect & buy modal),
---   GoalCelebrationController (Post-goal scorer camera focus, G tap & Hold-G Emote Wheel),
---   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
---   LobbyAtmosphereController (hovering Showpiece mannequins), MatchSummaryController,
---   ReplayController, PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
--- - Resolves solid kinematic collision against the lobby CenterInfoTable so
---   players glide smoothly around it and cannot walk through it (Lobby Polish Task 6)
--- - Provides balanced matte indoor lighting in the lobby (preventing player glow)
---   and restores full stadium daylight on the pitch
--- - Toggles Legendary Boot Trails/Particles cleanly while sprinting (and previews
---   Legendary boot particles in the Locker Room Boots tab & on Legendary Showpieces)
--- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
---   and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
+-- - Disables default Roblox controls/animate scripts so our custom physics &
+--   ProceduralAnimator drive every character (local player, remote friends, and both GKs)
+-- - Connects CameraController (with Shift/Alt mouse-lock + right-click drag orbit +
+--   post-goal scorer celebration focus), PlayerController, HUDController,
+--   LobbyDoorController (walk-on ENTER side picker), LockerRoomController (right-side
+--   Locker Room [L] + left-side Item Shop [B] with floating logos),
+--   ShowpieceController (rear-lobby bundle showpiece pedestals),
+--   MatchSummaryController (Halftime/Fulltime stats + ratings + coins),
+--   GoalCelebrationController (G tap trigger + G hold radial emote wheel),
+--   ReplayController (cinematic 3-phase speed goal replays + yardage + 75% skip),
+--   and LobbyAtmosphereController (hovering 3D showpiece mannequins).
 
-local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local StarterGui = game:GetService("StarterGui")
 local Workspace = game:GetService("Workspace")
 
+local ProceduralAnimator = require(ReplicatedStorage.Shared.ProceduralAnimator)
 local CameraController = require(script.CameraController)
-local CelebrationVFXController = require(script.CelebrationVFXController)
-local Config = require(ReplicatedStorage.Shared.Config)
 local GoalCelebrationController = require(script.GoalCelebrationController)
 local HUDController = require(script.HUDController)
 local LobbyAtmosphereController = require(script.LobbyAtmosphereController)
 local LobbyDoorController = require(script.LobbyDoorController)
-local LobbyTVController = require(script.LobbyTVController)
 local LockerRoomController = require(script.LockerRoomController)
 local MatchSummaryController = require(script.MatchSummaryController)
 local NetSimulator = require(script.NetSimulator)
 local PlayerController = require(script.PlayerController)
-local ProceduralAnimator = require(ReplicatedStorage.Shared.ProceduralAnimator)
 local ReplayController = require(script.ReplayController)
 local ShowpieceController = require(script.ShowpieceController)
 
 local localPlayer = Players.LocalPlayer
 
-pcall(function()
-	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
-	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
-end)
-
 task.spawn(function()
-	local playerScripts = localPlayer:WaitForChild("PlayerScripts", 5)
-	if playerScripts then
-		local playerModuleScript = playerScripts:WaitForChild("PlayerModule", 5)
-		if playerModuleScript then
-			local ok, playerModule = pcall(require, playerModuleScript)
-			if ok and playerModule and playerModule.GetControls then
-				local controls = playerModule:GetControls()
-				if controls and controls.Disable then
-					controls:Disable()
-				end
+	local playerScripts = localPlayer:WaitForChild("PlayerScripts")
+	local playerModule = playerScripts:FindFirstChild("PlayerModule")
+	if playerModule and playerModule:IsA("ModuleScript") then
+		pcall(function()
+			local pm = require(playerModule) :: any
+			if pm and pm.GetControls then
+				pm:GetControls():Disable()
 			end
-		end
+		end)
 	end
 end)
 
 local remotesFolder = ReplicatedStorage:WaitForChild("Remotes")
-local remotes = {
-	Action = remotesFolder:WaitForChild("PlayerAction") :: RemoteEvent,
-	StateSync = remotesFolder:WaitForChild("PlayerStateSync") :: RemoteEvent,
-	Feedback = remotesFolder:WaitForChild("FeedbackEvent") :: RemoteEvent,
-	ScoreUpdate = remotesFolder:WaitForChild("ScoreUpdate") :: RemoteEvent,
-	DribbleTouch = remotesFolder:WaitForChild("DribbleTouch") :: RemoteEvent,
-	LaunchPlayer = remotesFolder:WaitForChild("LaunchPlayer") :: RemoteEvent,
-	ResetCamera = remotesFolder:WaitForChild("ResetCamera") :: RemoteEvent,
-	LobbyAction = remotesFolder:WaitForChild("LobbyAction") :: RemoteEvent,
-	MatchState = remotesFolder:WaitForChild("MatchState") :: RemoteEvent,
-	ReplayEvent = remotesFolder:WaitForChild("ReplayEvent") :: RemoteEvent,
-	ShopAction = remotesFolder:WaitForChild("ShopAction") :: RemoteEvent,
-	PlayerDataSync = remotesFolder:WaitForChild("PlayerDataSync") :: RemoteEvent,
-}
+local ActionRemote = remotesFolder:WaitForChild("PlayerAction") :: RemoteEvent
+local StateSyncRemote = remotesFolder:WaitForChild("PlayerStateSync") :: RemoteEvent
+local FeedbackRemote = remotesFolder:WaitForChild("FeedbackEvent") :: RemoteEvent
+local ScoreUpdateRemote = remotesFolder:WaitForChild("ScoreUpdate") :: RemoteEvent
+local DribbleTouchRemote = remotesFolder:WaitForChild("DribbleTouch") :: RemoteEvent
+local LaunchPlayerRemote = remotesFolder:WaitForChild("LaunchPlayer") :: RemoteEvent
+local ResetCameraRemote = remotesFolder:WaitForChild("ResetCamera") :: RemoteEvent
+local LobbyActionRemote = remotesFolder:WaitForChild("LobbyAction") :: RemoteEvent
+local MatchStateRemote = remotesFolder:WaitForChild("MatchState") :: RemoteEvent
+local ReplayRemote = remotesFolder:WaitForChild("ReplayEvent") :: RemoteEvent
+local ShopActionRemote = remotesFolder:WaitForChild("ShopAction") :: RemoteEvent
+local PlayerDataSyncRemote = remotesFolder:WaitForChild("PlayerDataSync") :: RemoteEvent
 
 local cameraController = CameraController.new()
 local hudController = HUDController.new(function()
-	remotes.LobbyAction:FireServer("ExitToLobby", {})
+	LobbyActionRemote:FireServer("ExitToLobby")
 end)
-local netSimulator = NetSimulator.new()
-local lobbyTVController = LobbyTVController.new()
-local lobbyDoorController = LobbyDoorController.new(remotes.LobbyAction, cameraController)
+local lobbyDoorController = LobbyDoorController.new(LobbyActionRemote, cameraController)
+local lockerRoomController = LockerRoomController.new(ShopActionRemote, PlayerDataSyncRemote, cameraController)
+local showpieceController = ShowpieceController.new(ShopActionRemote, PlayerDataSyncRemote, cameraController)
+local goalCelebrationController = GoalCelebrationController.new(ActionRemote, PlayerDataSyncRemote, cameraController)
 local lobbyAtmosphereController = LobbyAtmosphereController.new()
-local lockerRoomController = LockerRoomController.new(remotes.ShopAction, remotes.PlayerDataSync, cameraController)
-local showpieceController = ShowpieceController.new(remotes.ShopAction, remotes.PlayerDataSync, cameraController)
-local goalCelebrationController = GoalCelebrationController.new(cameraController, remotes.Action, remotes.PlayerDataSync)
-local celebrationVFXController = CelebrationVFXController.new(cameraController)
-local matchSummaryController = MatchSummaryController.new(remotes.MatchState, remotes.LobbyAction, cameraController)
-local replayController = ReplayController.new(remotes.ReplayEvent, cameraController)
+local matchSummaryController = MatchSummaryController.new(MatchStateRemote, LobbyActionRemote, cameraController)
+local replayController = ReplayController.new(ReplayRemote, cameraController)
+local netSimulator = NetSimulator.new()
 local playerController = PlayerController.new({
-	Action = remotes.Action,
-	StateSync = remotes.StateSync,
+	Action = ActionRemote,
+	StateSync = StateSyncRemote,
 }, cameraController, hudController)
 
-local _ = matchSummaryController
+local animators: { [Model]: any } = {}
+local playerAnimators: { [number]: any } = {}
 
--- Task 6: Kinematic solid collision against the circular CenterInfoTable in the lobby.
--- PlayerController moves HumanoidRootPart via direct CFrame writes (which bypass
--- Roblox physics collisions), so resolving the circular table radius right after
--- PlayerController:update() keeps the table 100% solid and lets players slide smoothly around it.
-local CENTER_TABLE_RADIUS = 7.4
-local PLAYER_BODY_CLEARANCE = 1.45
-local CENTER_TABLE_SOLID_DIST = CENTER_TABLE_RADIUS + PLAYER_BODY_CLEARANCE
-
-local function resolveLobbyCenterTableCollision()
-	local char = localPlayer.Character
-	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-	if not char or not root then
-		return
-	end
-
-	local inLobby = (localPlayer:GetAttribute("InLobby") == true) or (root.Position.Y >= 60)
-	if not inLobby then
-		return
-	end
-	if localPlayer:GetAttribute("LockerRoomOpen") == true or localPlayer:GetAttribute("ShowpieceModalOpen") == true then
-		return
-	end
-
-	local center = Config.Lobby.Center
-	local dx = root.Position.X - center.X
-	local dz = root.Position.Z - center.Z
-	local distSq = dx * dx + dz * dz
-	if distSq >= (CENTER_TABLE_SOLID_DIST * CENTER_TABLE_SOLID_DIST) then
-		return
-	end
-
-	local outX = 0
-	local outZ = 1
-	if distSq > 1e-6 then
-		local dist = math.sqrt(distSq)
-		outX = dx / dist
-		outZ = dz / dist
-	end
-
-	local clampedPos = Vector3.new(
-		center.X + outX * CENTER_TABLE_SOLID_DIST,
-		root.Position.Y,
-		center.Z + outZ * CENTER_TABLE_SOLID_DIST
-	)
-	root.CFrame = CFrame.new(clampedPos) * root.CFrame.Rotation
-
-	local pc: any = playerController
-	if typeof(pc.CurrentVel) == "Vector3" then
-		local cv: Vector3 = pc.CurrentVel
-		local radialDot = cv.X * outX + cv.Z * outZ
-		if radialDot < 0 then
-			local nextVel = Vector3.new(cv.X - outX * radialDot, cv.Y, cv.Z - outZ * radialDot)
-			pc.CurrentVel = nextVel
-			local curVelY = root.AssemblyLinearVelocity.Y
-			root.AssemblyLinearVelocity = Vector3.new(nextVel.X, curVelY, nextVel.Z)
-			char:SetAttribute("MoveSpeed", Vector3.new(nextVel.X, 0, nextVel.Z).Magnitude)
-		end
-	end
-end
-
--- Balanced matte indoor lighting inside the dressing room (softened so the player
--- reads naturally without glowing), restoring full stadium daylight on the pitch.
-local lastLightingLobbyMode: boolean? = nil
-local function syncEnvironmentLighting()
-	local char = localPlayer.Character
-	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-	local inLobby = (localPlayer:GetAttribute("InLobby") == true)
-		or (root ~= nil and root.Position.Y >= 60)
-
-	if inLobby == lastLightingLobbyMode then
-		return
-	end
-	lastLightingLobbyMode = inLobby
-
-	if inLobby then
-		Lighting.Brightness = 0.45
-		Lighting.Ambient = Color3.fromRGB(108, 112, 120)
-		Lighting.OutdoorAmbient = Color3.fromRGB(92, 96, 104)
-		Lighting.EnvironmentDiffuseScale = 0.16
-		Lighting.EnvironmentSpecularScale = 0
-		Lighting.ExposureCompensation = -0.04
-	else
-		Lighting.Brightness = 2.4
-		Lighting.Ambient = Color3.fromRGB(118, 134, 152)
-		Lighting.OutdoorAmbient = Color3.fromRGB(136, 154, 174)
-		Lighting.EnvironmentDiffuseScale = 0.80
-		Lighting.EnvironmentSpecularScale = 0.38
-		Lighting.ExposureCompensation = 0.04
-	end
-end
-
-local function applyBootVFXState(rig: Model, showTrail: boolean, showParticles: boolean)
-	for _, legName in { "LeftLowerLeg", "RightLowerLeg" } do
-		local leg = rig:FindFirstChild(legName)
-		if leg then
-			for _, desc in leg:GetDescendants() do
-				if desc:GetAttribute("LegendaryBootVFX") == true then
-					if desc:IsA("Trail") then
-						if desc.Enabled ~= showTrail then
-							desc.Enabled = showTrail
-						end
-					elseif desc:IsA("ParticleEmitter") then
-						if desc.Enabled ~= showParticles then
-							desc.Enabled = showParticles
-						end
-					end
-				end
-			end
-		end
-	end
-end
-
--- Enables Legendary boot trails & turf spark particles while moving fast / sprinting,
--- plus previews particles in the Locker Room Boots tab and on Showpiece mannequins.
-local function syncLegendaryBootVFX()
-	for _, player in Players:GetPlayers() do
-		local char = player.Character
-		if not char or not char.Parent then
-			continue
-		end
-		local speed = (char:GetAttribute("MoveSpeed") :: number?) or 0
-		local isSprinting = (char:GetAttribute("IsSprinting") :: boolean?) == true
-		local previewingBoots = (player == localPlayer)
-			and (localPlayer:GetAttribute("LockerRoomOpen") == true)
-			and (localPlayer:GetAttribute("LockerPreviewTab") == "Boots")
-
-		local showTrail = isSprinting or speed >= 10.5
-		local showParticles = showTrail or previewingBoots
-		applyBootVFXState(char, showTrail, showParticles)
-	end
-
-	local lobbyFolder = Workspace:FindFirstChild("LobbyDressingRoom")
-	local showpiecesFolder = if lobbyFolder then lobbyFolder:FindFirstChild("Showpieces") else nil
-	if showpiecesFolder then
-		for _, desc in showpiecesFolder:GetDescendants() do
-			if desc:IsA("Model") and desc:GetAttribute("IsShowpieceMannequin") == true then
-				applyBootVFXState(desc, false, true)
-			end
-		end
-	end
-end
-
-local rigAnimators: { [Model]: any } = {}
-
-local function ensureAnimator(model: Model?): any
+local function registerRig(model: Model?, ownerUserId: number?)
 	if not model or not model.Parent then
-		return nil
+		return
 	end
-	local existing = rigAnimators[model]
-	if existing then
-		return existing
+	if not model:FindFirstChild("HumanoidRootPart") then
+		return
 	end
-	local animator = ProceduralAnimator.new(model)
-	rigAnimators[model] = animator
-	return animator
-end
-
-local function unbindCharacter(character: Model?)
-	if character then
-		rigAnimators[character] = nil
+	if not animators[model] then
+		animators[model] = ProceduralAnimator.new(model)
+	end
+	if ownerUserId then
+		playerAnimators[ownerUserId] = animators[model]
 	end
 end
 
-local function bindPlayer(player: Player)
-	local function onCharacterAdded(character: Model)
-		ensureAnimator(character)
-		if player == localPlayer then
-			playerController:setCharacter(character)
-			cameraController:resetView()
+local function unregisterRig(model: Model?)
+	if not model then
+		return
+	end
+	local anim = animators[model]
+	if anim then
+		animators[model] = nil
+		for uid, mapped in playerAnimators do
+			if mapped == anim then
+				playerAnimators[uid] = nil
+			end
 		end
 	end
+end
 
-	local function onCharacterRemoving(character: Model)
-		unbindCharacter(character)
-		if player == localPlayer then
-			playerController:setCharacter(nil)
-		end
+local function bindPlayerCharacter(player: Player, char: Model)
+	if player == localPlayer then
+		cameraController:setCharacter(char)
+		playerController:setCharacter(char)
 	end
+	registerRig(char, player.UserId)
 
+	char.AncestryChanged:Connect(function(_, parent)
+		if not parent then
+			unregisterRig(char)
+		end
+	end)
+end
+
+local function watchPlayer(player: Player)
 	if player.Character then
-		onCharacterAdded(player.Character)
+		bindPlayerCharacter(player, player.Character)
 	end
-	player.CharacterAdded:Connect(onCharacterAdded)
-	player.CharacterRemoving:Connect(onCharacterRemoving)
+	player.CharacterAdded:Connect(function(char: Model)
+		bindPlayerCharacter(player, char)
+	end)
 end
 
 for _, player in Players:GetPlayers() do
-	bindPlayer(player)
+	watchPlayer(player)
 end
+Players.PlayerAdded:Connect(watchPlayer)
 
-Players.PlayerAdded:Connect(bindPlayer)
-
-Players.PlayerRemoving:Connect(function(player: Player)
-	unbindCharacter(player.Character)
-end)
-
-local function syncTrackedRigs()
-	for model in rigAnimators do
-		if not model.Parent then
-			rigAnimators[model] = nil
-		end
-	end
-
-	for _, player in Players:GetPlayers() do
-		local char = player.Character
-		if char and char.Parent then
-			ensureAnimator(char)
-		end
-	end
-
-	for _, npcName in { "GoalkeeperNorth", "GoalkeeperSouth", "Goalkeeper", "OpponentDummy" } do
+local function scanNPCs()
+	for _, npcName in { "GoalkeeperNorth", "GoalkeeperSouth", "Goalkeeper" } do
 		local npc = Workspace:FindFirstChild(npcName)
 		if npc and npc:IsA("Model") then
-			ensureAnimator(npc)
+			registerRig(npc, nil)
 		end
 	end
 end
 
-syncTrackedRigs()
-syncEnvironmentLighting()
-local lastRigScan = os.clock()
-local lastVfxScan = os.clock()
+scanNPCs()
+Workspace.ChildAdded:Connect(function(child: Instance)
+	if child:IsA("Model") and (child.Name == "GoalkeeperNorth" or child.Name == "GoalkeeperSouth" or child.Name == "Goalkeeper") then
+		task.defer(scanNPCs)
+	end
+end)
 
-remotes.ScoreUpdate.OnClientEvent:Connect(function(
+FeedbackRemote.OnClientEvent:Connect(function(text: string, style: string?)
+	hudController:showBanner(text, style)
+end)
+
+ScoreUpdateRemote.OnClientEvent:Connect(function(
 	redScore: number,
 	blueScore: number,
 	timerStr: string,
@@ -333,79 +167,55 @@ remotes.ScoreUpdate.OnClientEvent:Connect(function(
 	hudController:updateScore(redScore, blueScore, timerStr, halfLabel, clockOnly)
 end)
 
-remotes.Feedback.OnClientEvent:Connect(function(text: string, style: string?)
-	hudController:showBanner(text, style)
-end)
-
-remotes.DribbleTouch.OnClientEvent:Connect(function(dribblerUserId: number?)
-	local targetChar: Model? = nil
-	if typeof(dribblerUserId) == "number" then
-		local targetPlayer = Players:GetPlayerByUserId(dribblerUserId)
-		targetChar = if targetPlayer then targetPlayer.Character else nil
-	else
-		targetChar = localPlayer.Character
-	end
-
-	if targetChar then
-		local anim = rigAnimators[targetChar]
-		if anim then
-			anim:triggerDribbleTap()
-		end
+DribbleTouchRemote.OnClientEvent:Connect(function(userId: number)
+	local anim = playerAnimators[userId]
+	if anim then
+		anim:triggerDribbleTap()
 	end
 end)
 
-remotes.LaunchPlayer.OnClientEvent:Connect(function(impulseDir: Vector3)
-	playerController:triggerLaunch(impulseDir)
+LaunchPlayerRemote.OnClientEvent:Connect(function(impulseDir: Vector3, launchKind: any)
+	if typeof(impulseDir) == "Vector3" then
+		local kindStr = if typeof(launchKind) == "string" then launchKind else nil
+		playerController:triggerLaunch(impulseDir, kindStr)
+	end
 end)
 
-remotes.ResetCamera.OnClientEvent:Connect(function(targetYaw: number?)
+ResetCameraRemote.OnClientEvent:Connect(function(targetYaw: number?)
+	cameraController:resetToDefault(targetYaw)
 	playerController:resetLocalState(targetYaw)
-	local char = localPlayer.Character
-	if char and rigAnimators[char] then
-		rigAnimators[char].FeetNeedReset = true
-	end
-	cameraController:resetView(targetYaw)
 end)
 
-RunService.RenderStepped:Connect(function(dt: number)
+local lastNPCScan = 0
+
+RunService:BindToRenderStep("ArcadeFootballCore", Enum.RenderPriority.Character.Value + 1, function(dt: number)
 	local clampedDt = math.min(dt, 0.05)
 	local now = os.clock()
-	local timeNow = workspace:GetServerTimeNow()
+	local nowServer = workspace:GetServerTimeNow()
 
-	if (now - lastRigScan) >= 0.5 then
-		lastRigScan = now
-		syncTrackedRigs()
+	if (now - lastNPCScan) >= 1.5 then
+		lastNPCScan = now
+		scanNPCs()
 	end
-
-	if (now - lastVfxScan) >= 0.08 then
-		lastVfxScan = now
-		syncLegendaryBootVFX()
-	end
-
-	syncEnvironmentLighting()
-
-	local realBall = Workspace:FindFirstChild("Football") :: BasePart?
-	local activeNetBall = replayController:getReplayBall() or realBall
 
 	playerController:update(clampedDt)
-	resolveLobbyCenterTableCollision()
-	goalCelebrationController:update(clampedDt)
-	replayController:update(clampedDt, timeNow)
-	cameraController:update(clampedDt, localPlayer.Character)
+	lobbyDoorController:update(clampedDt)
 	lockerRoomController:update(clampedDt)
 	showpieceController:update(clampedDt)
-	celebrationVFXController:update(clampedDt, timeNow)
+	goalCelebrationController:update(clampedDt)
 	lobbyAtmosphereController:update(clampedDt)
-	netSimulator:update(clampedDt, activeNetBall)
-	hudController:updateFrame(realBall, localPlayer.Character)
-	lobbyTVController:update(clampedDt)
-	lobbyDoorController:update(clampedDt)
+	replayController:update(clampedDt)
 
-	for model, animator in rigAnimators do
+	for model, animator in animators do
 		if model.Parent then
-			animator:update(clampedDt, timeNow)
+			animator:update(clampedDt, nowServer)
 		else
-			rigAnimators[model] = nil
+			unregisterRig(model)
 		end
 	end
+
+	local ball = Workspace:FindFirstChild("Football") :: BasePart?
+	netSimulator:update(clampedDt, ball)
+	cameraController:update(clampedDt)
+	hudController:updateFrame(ball, localPlayer.Character)
 end)
