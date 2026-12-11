@@ -1,18 +1,29 @@
 --!strict
--- Section 6: Dedicated Empty Practice Stadium & Smooth Practice Ball Physics (Server):
--- - Builds a standalone empty Practice Arena at Z = -1400 (pitch lines, goals,
---   rebound containment walls, Y = 92 invisible roof — ZERO goalkeepers, ZERO bots)
--- - Uses continuous VectorForce aerodynamics & Magnus curve (no 60Hz velocity-overwrite
---   network stutter on published servers), latency-compensated kicks & flick-ups,
---   and fast client-assisted ball claim
--- - Supports instant [T] drill resets (`PracticeManager.resetDrill(player)`).
+-- Section 6 / Part 3: Fan-Free Open Practice Field, Smooth Practice Ball Physics,
+-- [T] Drill Reset, and Toggleable Chasing & Tackling Practice Defender (Server):
+-- - Builds a clean, standalone open Practice Field at Z = -1400 with full
+--   regulation pitch markings (boxes, center circle, penalty/corner arcs),
+--   goals with visible braided nets & soft-catch colliders, low pitch border
+--   boards, rebound containment walls, and a Y = 92 invisible roof — with ZERO
+--   stands, ZERO fans, and ZERO goalkeepers
+-- - Spawns a 32-panel Leather PracticeFootball driven by continuous VectorForce
+--   aerodynamics & Magnus curve, latency-compensated kicks/flick-ups, and fast
+--   client-assisted ball claims
+-- - Supports instant [T] drill resets (`PracticeManager.resetDrill`)
+-- - Provides an opt-in Practice Defender (`PracticeDefenderEnabled`, OFF by
+--   default) that chases you around the field and performs standing pokes &
+--   ragdoll-launching slide tackles (and can also be slide-tackled into full
+--   ragdoll physics by the player!).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
+local CharacterBuilder = require(script.Parent.CharacterBuilder)
 local Config = require(ReplicatedStorage.Shared.Config)
+local CosmeticsConfig = require(ReplicatedStorage.Shared.CosmeticsConfig)
+local RagdollUtil = require(ReplicatedStorage.Shared.RagdollUtil)
 local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 
 local PracticeManager = {}
@@ -22,6 +33,29 @@ local BALL_RADIUS = Config.Ball.Radius or 0.88
 local STANDING_Y = 3.65
 local ROOF_Y = 92
 
+Workspace:SetAttribute("PracticeDefenderEnabled", false)
+
+type DefenderState = {
+	Model: Model,
+	Root: BasePart,
+	Vel: Vector3,
+	Facing: Vector3,
+	State: string, -- "Free" | "Poke" | "Slide" | "SlideFall" | "StandUp" | "Ragdoll"
+	StateEndTime: number,
+	RagdollStartTime: number,
+	RagdollMinEndTime: number,
+	SlideDir: Vector3,
+	SlideHitTarget: boolean,
+	TackleReadyAt: number,
+}
+
+type PracticeSlide = {
+	endTime: number,
+	dir: Vector3,
+	hitBall: boolean,
+	hitDefender: boolean,
+}
+
 local arenaFolder: Folder? = nil
 local practiceBall: Part? = nil
 local glideForce: VectorForce? = nil
@@ -29,9 +63,16 @@ local aeroForce: VectorForce? = nil
 local ballOwner: Player? = nil
 local ballSpin = Vector3.zero
 local pickupLockUntil = 0
+local playerPickupLockUntil: { [Player]: number } = {}
+local playerTackleGraceUntil: { [Player]: number } = {}
 local lastFlicker: Player? = nil
 local flickStartedAt = 0
 local flickLockUntil = 0
+
+local defenderEnabled = false
+local defender: DefenderState? = nil
+local activePracticeSlides: { [Player]: PracticeSlide } = {}
+local onLaunchPlayer: ((player: Player, impulseDir: Vector3, launchKind: string?) -> ())? = nil
 
 local function makeArenaPart(props: {
 	Name: string,
@@ -43,11 +84,15 @@ local function makeArenaPart(props: {
 	CanCollide: boolean?,
 	CanQuery: boolean?,
 	CastShadow: boolean?,
+	Shape: Enum.PartType?,
 	Parent: Instance,
 }): Part
 	local p = Instance.new("Part")
 	p.Name = props.Name
 	p.Anchored = true
+	if props.Shape then
+		p.Shape = props.Shape
+	end
 	p.Size = props.Size
 	p.CFrame = props.CFrame
 	p.Color = props.Color
@@ -82,13 +127,51 @@ local function makeArenaLine(parent: Instance, name: string, a: Vector3, b: Vect
 	})
 end
 
+local function makeArenaArc(
+	parent: Instance,
+	name: string,
+	center: Vector3,
+	radius: number,
+	startAngle: number,
+	endAngle: number,
+	segments: number,
+	width: number
+)
+	local prevPt = center + Vector3.new(math.cos(startAngle) * radius, 0, math.sin(startAngle) * radius)
+	for i = 1, segments do
+		local frac = i / segments
+		local ang = startAngle + (endAngle - startAngle) * frac
+		local nextPt = center + Vector3.new(math.cos(ang) * radius, 0, math.sin(ang) * radius)
+		makeArenaLine(parent, name .. "_" .. tostring(i), prevPt, nextPt, width)
+		prevPt = nextPt
+	end
+end
+
+local function makeArenaSpot(parent: Instance, name: string, pos: Vector3, diameter: number)
+	makeArenaPart({
+		Name = name,
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.14, diameter, diameter),
+		CFrame = CFrame.new(pos) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(246, 250, 252),
+		CanCollide = false,
+		CanQuery = false,
+		CastShadow = false,
+		Parent = parent,
+	})
+end
+
 local function buildPracticeGoal(parent: Instance, name: string, goalZ: number, outwardDir: number)
+	local ox, oz = ARENA_ORIGIN.X, ARENA_ORIGIN.Z
 	local halfW = Config.Goal.Width * 0.5
 	local height = Config.Goal.Height
 	local depth = Config.Goal.Depth
 	local thick = Config.Goal.PostThickness or 0.96
-	local backZ = goalZ + outwardDir * depth
+	local worldGoalZ = oz + goalZ
+	local backZ = worldGoalZ + outwardDir * depth
+	local midZ = worldGoalZ + outwardDir * (depth * 0.5)
 	local postColor = Color3.fromRGB(250, 252, 255)
+	local frameColor = Color3.fromRGB(204, 212, 220)
 	local postProps = PhysicalProperties.new(1, 0.2, 0.72, 1, 1)
 
 	local gModel = Instance.new("Model")
@@ -99,36 +182,294 @@ local function buildPracticeGoal(parent: Instance, name: string, goalZ: number, 
 		local post = makeArenaPart({
 			Name = "Post",
 			Size = Vector3.new(thick, height, thick),
-			CFrame = CFrame.new(ARENA_ORIGIN.X + sideX, height * 0.5, ARENA_ORIGIN.Z + goalZ),
+			CFrame = CFrame.new(ox + sideX, height * 0.5, worldGoalZ),
 			Color = postColor,
 			Material = Enum.Material.Metal,
 			Parent = gModel,
 		})
 		post.CustomPhysicalProperties = postProps
+
+		-- Rear stanchion supports
+		makeArenaPart({
+			Name = "RearStanchion",
+			Size = Vector3.new(0.42, height, 0.42),
+			CFrame = CFrame.new(ox + sideX, height * 0.5, backZ),
+			Color = frameColor,
+			Material = Enum.Material.Metal,
+			CanCollide = false,
+			CanQuery = false,
+			Parent = gModel,
+		})
+		makeArenaPart({
+			Name = "SideFrameTop",
+			Size = Vector3.new(0.42, 0.42, depth),
+			CFrame = CFrame.new(ox + sideX, height, midZ),
+			Color = frameColor,
+			Material = Enum.Material.Metal,
+			CanCollide = false,
+			CanQuery = false,
+			Parent = gModel,
+		})
+		makeArenaPart({
+			Name = "SideFrameBottom",
+			Size = Vector3.new(0.42, 0.42, depth),
+			CFrame = CFrame.new(ox + sideX, 0.24, midZ),
+			Color = frameColor,
+			Material = Enum.Material.Metal,
+			CanCollide = false,
+			CanQuery = false,
+			Parent = gModel,
+		})
 	end
 
 	local bar = makeArenaPart({
 		Name = "Crossbar",
 		Size = Vector3.new(Config.Goal.Width + thick, thick, thick),
-		CFrame = CFrame.new(ARENA_ORIGIN.X, height, ARENA_ORIGIN.Z + goalZ),
+		CFrame = CFrame.new(ox, height, worldGoalZ),
 		Color = postColor,
 		Material = Enum.Material.Metal,
 		Parent = gModel,
 	})
 	bar.CustomPhysicalProperties = postProps
 
+	makeArenaPart({
+		Name = "BackFrameTop",
+		Size = Vector3.new(Config.Goal.Width + 0.42, 0.42, 0.42),
+		CFrame = CFrame.new(ox, height, backZ),
+		Color = frameColor,
+		Material = Enum.Material.Metal,
+		CanCollide = false,
+		CanQuery = false,
+		Parent = gModel,
+	})
+
+	-- Clean visible training net fabric + crisp grid strands (no fans/crowds)
+	local netColor = Color3.fromRGB(242, 246, 250)
+	local netMesh = Instance.new("Folder")
+	netMesh.Name = "NetMesh"
+	netMesh.Parent = gModel
+
+	makeArenaPart({
+		Name = "BackNetVisual",
+		Size = Vector3.new(Config.Goal.Width, height, 0.14),
+		CFrame = CFrame.new(ox, height * 0.5, backZ),
+		Color = netColor,
+		Material = Enum.Material.Fabric,
+		Transparency = 0.78,
+		CanCollide = false,
+		CanQuery = false,
+		CastShadow = false,
+		Parent = netMesh,
+	})
+	makeArenaPart({
+		Name = "TopNetVisual",
+		Size = Vector3.new(Config.Goal.Width, 0.14, depth),
+		CFrame = CFrame.new(ox, height, midZ),
+		Color = netColor,
+		Material = Enum.Material.Fabric,
+		Transparency = 0.78,
+		CanCollide = false,
+		CanQuery = false,
+		CastShadow = false,
+		Parent = netMesh,
+	})
+	for _, sideX in { -halfW, halfW } do
+		makeArenaPart({
+			Name = "SideNetVisual",
+			Size = Vector3.new(0.14, height, depth),
+			CFrame = CFrame.new(ox + sideX, height * 0.5, midZ),
+			Color = netColor,
+			Material = Enum.Material.Fabric,
+			Transparency = 0.78,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = netMesh,
+		})
+	end
+
+	local strandThick = 0.12
+	for x = -halfW + 2.5, halfW - 2.5, 3.0 do
+		makeArenaPart({
+			Name = "BackStrandV",
+			Size = Vector3.new(strandThick, height, strandThick),
+			CFrame = CFrame.new(ox + x, height * 0.5, backZ),
+			Color = netColor,
+			Material = Enum.Material.Fabric,
+			Transparency = 0.34,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = netMesh,
+		})
+		makeArenaPart({
+			Name = "TopStrandV",
+			Size = Vector3.new(strandThick, strandThick, depth),
+			CFrame = CFrame.new(ox + x, height, midZ),
+			Color = netColor,
+			Material = Enum.Material.Fabric,
+			Transparency = 0.34,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = netMesh,
+		})
+	end
+	for y = 2.2, height - 1.4, 2.8 do
+		makeArenaPart({
+			Name = "BackStrandH",
+			Size = Vector3.new(Config.Goal.Width, strandThick, strandThick),
+			CFrame = CFrame.new(ox, y, backZ),
+			Color = netColor,
+			Material = Enum.Material.Fabric,
+			Transparency = 0.34,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = netMesh,
+		})
+		for _, sideX in { -halfW, halfW } do
+			makeArenaPart({
+				Name = "SideStrandH",
+				Size = Vector3.new(strandThick, strandThick, depth),
+				CFrame = CFrame.new(ox + sideX, y, midZ),
+				Color = netColor,
+				Material = Enum.Material.Fabric,
+				Transparency = 0.34,
+				CanCollide = false,
+				CanQuery = false,
+				CastShadow = false,
+				Parent = netMesh,
+			})
+		end
+	end
+
+	-- Invisible recessed soft-catch net colliders so shots settle cleanly inside the net
 	local netProps = PhysicalProperties.new(0.5, 1.0, 0.02, 1, 1)
-	local backNet = makeArenaPart({
+	local backBulge = 1.6
+	local sideBulge = 1.0
+	local topBulge = 1.0
+	local catchDepth = depth + backBulge
+	local catchMidZ = worldGoalZ + outwardDir * (catchDepth * 0.5)
+
+	local backCatch = makeArenaPart({
 		Name = "BackNet",
-		Size = Vector3.new(Config.Goal.Width + 2.4, height + 1.0, 0.8),
-		CFrame = CFrame.new(ARENA_ORIGIN.X, (height + 1.0) * 0.5, ARENA_ORIGIN.Z + backZ + outwardDir * 1.2),
+		Size = Vector3.new(Config.Goal.Width + sideBulge * 2, height + topBulge, 0.8),
+		CFrame = CFrame.new(ox, (height + topBulge) * 0.5, backZ + outwardDir * backBulge),
 		Color = Color3.fromRGB(255, 255, 255),
 		Transparency = 1,
 		CanQuery = false,
 		CastShadow = false,
 		Parent = gModel,
 	})
-	backNet.CustomPhysicalProperties = netProps
+	backCatch.CustomPhysicalProperties = netProps
+
+	local topCatch = makeArenaPart({
+		Name = "TopNet",
+		Size = Vector3.new(Config.Goal.Width + sideBulge * 2, 0.6, catchDepth),
+		CFrame = CFrame.new(ox, height + topBulge, catchMidZ),
+		Color = Color3.fromRGB(255, 255, 255),
+		Transparency = 1,
+		CanQuery = false,
+		CastShadow = false,
+		Parent = gModel,
+	})
+	topCatch.CustomPhysicalProperties = netProps
+
+	for _, sideX in { -(halfW + sideBulge), halfW + sideBulge } do
+		local sideCatch = makeArenaPart({
+			Name = "SideNet",
+			Size = Vector3.new(0.6, height + topBulge, catchDepth),
+			CFrame = CFrame.new(ox + sideX, (height + topBulge) * 0.5, catchMidZ),
+			Color = Color3.fromRGB(255, 255, 255),
+			Transparency = 1,
+			CanQuery = false,
+			CastShadow = false,
+			Parent = gModel,
+		})
+		sideCatch.CustomPhysicalProperties = netProps
+	end
+end
+
+local function build32PanelSurface(ball: Part)
+	local r = BALL_RADIUS
+	local phi = (1 + math.sqrt(5)) / 2
+
+	local rawVerts = {
+		Vector3.new(0, 1, phi),
+		Vector3.new(0, -1, phi),
+		Vector3.new(0, 1, -phi),
+		Vector3.new(0, -1, -phi),
+		Vector3.new(1, phi, 0),
+		Vector3.new(-1, phi, 0),
+		Vector3.new(1, -phi, 0),
+		Vector3.new(-1, -phi, 0),
+		Vector3.new(phi, 0, 1),
+		Vector3.new(-phi, 0, 1),
+		Vector3.new(phi, 0, -1),
+		Vector3.new(-phi, 0, -1),
+	}
+
+	local verts: { Vector3 } = table.create(12)
+	for i, v in rawVerts do
+		verts[i] = v.Unit
+	end
+
+	local capOffset = r * 0.235
+	local capRadius = r * 0.78
+	for i, dir in verts do
+		local cap = Instance.new("Part")
+		cap.Name = "Pentagon_" .. tostring(i)
+		cap.Shape = Enum.PartType.Ball
+		cap.Size = Vector3.new(capRadius * 2, capRadius * 2, capRadius * 2)
+		cap.Color = Color3.fromRGB(24, 28, 34)
+		cap.Material = Enum.Material.Leather
+		cap.CanCollide = false
+		cap.CanQuery = false
+		cap.CanTouch = false
+		cap.CastShadow = false
+		cap.Massless = true
+		cap.CollisionGroup = "Ball"
+		cap.CFrame = ball.CFrame * CFrame.new(dir * capOffset)
+		cap.Parent = ball
+
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = ball
+		weld.Part1 = cap
+		weld.Parent = cap
+	end
+
+	local seamIndex = 0
+	for i = 1, 12 do
+		for j = i + 1, 12 do
+			if (verts[i] - verts[j]).Magnitude < 1.2 then
+				seamIndex += 1
+				local midDir = (verts[i] + verts[j]).Unit
+				local tangent = (verts[j] - verts[i]).Unit
+				local seamLen = r * 0.56
+				local seamPos = midDir * (r - 0.01)
+
+				local seam = Instance.new("Part")
+				seam.Name = "Seam_" .. tostring(seamIndex)
+				seam.Size = Vector3.new(0.055, 0.055, seamLen)
+				seam.Color = Color3.fromRGB(52, 58, 66)
+				seam.Material = Enum.Material.SmoothPlastic
+				seam.CanCollide = false
+				seam.CanQuery = false
+				seam.CanTouch = false
+				seam.CastShadow = false
+				seam.Massless = true
+				seam.CollisionGroup = "Ball"
+				seam.CFrame = ball.CFrame * CFrame.lookAt(seamPos, seamPos + tangent, midDir)
+				seam.Parent = ball
+
+				local weld = Instance.new("WeldConstraint")
+				weld.Part0 = ball
+				weld.Part1 = seam
+				weld.Parent = seam
+			end
+		end
+	end
 end
 
 local function createPracticeBall(parent: Instance): (Part, VectorForce, VectorForce)
@@ -152,6 +493,9 @@ local function createPracticeBall(parent: Instance): (Part, VectorForce, VectorF
 	ball:SetAttribute("PossessedByGK", false)
 	ball:SetAttribute("TrapKind", "")
 	ball:SetAttribute("TrapTime", 0)
+
+	ball.Parent = parent
+	build32PanelSurface(ball)
 
 	local centerAtt = Instance.new("Attachment")
 	centerAtt.Name = "CenterAttachment"
@@ -192,7 +536,6 @@ local function createPracticeBall(parent: Instance): (Part, VectorForce, VectorF
 	trail.Color = ColorSequence.new(Color3.fromRGB(88, 236, 168), Color3.fromRGB(246, 250, 255))
 	trail.Parent = ball
 
-	ball.Parent = parent
 	vf.Force = Vector3.new(0, ball.AssemblyMass * Workspace.Gravity * (1 - (Config.Ball.GravityScale or 0.08)), 0)
 	return ball, vf, af
 end
@@ -214,7 +557,7 @@ local function computePracticeAeroForce(pos: Vector3, vel: Vector3, spin: Vector
 	local goalHalfW = Config.Goal.Width * 0.5
 	local goalH = Config.Goal.Height
 	if math.abs(relZ) > (Config.Pitch.Length * 0.5) and math.abs(pos.X) <= (goalHalfW + 2.0) and pos.Y <= (goalH + 1.8) then
-		totalAccel += Vector3.new(-vel.X * 6.0, -math.max(vel.Y, 0) * 6.0, -vel.Z * 6.0)
+		totalAccel += Vector3.new(-vel.X * 6.5, -math.max(vel.Y, 0) * 6.5, -vel.Z * 6.5)
 	end
 
 	return totalAccel * mass
@@ -273,15 +616,17 @@ local function ensureArenaBuilt()
 	folder.Parent = Workspace
 	arenaFolder = folder
 
+	local ox, oz = ARENA_ORIGIN.X, ARENA_ORIGIN.Z
 	local halfW = Config.Pitch.Width * 0.5
 	local halfL = Config.Pitch.Length * 0.5
 	local lineW = Config.Pitch.LineWidth or 1.1
 	local yLine = 0.03
 
+	-- Wide open, peaceful fan-free grass training ground (no stands, no crowd!)
 	makeArenaPart({
 		Name = "PracticeApron",
-		Size = Vector3.new(Config.Pitch.Width + 90, 4, Config.Pitch.Length + 90),
-		CFrame = CFrame.new(ARENA_ORIGIN.X, -2.04, ARENA_ORIGIN.Z),
+		Size = Vector3.new(Config.Pitch.Width + 160, 4, Config.Pitch.Length + 160),
+		CFrame = CFrame.new(ox, -2.04, oz),
 		Color = Color3.fromRGB(54, 112, 50),
 		Material = Enum.Material.Grass,
 		CastShadow = false,
@@ -292,27 +637,90 @@ local function ensureArenaBuilt()
 	local stripeLen = Config.Pitch.Length / stripeCount
 	for i = 0, stripeCount - 1 do
 		local zOff = -halfL + (i + 0.5) * stripeLen
-		makeArenaPart({
+		local turf = makeArenaPart({
 			Name = "PracticeTurf_" .. tostring(i + 1),
 			Size = Vector3.new(Config.Pitch.Width + 12, 1.0, stripeLen),
-			CFrame = CFrame.new(ARENA_ORIGIN.X, -0.5, ARENA_ORIGIN.Z + zOff),
+			CFrame = CFrame.new(ox, -0.5, oz + zOff),
 			Color = if i % 2 == 0 then Color3.fromRGB(78, 148, 68) else Color3.fromRGB(64, 130, 56),
 			Material = Enum.Material.Grass,
 			CastShadow = false,
 			Parent = folder,
 		})
+		turf.CustomPhysicalProperties = PhysicalProperties.new(0.8, 0.50, 0.26, 1, 1)
 	end
 
-	local ox, oz = ARENA_ORIGIN.X, ARENA_ORIGIN.Z
-	makeArenaLine(folder, "TouchL", Vector3.new(ox - halfW, yLine, oz - halfL), Vector3.new(ox - halfW, yLine, oz + halfL), lineW)
-	makeArenaLine(folder, "TouchR", Vector3.new(ox + halfW, yLine, oz - halfL), Vector3.new(ox + halfW, yLine, oz + halfL), lineW)
-	makeArenaLine(folder, "GoalLineN", Vector3.new(ox - halfW, yLine, oz - halfL), Vector3.new(ox + halfW, yLine, oz - halfL), lineW)
-	makeArenaLine(folder, "GoalLineS", Vector3.new(ox - halfW, yLine, oz + halfL), Vector3.new(ox + halfW, yLine, oz + halfL), lineW)
-	makeArenaLine(folder, "Halfway", Vector3.new(ox - halfW, yLine, oz), Vector3.new(ox + halfW, yLine, oz), lineW)
+	-- Full crisp regulation pitch markings (boxes, center circle, spots, penalty/corner arcs)
+	local linesFolder = Instance.new("Folder")
+	linesFolder.Name = "PracticeMarkings"
+	linesFolder.Parent = folder
 
+	makeArenaLine(linesFolder, "TouchL", Vector3.new(ox - halfW, yLine, oz - halfL), Vector3.new(ox - halfW, yLine, oz + halfL), lineW)
+	makeArenaLine(linesFolder, "TouchR", Vector3.new(ox + halfW, yLine, oz - halfL), Vector3.new(ox + halfW, yLine, oz + halfL), lineW)
+	makeArenaLine(linesFolder, "GoalLineN", Vector3.new(ox - halfW, yLine, oz - halfL), Vector3.new(ox + halfW, yLine, oz - halfL), lineW)
+	makeArenaLine(linesFolder, "GoalLineS", Vector3.new(ox - halfW, yLine, oz + halfL), Vector3.new(ox + halfW, yLine, oz + halfL), lineW)
+	makeArenaLine(linesFolder, "Halfway", Vector3.new(ox - halfW, yLine, oz), Vector3.new(ox + halfW, yLine, oz), lineW)
+
+	local centerR = Config.Pitch.CenterCircleRadius or 34
+	makeArenaArc(linesFolder, "CenterCircle", Vector3.new(ox, yLine, oz), centerR, 0, math.pi * 2, 32, lineW)
+	makeArenaSpot(linesFolder, "CenterSpot", Vector3.new(ox, yLine, oz), 2.4)
+
+	local penHalfW = (Config.Pitch.PenaltyBoxWidth or 126) * 0.5
+	local penDepth = Config.Pitch.PenaltyBoxDepth or 56
+	local goalBoxHalfW = (Config.Pitch.GoalBoxWidth or 64) * 0.5
+	local goalBoxDepth = Config.Pitch.GoalBoxDepth or 22
+	local penSpotDist = Config.Pitch.PenaltySpotDistance or 38
+	local penArcR = Config.Pitch.PenaltyArcRadius or 28
+	local cornerR = Config.Pitch.CornerArcRadius or 7.0
+
+	for _, endSign in { -1, 1 } do
+		local goalLineZ = oz + endSign * halfL
+		local inward = -endSign
+		local penFrontZ = goalLineZ + inward * penDepth
+		local boxFrontZ = goalLineZ + inward * goalBoxDepth
+		local penSpotZ = goalLineZ + inward * penSpotDist
+
+		-- 18-yard penalty box
+		makeArenaLine(linesFolder, "PenBoxL", Vector3.new(ox - penHalfW, yLine, goalLineZ), Vector3.new(ox - penHalfW, yLine, penFrontZ), lineW)
+		makeArenaLine(linesFolder, "PenBoxR", Vector3.new(ox + penHalfW, yLine, goalLineZ), Vector3.new(ox + penHalfW, yLine, penFrontZ), lineW)
+		makeArenaLine(linesFolder, "PenBoxF", Vector3.new(ox - penHalfW, yLine, penFrontZ), Vector3.new(ox + penHalfW, yLine, penFrontZ), lineW)
+
+		-- 6-yard goal box
+		makeArenaLine(linesFolder, "GoalBoxL", Vector3.new(ox - goalBoxHalfW, yLine, goalLineZ), Vector3.new(ox - goalBoxHalfW, yLine, boxFrontZ), lineW)
+		makeArenaLine(linesFolder, "GoalBoxR", Vector3.new(ox + goalBoxHalfW, yLine, goalLineZ), Vector3.new(ox + goalBoxHalfW, yLine, boxFrontZ), lineW)
+		makeArenaLine(linesFolder, "GoalBoxF", Vector3.new(ox - goalBoxHalfW, yLine, boxFrontZ), Vector3.new(ox + goalBoxHalfW, yLine, boxFrontZ), lineW)
+
+		-- Penalty spot & penalty arc
+		makeArenaSpot(linesFolder, "PenaltySpot", Vector3.new(ox, yLine, penSpotZ), 1.8)
+		local dzArc = penDepth - penSpotDist
+		if penArcR > dzArc then
+			local halfSpan = math.acos(math.clamp(dzArc / penArcR, -1, 1))
+			local midAng = if inward > 0 then (math.pi * 0.5) else (-math.pi * 0.5)
+			makeArenaArc(linesFolder, "PenaltyArc", Vector3.new(ox, yLine, penSpotZ), penArcR, midAng - halfSpan, midAng + halfSpan, 14, lineW)
+		end
+
+		-- Corner arcs
+		for _, xSign in { -1, 1 } do
+			local cx = ox + xSign * halfW
+			local cz = goalLineZ
+			local startA: number
+			if xSign < 0 and endSign < 0 then
+				startA = 0
+			elseif xSign > 0 and endSign < 0 then
+				startA = math.pi * 0.5
+			elseif xSign > 0 and endSign > 0 then
+				startA = math.pi
+			else
+				startA = math.pi * 1.5
+			end
+			makeArenaArc(linesFolder, "CornerArc", Vector3.new(cx, yLine, cz), cornerR, startA, startA + math.pi * 0.5, 8, lineW)
+		end
+	end
+
+	-- Clean open-field goals at both ends (ZERO GKs!)
 	buildPracticeGoal(folder, "PracticeGoalNorth", Config.Goal.AwayGoalZ, -1)
 	buildPracticeGoal(folder, "PracticeGoalSouth", Config.Goal.HomeGoalZ, 1)
 
+	-- Low clean training pitch border boards + tall invisible rebound walls + Y = 92 invisible roof
 	local wallProps = PhysicalProperties.new(1.0, 0.25, 0.72, 1.0, 1.0)
 	local borderX = halfW + lineW * 0.5 + 0.7
 	local borderZ = halfL + lineW * 0.5 + 0.7
@@ -321,8 +729,31 @@ local function ensureArenaBuilt()
 	local wingInner = goalHalfW + 0.35
 	local wingSpan = borderX - wingInner
 	local wingCenter = (borderX + wingInner) * 0.5
+	local boardH = 2.6
+	local boardCol = Color3.fromRGB(34, 62, 54)
+	local railCol = Color3.fromRGB(236, 244, 240)
 
 	for _, s in { -1, 1 } do
+		makeArenaPart({
+			Name = "TrainingSideBoard",
+			Size = Vector3.new(0.8, boardH, borderZ * 2),
+			CFrame = CFrame.new(ox + s * borderX, boardH * 0.5, oz),
+			Color = boardCol,
+			CanCollide = false,
+			CanQuery = false,
+			Parent = folder,
+		})
+		makeArenaPart({
+			Name = "TrainingSideRail",
+			Size = Vector3.new(0.95, 0.26, borderZ * 2),
+			CFrame = CFrame.new(ox + s * borderX, boardH + 0.12, oz),
+			Color = railCol,
+			Material = Enum.Material.Metal,
+			CanCollide = false,
+			CanQuery = false,
+			Parent = folder,
+		})
+
 		local wx = makeArenaPart({
 			Name = "PracticeWallX",
 			Size = Vector3.new(1.4, ROOF_Y + 4, borderZ * 2 + 2),
@@ -336,6 +767,26 @@ local function ensureArenaBuilt()
 		wx.CustomPhysicalProperties = wallProps
 
 		for _, xSign in { -1, 1 } do
+			makeArenaPart({
+				Name = "TrainingEndBoard",
+				Size = Vector3.new(wingSpan, boardH, 0.8),
+				CFrame = CFrame.new(ox + xSign * wingCenter, boardH * 0.5, oz + s * borderZ),
+				Color = boardCol,
+				CanCollide = false,
+				CanQuery = false,
+				Parent = folder,
+			})
+			makeArenaPart({
+				Name = "TrainingEndRail",
+				Size = Vector3.new(wingSpan, 0.26, 0.95),
+				CFrame = CFrame.new(ox + xSign * wingCenter, boardH + 0.12, oz + s * borderZ),
+				Color = railCol,
+				Material = Enum.Material.Metal,
+				CanCollide = false,
+				CanQuery = false,
+				Parent = folder,
+			})
+
 			local ww = makeArenaPart({
 				Name = "PracticeGoalWingWall",
 				Size = Vector3.new(wingSpan + 0.6, ROOF_Y + 4, 1.4),
@@ -348,6 +799,7 @@ local function ensureArenaBuilt()
 			})
 			ww.CustomPhysicalProperties = wallProps
 		end
+
 		local overH = (ROOF_Y + 4) - (goalH + 0.5)
 		local ow = makeArenaPart({
 			Name = "PracticeOverCrossbarWall",
@@ -377,6 +829,398 @@ local function ensureArenaBuilt()
 	practiceBall, glideForce, aeroForce = createPracticeBall(folder)
 end
 
+-- =============================================================================
+-- PRACTICE DEFENDER MANAGEMENT (Toggleable chasing + tackling AI defender)
+-- =============================================================================
+local function getActivePracticePlayers(): { Player }
+	local list: { Player } = {}
+	for _, p in Players:GetPlayers() do
+		if p:GetAttribute("PracticeMode") == true and p:GetAttribute("InLobby") ~= true then
+			local c = p.Character
+			local r = if c then (c:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+			if r and math.abs(r.Position.Z - ARENA_ORIGIN.Z) < 260 then
+				table.insert(list, p)
+			end
+		end
+	end
+	return list
+end
+
+local function setDefenderAnim(def: DefenderState, animName: string, animDir: number?)
+	if not def.Model or not def.Model.Parent then
+		return
+	end
+	def.Model:SetAttribute("AnimState", animName)
+	def.Model:SetAttribute("AnimStartTime", Workspace:GetServerTimeNow())
+	def.Model:SetAttribute("AnimDir", animDir or 0)
+end
+
+local function emitDefenderVFX(def: DefenderState, emitterName: string, count: number)
+	if not def.Root or not def.Root.Parent then
+		return
+	end
+	local att = def.Root:FindFirstChild("FootVFXAttachment")
+	if att then
+		local pe = att:FindFirstChild(emitterName) :: ParticleEmitter?
+		if pe then
+			pe:Emit(count)
+		end
+	end
+end
+
+local function clearDefenderRagdoll(def: DefenderState)
+	if def.Model and def.Model.Parent and def.Model:GetAttribute("IsRagdolled") == true then
+		RagdollUtil.setRagdoll(def.Model, false)
+	end
+	if def.Root and def.Root.Parent then
+		def.Root.Anchored = true
+		def.Root.AssemblyLinearVelocity = Vector3.zero
+		def.Root.AssemblyAngularVelocity = Vector3.zero
+	end
+end
+
+local function getDefenderSpawnCF(): CFrame
+	local startPos = ARENA_ORIGIN + Vector3.new(0, STANDING_Y, -26)
+	local lookAt = ARENA_ORIGIN + Vector3.new(0, STANDING_Y, 24)
+	return CFrame.lookAt(startPos, lookAt)
+end
+
+local function destroyDefender()
+	if defender then
+		clearDefenderRagdoll(defender)
+		if defender.Model and defender.Model.Parent then
+			defender.Model:Destroy()
+		end
+		defender = nil
+	end
+end
+
+local function spawnDefender(): DefenderState
+	ensureArenaBuilt()
+	destroyDefender()
+
+	local loadout = CosmeticsConfig.cloneDefaultLoadout()
+	loadout.SkinColor = "skin_tan"
+	loadout.HairStyle = "hair_fade"
+	loadout.HairColor = "hcol_black"
+	loadout.BootColor = "bcol_black"
+	loadout.BootPattern = "bpat_stripes"
+	loadout.JerseyNumber = 4
+
+	local spawnCF = getDefenderSpawnCF()
+	local rig = CharacterBuilder.createRig("PracticeDefender", false, spawnCF, "DEFENDER", loadout, "Red")
+	rig:SetAttribute("TeamSide", "Red")
+	rig:SetAttribute("IsPracticeDefender", true)
+	rig.Parent = arenaFolder or Workspace
+
+	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart
+	root.Anchored = true
+
+	if practiceBall and practiceBall.Parent then
+		local nc = Instance.new("NoCollisionConstraint")
+		nc.Name = "NoPracticeBallCollision"
+		nc.Part0 = root
+		nc.Part1 = practiceBall
+		nc.Parent = root
+	end
+
+	local flatLook = ShotPhysics.flatUnit(spawnCF.LookVector)
+	local state: DefenderState = {
+		Model = rig,
+		Root = root,
+		Vel = Vector3.zero,
+		Facing = flatLook,
+		State = "Free",
+		StateEndTime = 0,
+		RagdollStartTime = 0,
+		RagdollMinEndTime = 0,
+		SlideDir = flatLook,
+		SlideHitTarget = false,
+		TackleReadyAt = os.clock() + 1.2,
+	}
+	setDefenderAnim(state, "Idle", 0)
+	defender = state
+	return state
+end
+
+local function resetDefenderPosition()
+	if not defenderEnabled then
+		destroyDefender()
+		return
+	end
+	if not defender or not defender.Model.Parent then
+		spawnDefender()
+		return
+	end
+	local def = defender :: DefenderState
+	clearDefenderRagdoll(def)
+	local cf = getDefenderSpawnCF()
+	def.Root.CFrame = cf
+	def.Vel = Vector3.zero
+	def.Facing = ShotPhysics.flatUnit(cf.LookVector)
+	def.State = "Free"
+	def.StateEndTime = 0
+	def.SlideHitTarget = false
+	def.TackleReadyAt = os.clock() + 1.4
+	def.Model:SetAttribute("MoveSpeed", 0)
+	def.Model:SetAttribute("IsSprinting", false)
+	setDefenderAnim(def, "Idle", 0)
+end
+
+local function launchDefenderRagdoll(def: DefenderState, launchDir: Vector3, now: number)
+	if def.State == "Ragdoll" then
+		return
+	end
+	local launchCfg = Config.Actions.Launch
+	local dir = ShotPhysics.flatUnit(launchDir)
+	local rightAxis = dir:Cross(Vector3.yAxis)
+	rightAxis = if rightAxis.Magnitude > 0.01 then rightAxis.Unit else Vector3.new(1, 0, 0)
+
+	def.State = "Ragdoll"
+	def.RagdollStartTime = now
+	def.RagdollMinEndTime = now + (launchCfg.TackleMinDuration or 1.15)
+	def.StateEndTime = now + (launchCfg.TackleDuration or 2.25)
+	def.Vel = Vector3.zero
+	def.Model:SetAttribute("MoveSpeed", 0)
+	def.Model:SetAttribute("IsSprinting", false)
+
+	local launchVel = dir * (launchCfg.TackleHorizontalSpeed or 52)
+		+ Vector3.new(0, launchCfg.TackleUpwardSpeed or 42, 0)
+	local yawSpin = (if math.random() < 0.5 then -1 else 1) * 10.5
+	local tumbleSpin = rightAxis * 13.5 + Vector3.new(0, yawSpin, 0)
+
+	def.Root.Anchored = false
+	pcall(function()
+		def.Root:SetNetworkOwner(nil)
+	end)
+	setDefenderAnim(def, "Launched", 0)
+	emitDefenderVFX(def, "DustPuff", 12)
+	RagdollUtil.setRagdoll(def.Model, true, launchVel, tumbleSpin)
+end
+
+local function clampPracticeXZ(x: number, z: number): (number, number)
+	local halfW = (Config.Pitch.Width * 0.5) - 2.2
+	local halfL = (Config.Pitch.Length * 0.5) - 2.2
+	return math.clamp(x, -halfW, halfW), ARENA_ORIGIN.Z + math.clamp(z - ARENA_ORIGIN.Z, -halfL, halfL)
+end
+
+local function stepPracticeDefender(dt: number, now: number, practicePlayers: { Player })
+	if not defenderEnabled or #practicePlayers == 0 then
+		if defender then
+			destroyDefender()
+		end
+		return
+	end
+
+	if not defender or not defender.Model.Parent then
+		spawnDefender()
+	end
+	local def = defender
+	if not def or not def.Model.Parent then
+		return
+	end
+
+	-- 1. Active physical ragdoll tumble & stand-up recovery
+	if def.State == "Ragdoll" then
+		local pastMin = now >= def.RagdollMinEndTime
+		local settled = pastMin
+			and (def.Root.Position.Y <= 4.3)
+			and (def.Root.AssemblyLinearVelocity.Magnitude < 3.8)
+		local fellOut = def.Root.Position.Y < -8
+
+		if settled or now >= def.StateEndTime or fellOut then
+			local rx, rz = clampPracticeXZ(def.Root.Position.X, def.Root.Position.Z)
+			clearDefenderRagdoll(def)
+			local recoverPos = Vector3.new(rx, STANDING_Y, rz)
+			def.Root.CFrame = CFrame.lookAt(recoverPos, recoverPos + def.Facing)
+			def.State = "StandUp"
+			def.StateEndTime = now + (Config.Actions.Launch.TackleStandUpDuration or 0.55)
+			setDefenderAnim(def, "StandUp", 0)
+			emitDefenderVFX(def, "DustPuff", 8)
+		end
+		return
+	end
+
+	-- Pick closest active practice player
+	local targetPlayer: Player? = nil
+	local targetRoot: BasePart? = nil
+	local targetDist = math.huge
+	local defPos = def.Root.Position
+
+	for _, p in practicePlayers do
+		local c = p.Character
+		local r = if c then (c:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+		if r then
+			local d = Vector3.new(r.Position.X - defPos.X, 0, r.Position.Z - defPos.Z).Magnitude
+			if d < targetDist then
+				targetDist = d
+				targetPlayer = p
+				targetRoot = r
+			end
+		end
+	end
+
+	-- 2. Slide tackle state (sweeps for player -> dispossess & full ragdoll launch!)
+	if def.State == "Slide" then
+		local slideCfg = Config.Actions.SlideTackle
+		local remain = math.max(0, def.StateEndTime - now)
+		local ratio = math.clamp(remain / math.max(slideCfg.SlideDuration, 0.1), 0.25, 1)
+		def.Vel = def.SlideDir * (30 * ratio)
+		def.Facing = def.SlideDir
+
+		if not def.SlideHitTarget and targetPlayer and targetRoot then
+			local tChar = targetPlayer.Character
+			local alreadyRag = tChar ~= nil and (tChar:GetAttribute("IsRagdolled") == true or tChar:GetAttribute("AnimState") == "Launched")
+			if not alreadyRag then
+				local diff = Vector3.new(targetRoot.Position.X - defPos.X, 0, targetRoot.Position.Z - defPos.Z)
+				if diff.Magnitude <= 6.8 and targetRoot.Position.Y <= 7.5 then
+					def.SlideHitTarget = true
+					local awayDir = if diff.Magnitude > 0.1 then diff.Unit else def.SlideDir
+					local launchDir = ShotPhysics.flatUnit(def.SlideDir * 0.72 + awayDir * 0.28)
+
+					if ballOwner == targetPlayer and practiceBall and practiceBall.Parent then
+						setPracticeOwner(nil)
+						local knockVel = (def.SlideDir + Vector3.new(0, 0.08, 0)).Unit * (slideCfg.DeflectPower or 20)
+						practiceBall.AssemblyLinearVelocity = knockVel
+						pickupLockUntil = now + 0.35
+					end
+
+					playerPickupLockUntil[targetPlayer] = now + 2.6
+					playerTackleGraceUntil[targetPlayer] = now + 3.4
+					if onLaunchPlayer then
+						onLaunchPlayer(targetPlayer, launchDir, "SlideTackle")
+					end
+				end
+			end
+		end
+
+		if now >= def.StateEndTime then
+			def.State = "SlideFall"
+			def.StateEndTime = now + (slideCfg.FallDuration or 0.30)
+			setDefenderAnim(def, "Fall", 0)
+			emitDefenderVFX(def, "DustPuff", 7)
+		end
+	elseif def.State == "SlideFall" then
+		def.Vel *= math.exp(-6 * dt)
+		if now >= def.StateEndTime then
+			def.State = "StandUp"
+			def.StateEndTime = now + (Config.Actions.SlideTackle.StandUpDuration or 0.42)
+			setDefenderAnim(def, "StandUp", 0)
+		end
+	elseif def.State == "Poke" then
+		def.Vel *= math.exp(-8 * dt)
+		if now >= def.StateEndTime then
+			def.State = "Free"
+			setDefenderAnim(def, "Idle", 0)
+		end
+	elseif def.State == "StandUp" then
+		def.Vel = Vector3.zero
+		if now >= def.StateEndTime then
+			def.State = "Free"
+			setDefenderAnim(def, "Idle", 0)
+		end
+	else
+		-- 3. Free chasing & tackling logic
+		if targetPlayer and targetRoot then
+			local tChar = targetPlayer.Character
+			local targetIsRagdolled = tChar ~= nil
+				and (tChar:GetAttribute("IsRagdolled") == true
+					or tChar:GetAttribute("AnimState") == "Launched"
+					or tChar:GetAttribute("AnimState") == "StandUp")
+
+			local tVel = targetRoot.AssemblyLinearVelocity
+			local leadTime = math.clamp(targetDist / 30, 0, 0.25)
+			local chaseX = targetRoot.Position.X + tVel.X * leadTime
+			local chaseZ = targetRoot.Position.Z + tVel.Z * leadTime
+			local toTarget = Vector3.new(chaseX - defPos.X, 0, chaseZ - defPos.Z)
+			local flatDir = if toTarget.Magnitude > 0.1 then toTarget.Unit else def.Facing
+
+			-- If target is currently ragdolled/recovering, hold off respectfully at ~12 studs
+			if targetIsRagdolled then
+				local holdVel = if targetDist < 10 then -flatDir * 6.5 else Vector3.zero
+				def.Vel = def.Vel:Lerp(holdVel, 1 - math.exp(-7 * dt))
+				def.Facing = ShotPhysics.flatUnit(def.Facing:Lerp(flatDir, 1 - math.exp(-10 * dt)))
+				def.Model:SetAttribute("IsSprinting", false)
+			else
+				local canTackle = (now >= def.TackleReadyAt)
+					and (now >= (playerTackleGraceUntil[targetPlayer] or 0))
+					and (targetRoot.Position.Y <= 7.0)
+
+				-- Trigger Slide Tackle (launches player!) or Standing Poke when within range
+				if canTackle and targetDist <= 11.5 then
+					local wantSlide = (targetDist >= 5.2) or (math.random() < 0.62)
+					if wantSlide then
+						def.State = "Slide"
+						def.StateEndTime = now + (Config.Actions.SlideTackle.SlideDuration or 0.46)
+						def.SlideDir = flatDir
+						def.Facing = flatDir
+						def.SlideHitTarget = false
+						def.TackleReadyAt = now + 3.2
+						setDefenderAnim(def, "SlideTackle", 0)
+						emitDefenderVFX(def, "GrassFlecks", 12)
+					elseif targetDist <= 6.2 then
+						def.State = "Poke"
+						def.StateEndTime = now + 0.45
+						def.Facing = flatDir
+						def.Vel = flatDir * 17
+						def.TackleReadyAt = now + 2.2
+						setDefenderAnim(def, "StandingTackle", 0)
+						emitDefenderVFX(def, "GrassFlecks", 8)
+
+						if ballOwner == targetPlayer and practiceBall and practiceBall.Parent then
+							setPracticeOwner(nil)
+							practiceBall.AssemblyLinearVelocity = (flatDir + Vector3.new(0, 0.05, 0)).Unit * 16
+							pickupLockUntil = now + 0.25
+							playerPickupLockUntil[targetPlayer] = now + 0.70
+						end
+					end
+				end
+
+				if def.State == "Free" then
+					local sprintSpd = 15.6
+					local pressSpd = 13.4
+					local desiredSpd = if targetDist > 12 then sprintSpd elseif targetDist > 3.6 then pressSpd else 0
+					local desiredVel = flatDir * desiredSpd
+					def.Vel = def.Vel:Lerp(desiredVel, 1 - math.exp(-8 * dt))
+					def.Facing = ShotPhysics.flatUnit(def.Facing:Lerp(flatDir, 1 - math.exp(-12 * dt)))
+					def.Model:SetAttribute("IsSprinting", targetDist > 12 and def.Vel.Magnitude > 13.0)
+				end
+			end
+		else
+			def.Vel *= math.exp(-8 * dt)
+			def.Model:SetAttribute("IsSprinting", false)
+		end
+	end
+
+	local nx, nz = clampPracticeXZ(defPos.X + def.Vel.X * dt, defPos.Z + def.Vel.Z * dt)
+	local finalPos = Vector3.new(nx, STANDING_Y, nz)
+	def.Root.CFrame = CFrame.lookAt(finalPos, finalPos + def.Facing)
+	def.Model:SetAttribute("MoveSpeed", def.Vel.Magnitude)
+end
+
+-- =============================================================================
+-- PUBLIC API
+-- =============================================================================
+function PracticeManager.setLaunchPlayerCallback(cb: (player: Player, impulseDir: Vector3, launchKind: string?) -> ())
+	onLaunchPlayer = cb
+end
+
+function PracticeManager.setDefenderEnabled(enabled: boolean)
+	defenderEnabled = enabled
+	Workspace:SetAttribute("PracticeDefenderEnabled", enabled)
+	if enabled then
+		if #getActivePracticePlayers() > 0 then
+			spawnDefender()
+		end
+	else
+		destroyDefender()
+	end
+end
+
+function PracticeManager.toggleDefender()
+	PracticeManager.setDefenderEnabled(not defenderEnabled)
+end
+
 function PracticeManager.getSpawnCF(): CFrame
 	ensureArenaBuilt()
 	local startPos = ARENA_ORIGIN + Vector3.new(0, STANDING_Y, 24)
@@ -389,6 +1233,9 @@ function PracticeManager.resetDrill(player: Player)
 	setPracticeOwner(nil)
 	ballSpin = Vector3.zero
 	pickupLockUntil = os.clock() + 0.15
+	playerPickupLockUntil[player] = 0
+	playerTackleGraceUntil[player] = os.clock() + 1.2
+	activePracticeSlides[player] = nil
 	lastFlicker = nil
 
 	if practiceBall and practiceBall.Parent then
@@ -404,6 +1251,9 @@ function PracticeManager.resetDrill(player: Player)
 	local char = player.Character
 	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
 	if char and root then
+		if char:GetAttribute("IsRagdolled") == true then
+			RagdollUtil.setRagdoll(char, false)
+		end
 		local cf = PracticeManager.getSpawnCF()
 		char:PivotTo(cf)
 		root.AssemblyLinearVelocity = Vector3.zero
@@ -413,6 +1263,10 @@ function PracticeManager.resetDrill(player: Player)
 		char:SetAttribute("MoveSpeed", 0)
 		char:SetAttribute("IsSprinting", false)
 		char:SetAttribute("ChargeAlpha", 0)
+	end
+
+	if defenderEnabled then
+		resetDefenderPosition()
 	end
 end
 
@@ -448,8 +1302,14 @@ end
 
 function PracticeManager.exitPlayer(player: Player)
 	player:SetAttribute("PracticeMode", false)
+	playerPickupLockUntil[player] = nil
+	playerTackleGraceUntil[player] = nil
+	activePracticeSlides[player] = nil
 	if ballOwner == player then
 		setPracticeOwner(nil)
+	end
+	if #getActivePracticePlayers() == 0 then
+		destroyDefender()
 	end
 end
 
@@ -467,8 +1327,15 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 		return
 	end
 
+	-- Block practice gameplay actions while player is ragdolled
+	if char and (char:GetAttribute("IsRagdolled") == true or char:GetAttribute("AnimState") == "Launched") then
+		return
+	end
+
+	local now = os.clock()
+
 	if actionName == "ClaimBall" then
-		if ballOwner ~= nil or os.clock() < pickupLockUntil then
+		if ballOwner ~= nil or now < pickupLockUntil or now < (playerPickupLockUntil[player] or 0) then
 			return
 		end
 		local pos = ball.Position
@@ -511,7 +1378,6 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 			then data.launchOrigin
 			else ShotPhysics.computeLaunchOrigin(root.Position, aimDir)
 
-		-- Latency-compensate practice kicks so published server handoff is 100% seamless
 		if isOwner and pressTime then
 			local netLag = math.clamp(Workspace:GetServerTimeNow() - pressTime, 0, 0.20)
 			local leadDt = netLag + 0.025
@@ -530,7 +1396,7 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 		end
 
 		setPracticeOwner(nil)
-		pickupLockUntil = os.clock() + 0.34
+		pickupLockUntil = now + 0.34
 		ball.CFrame = CFrame.new(origin) * ball.CFrame.Rotation
 		ball.AssemblyLinearVelocity = vel
 		ballSpin = spin
@@ -561,10 +1427,10 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 		end
 
 		setPracticeOwner(nil)
-		pickupLockUntil = os.clock() + 0.35
+		pickupLockUntil = now + 0.35
 		lastFlicker = player
-		flickStartedAt = os.clock() - netLag
-		flickLockUntil = os.clock() + 2.0
+		flickStartedAt = now - netLag
+		flickLockUntil = now + 2.0
 		ball.CFrame = CFrame.new(origin) * ball.CFrame.Rotation
 		ball.AssemblyLinearVelocity = vel
 		ballSpin = spin
@@ -572,26 +1438,78 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 		if aeroForce then
 			aeroForce.Force = computePracticeAeroForce(origin, vel, spin, false, ball.AssemblyMass)
 		end
+	elseif actionName == "StandingTackle" then
+		local cfg = Config.Actions.StandingTackle
+		local flatDir = ShotPhysics.flatUnit(aimDir)
+		if ballOwner ~= player and (ball.Position - root.Position).Magnitude <= (cfg.Range + 1.5) and ball.Position.Y <= 4.6 then
+			setPracticeOwner(nil)
+			ball.AssemblyLinearVelocity = (flatDir + Vector3.new(0, cfg.Lift, 0)).Unit * cfg.PokePower
+			pickupLockUntil = now + 0.25
+		end
+	elseif actionName == "SlideTackle" then
+		activePracticeSlides[player] = {
+			endTime = now + (Config.Actions.SlideTackle.SlideDuration or 0.46),
+			dir = ShotPhysics.flatUnit(aimDir),
+			hitBall = false,
+			hitDefender = false,
+		}
 	end
 end
 
 RunService.Heartbeat:Connect(function(dt: number)
+	local clampedDt = math.min(dt, 0.05)
+	local now = os.clock()
+	local practicePlayers = getActivePracticePlayers()
+
+	-- 1. Step Practice Defender (if enabled & player is on Practice Field)
+	stepPracticeDefender(clampedDt, now, practicePlayers)
+
+	-- 2. Step active player slide tackles in Practice Mode (can ragdoll-launch Practice Defender!)
+	local slideHitRange = Config.Actions.SlideTackle.PlayerHitRange or 7.8
+	for player, slide in activePracticeSlides do
+		if now >= slide.endTime or not player.Parent or player:GetAttribute("PracticeMode") ~= true then
+			activePracticeSlides[player] = nil
+		else
+			local char = player.Character
+			local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+			if root then
+				if not slide.hitBall and practiceBall and practiceBall.Parent and ballOwner ~= player then
+					if (practiceBall.Position - root.Position).Magnitude <= (Config.Actions.SlideTackle.Range + 1.5) and practiceBall.Position.Y <= 4.6 then
+						slide.hitBall = true
+						setPracticeOwner(nil)
+						practiceBall.AssemblyLinearVelocity = (slide.dir + Vector3.new(0, Config.Actions.SlideTackle.Lift, 0)).Unit * Config.Actions.SlideTackle.DeflectPower
+						pickupLockUntil = now + 0.25
+					end
+				end
+
+				if not slide.hitDefender and defender and defender.Model.Parent and defender.State ~= "Ragdoll" then
+					local diff = Vector3.new(defender.Root.Position.X - root.Position.X, 0, defender.Root.Position.Z - root.Position.Z)
+					if diff.Magnitude <= slideHitRange then
+						slide.hitDefender = true
+						local awayDir = if diff.Magnitude > 0.1 then diff.Unit else slide.dir
+						local launchDir = ShotPhysics.flatUnit(slide.dir * 0.72 + awayDir * 0.28)
+						launchDefenderRagdoll(defender, launchDir, now)
+					end
+				end
+			end
+		end
+	end
+
+	-- 3. Practice Football continuous VectorForce aero/curve & bounds
 	local ball = practiceBall
 	if not ball or not ball.Parent then
 		return
 	end
 
-	local clampedDt = math.min(dt, 0.05)
-	local now = os.clock()
-
 	if ballOwner ~= nil then
-		if not ballOwner.Parent or ballOwner:GetAttribute("PracticeMode") ~= true then
+		local oChar = ballOwner.Character
+		local oRag = oChar ~= nil and (oChar:GetAttribute("IsRagdolled") == true or oChar:GetAttribute("AnimState") == "Launched")
+		if not ballOwner.Parent or ballOwner:GetAttribute("PracticeMode") ~= true or oRag then
 			setPracticeOwner(nil)
 		end
 		return
 	end
 
-	-- Continuous VectorForce aerodynamics + Magnus curve (no 60Hz velocity-overwrite stutter!)
 	local pos = ball.Position
 	local vel = ball.AssemblyLinearVelocity
 	local isGrounded = (pos.Y <= (BALL_RADIUS + 0.16)) and (math.abs(vel.Y) < 2.2)
@@ -655,13 +1573,17 @@ RunService.Heartbeat:Connect(function(dt: number)
 		return
 	end
 
-	for _, p in Players:GetPlayers() do
-		if p:GetAttribute("PracticeMode") ~= true or p:GetAttribute("InLobby") == true then
+	for _, p in practicePlayers do
+		if now < (playerPickupLockUntil[p] or 0) then
 			continue
 		end
 		local c = p.Character
 		local r = if c then (c:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-		if not r or math.abs(r.Position.Z - ARENA_ORIGIN.Z) > 260 then
+		if not c or not r then
+			continue
+		end
+		local animState = (c:GetAttribute("AnimState") :: string?) or "Idle"
+		if c:GetAttribute("IsRagdolled") == true or animState == "Launched" or animState == "StandUp" or animState == "SlideTackle" then
 			continue
 		end
 		if p == lastFlicker and now < flickLockUntil then

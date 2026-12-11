@@ -2,7 +2,8 @@
 -- Client 2D HUD, Hovering Vertical Player Meters & Controls Guide:
 -- - Crisp, razor-sharp FIFA/Broadcast-style Scoreboard & Time Card
 --   (RED [score] - [score] BLUE | 1ST/2ND + smooth 60 FPS accelerated 90-min clock)
--- - Dedicated top-center PRACTICE ARENA • [T] RESET badge in Practice Mode
+-- - Dedicated top-center PRACTICE FIELD • [T] RESET badge + top-right
+--   "+ DEFENDER: OFF/ON" toggle button in Practice Mode
 -- - Compact top-right "EXIT TO LOBBY" button during active match & practice play
 -- - Compact right-side Live Player Rating + Goals & Assists card with live
 --   GREEN / RED color wave sweep + floating delta popup whenever rating updates
@@ -485,7 +486,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	timerText.ZIndex = 7
 	timerText.Parent = timeCard
 
-	-- 1B. Crisp Practice Arena Banner (replaces Scoreboard when in Practice Mode)
+	-- 1B. Crisp Practice Field Banner (replaces Scoreboard when in Practice Mode)
 	local practiceBanner = Instance.new("Frame")
 	practiceBanner.Name = "PracticeBanner"
 	practiceBanner.AnchorPoint = Vector2.new(0.5, 0)
@@ -512,15 +513,42 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	practiceText.Size = UDim2.fromScale(1, 1)
 	practiceText.BackgroundTransparency = 1
 	practiceText.Font = Enum.Font.GothamBlack
-	practiceText.Text = "PRACTICE ARENA  •  PRESS [T] TO RESET"
+	practiceText.Text = "PRACTICE FIELD  •  PRESS [T] TO RESET"
 	practiceText.TextColor3 = Color3.fromRGB(236, 255, 244)
 	practiceText.TextSize = 13
 	practiceText.ZIndex = 7
 	practiceText.Parent = practiceBanner
 
 	-- =========================================================================
-	-- 2. TOP-RIGHT EXIT TO LOBBY BUTTON
+	-- 2. TOP-RIGHT PRACTICE DEFENDER TOGGLE + EXIT TO LOBBY BUTTONS
 	-- =========================================================================
+	local defenderBtn = Instance.new("TextButton")
+	defenderBtn.Name = "TogglePracticeDefenderButton"
+	defenderBtn.Size = UDim2.new(0, 148, 0, 38)
+	defenderBtn.Position = UDim2.new(1, -318, 0, 16)
+	defenderBtn.BackgroundColor3 = Color3.fromRGB(34, 28, 66)
+	defenderBtn.BorderSizePixel = 0
+	defenderBtn.AutoButtonColor = true
+	defenderBtn.Font = Enum.Font.GothamBlack
+	defenderBtn.Text = "+ DEFENDER: OFF"
+	defenderBtn.TextColor3 = Color3.fromRGB(220, 228, 248)
+	defenderBtn.TextSize = 12
+	defenderBtn.Visible = false
+	defenderBtn.ZIndex = 5
+	defenderBtn.Parent = gui
+	UIStyle.addCorner(defenderBtn, 11)
+	local defenderBtnStroke = UIStyle.addBorder(defenderBtn, P.Purple, 2.0)
+	UIStyle.addSlopShadow(defenderBtn, 11, 3)
+	UIStyle.addTextOutline(defenderBtn, P.InkDark, 1.4)
+
+	defenderBtn.MouseButton1Click:Connect(function()
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local lobbyAction = if remotes then remotes:FindFirstChild("LobbyAction") else nil
+		if lobbyAction and lobbyAction:IsA("RemoteEvent") then
+			lobbyAction:FireServer("TogglePracticeDefender")
+		end
+	end)
+
 	local exitBtn = Instance.new("TextButton")
 	exitBtn.Name = "ExitToLobbyButton"
 	exitBtn.Size = UDim2.new(0, 146, 0, 38)
@@ -1045,6 +1073,9 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.TimerText = timerText
 	self.TimeAccentBar = timeAccentBar
 	self.LiveDot = liveDot
+	self.DefenderButton = defenderBtn
+	self.DefenderButtonStroke = defenderBtnStroke
+	self.LastDefenderEnabled = nil :: boolean?
 	self.ExitButton = exitBtn
 	self.RatingCard = ratingCard
 	self.RatingCardStroke = ratingCardStroke
@@ -1143,6 +1174,25 @@ function HUDController:_shouldHideMatchHUD(): boolean
 		return false
 	end
 	return workspace:GetAttribute("ReplayPlaying") == true or workspace:GetAttribute("MatchFrozen") == true
+end
+
+function HUDController:_syncDefenderButtonStyle()
+	local enabled = Workspace:GetAttribute("PracticeDefenderEnabled") == true
+	if enabled == self.LastDefenderEnabled then
+		return
+	end
+	self.LastDefenderEnabled = enabled
+	if enabled then
+		self.DefenderButton.Text = "✓ DEFENDER: ON"
+		self.DefenderButton.BackgroundColor3 = Color3.fromRGB(28, 132, 82)
+		self.DefenderButton.TextColor3 = Color3.fromRGB(246, 255, 248)
+		self.DefenderButtonStroke.Color = P.Lime
+	else
+		self.DefenderButton.Text = "+ DEFENDER: OFF"
+		self.DefenderButton.BackgroundColor3 = Color3.fromRGB(34, 28, 66)
+		self.DefenderButton.TextColor3 = Color3.fromRGB(220, 228, 248)
+		self.DefenderButtonStroke.Color = P.Purple
+	end
 end
 
 function HUDController:_triggerRatingWave(delta: number, reason: string, now: number)
@@ -1495,6 +1545,7 @@ function HUDController:_syncVisibility()
 
 	self.ScoreFrame.Visible = (not hideHUD) and (not isPractice)
 	self.PracticeBanner.Visible = isPractice and (not hideHUD)
+	self.DefenderButton.Visible = isPractice and (not hideHUD)
 	self.ExitButton.Visible = not hideHUD
 	self.RatingCard.Visible = (not hideHUD) and (not isPractice)
 	self.MeterCluster.Visible = not hideHUD
@@ -1522,6 +1573,7 @@ function HUDController:_syncVisibility()
 		self:_syncLiveRatingCard(os.clock())
 	else
 		self.RatingDeltaToast.Visible = false
+		self:_syncDefenderButtonStyle()
 	end
 end
 

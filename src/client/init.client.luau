@@ -11,11 +11,11 @@
 -- - Resolves solid kinematic collision against the lobby CenterInfoTable so
 --   players glide smoothly around it and cannot walk through it (Lobby Polish Task 6)
 -- - Provides balanced matte indoor lighting in the lobby (preventing player glow)
---   and restores full stadium daylight on the pitch
+--   and restores full stadium daylight on the pitch & practice field
 -- - Toggles Legendary Boot Trails/Particles cleanly while sprinting (and previews
 --   Legendary boot particles in the Locker Room Boots tab & on Legendary Showpieces)
--- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote)
---   and BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
+-- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote),
+--   BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth), and the Practice Defender.
 
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
@@ -101,9 +101,6 @@ local playerController = PlayerController.new({
 local _ = matchSummaryController
 
 -- Task 6: Kinematic solid collision against the circular CenterInfoTable in the lobby.
--- PlayerController moves HumanoidRootPart via direct CFrame writes (which bypass
--- Roblox physics collisions), so resolving the circular table radius right after
--- PlayerController:update() keeps the table 100% solid and lets players slide smoothly around it.
 local CENTER_TABLE_RADIUS = 7.4
 local PLAYER_BODY_CLEARANCE = 1.45
 local CENTER_TABLE_SOLID_DIST = CENTER_TABLE_RADIUS + PLAYER_BODY_CLEARANCE
@@ -160,8 +157,6 @@ local function resolveLobbyCenterTableCollision()
 	end
 end
 
--- Balanced matte indoor lighting inside the dressing room (softened so the player
--- reads naturally without glowing), restoring full stadium daylight on the pitch.
 local lastLightingLobbyMode: boolean? = nil
 local function syncEnvironmentLighting()
 	local char = localPlayer.Character
@@ -212,8 +207,6 @@ local function applyBootVFXState(rig: Model, showTrail: boolean, showParticles: 
 	end
 end
 
--- Enables Legendary boot trails & turf spark particles while moving fast / sprinting,
--- plus previews particles in the Locker Room Boots tab and on Showpiece mannequins.
 local function syncLegendaryBootVFX()
 	for _, player in Players:GetPlayers() do
 		local char = player.Character
@@ -314,6 +307,15 @@ local function syncTrackedRigs()
 		local npc = Workspace:FindFirstChild(npcName)
 		if npc and npc:IsA("Model") then
 			ensureAnimator(npc)
+		end
+	end
+
+	-- Track the toggleable Practice Defender inside Workspace.PracticeArena
+	local practiceArena = Workspace:FindFirstChild("PracticeArena")
+	if practiceArena then
+		local practiceDefender = practiceArena:FindFirstChild("PracticeDefender")
+		if practiceDefender and practiceDefender:IsA("Model") then
+			ensureAnimator(practiceDefender)
 		end
 	end
 end

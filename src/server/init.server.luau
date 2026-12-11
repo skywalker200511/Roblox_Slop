@@ -1,7 +1,8 @@
 --!strict
 -- Server entry point:
 -- 1. Builds the football stadium + grey-textured circular domed dressing room lobby
---    + dedicated empty Practice Field (no fans, no GKs, [T] drill reset)
+--    + dedicated fan-free open Practice Field (no stands/crowd/GKs, [T] drill reset,
+--    toggleable chasing & tackling Practice Defender)
 -- 2. Spawns TWO Goalkeepers (GoalkeeperNorth at -Z, GoalkeeperSouth at +Z),
 --    each synced to its defending team and launching catches to the farthest
 --    teammate strictly capped at the halfway line (Z = 0)
@@ -332,6 +333,8 @@ local function triggerPlayerLaunch(player: Player, impulseDir: Vector3, launchKi
 	LaunchPlayerRemote:FireClient(player, impulseDir, launchKind)
 end
 
+PracticeManager.setLaunchPlayerCallback(triggerPlayerLaunch)
+
 ballController = BallController.new(noOpFeedback, function(player: Player, impulseDir: Vector3)
 	triggerPlayerLaunch(player, impulseDir, "BallImpact")
 end, function(player: Player)
@@ -661,6 +664,14 @@ LobbyActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any
 		enterPracticeMode(player)
 	elseif actionName == "ExitToLobby" then
 		exitMatchToLobby(player)
+	elseif actionName == "TogglePracticeDefender" then
+		if isPlayerInPractice(player) then
+			PracticeManager.toggleDefender()
+		end
+	elseif actionName == "SetPracticeDefender" and typeof(payload) == "boolean" then
+		if isPlayerInPractice(player) then
+			PracticeManager.setDefenderEnabled(payload)
+		end
 	end
 end)
 
