@@ -6,8 +6,9 @@
 -- possessed shots & flick-ups, pressTime latency compensation on loose-ball
 -- shots/volleys/bicycle kicks, Chest & Knee cushion drops, Q/E curve toggles,
 -- LMB+RMB Power Shot (20s reuse cooldown), loose-ball shot/volley pre-loading
--- with W ball-homing, off-ball tackles (5s Slide Tackle with full ragdoll launch,
--- 2.5s Standing Poke), full Practice Mode support ([T] reset & ragdolls), and clean freezes.
+-- with W ball-homing, remapped controls (X = Ball Roll, C = Elastico, Space =
+-- Flick-Up on-ball / Slide Tackle off-ball / Jump in Lobby, LMB off-ball = Poke,
+-- F off-ball = Jump), full Practice Mode support ([T] reset & ragdolls), and clean freezes.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -197,6 +198,7 @@ function PlayerController.new(remotes: {
 	self.PowerShotReadyAt = 0
 	self.StandingTackleReadyAt = 0
 	self.SlideTackleReadyAt = 0
+	self.SkillReadyAt = 0
 	self.SlideDir = Vector3.new(0, 0, -1)
 	self.LaunchStartTime = 0
 	self.LaunchMinEndTime = 0
@@ -294,6 +296,7 @@ function PlayerController:resetAbilityCooldowns()
 	self.PowerShotReadyAt = 0
 	self.StandingTackleReadyAt = 0
 	self.SlideTackleReadyAt = 0
+	self.SkillReadyAt = 0
 end
 
 function PlayerController:setCharacter(character: Model?)
@@ -715,7 +718,7 @@ function PlayerController:_triggerStandingTackle(now: number)
 	if not self.Root or self:_isInLobby() or self:_isPitchFrozen() then
 		return
 	end
-	if now < self.StandingTackleReadyAt then
+	if now < self.ActionCooldownUntil or now < self.StandingTackleReadyAt then
 		return
 	end
 	local cfg = Config.Actions.StandingTackle
@@ -738,6 +741,45 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self:_setAnim("StandingTackle", 0)
 	self:_emitFootVFX("GrassFlecks", 8)
 	self.Remotes.Action:FireServer("StandingTackle", { aimDir = tackleDir })
+end
+
+function PlayerController:_triggerSlideTackle(now: number)
+	if not self.Root or self:_isInLobby() or self:_isPitchFrozen() then
+		return
+	end
+	if now < self.ActionCooldownUntil or now < self.SlideTackleReadyAt then
+		return
+	end
+	local onGround = (self.JumpHeightOffset <= 0.15) and (math.abs(self.VerticalVel) < 1.0)
+	if not onGround then
+		return
+	end
+	local cfg = Config.Actions.SlideTackle
+	local moveDir = self:_getMoveInput()
+	local slideDir = if moveDir.Magnitude > 0.1 then moveDir else self.CameraController:getPlanarForward()
+	self.FacingDir = slideDir
+	self.SlideDir = slideDir
+	self.IsChargingShot = false
+	self.IsPreloadingLoose = false
+	self.PendingFirstTimeShot = nil
+	self.IsPowerShot = false
+	self.ActiveJumpAnim = nil
+	self.FreeAnimName = nil
+	self.FreeAnimEndTime = 0
+	self:_hideTracer()
+	self.State = "Slide"
+	self.StateEndTime = now + cfg.SlideDuration
+	self.SlideTackleReadyAt = now + (cfg.Cooldown or 5.0)
+	self.LastSlideFleckTime = now
+	self:_setAnim("SlideTackle", 0)
+	self:_emitFootVFX("GrassFlecks", 14)
+	self.Remotes.Action:FireServer("SlideTackle", { aimDir = slideDir })
+end
+
+-- Skill move entry point wired to X (BallRoll) and C (Elastico); full motion &
+-- procedural animations are implemented in Part 3.
+function PlayerController:_trySkillMove(_skillName: string, _now: number, _ball: BasePart?)
+	-- Wired in Part 2; implemented in Part 3
 end
 
 function PlayerController:_applyLocalKickPrediction(ball: BasePart, launchOrigin: Vector3, vel: Vector3, spin: Vector3)
@@ -1126,6 +1168,7 @@ function PlayerController:_bindInputs()
 			return
 		end
 
+		-- Off-Ball Jump on F (also jumps cleanly in Lobby)
 		if InputConfig.matchesInput("Jump", input) then
 			if self.Root and self.Humanoid and self.State == "Free" and not self:_isShowpieceOpen() then
 				local now = os.clock()
@@ -1133,10 +1176,30 @@ function PlayerController:_bindInputs()
 					self:_tryJump(now)
 				else
 					local ball = self:_getActiveBall()
-					if self:_hasPossession(ball) then
-						self:_tryFlickUp(now, ball)
-					else
+					if not self:_hasPossession(ball) then
 						self:_tryJump(now)
+					end
+				end
+			end
+			return
+		end
+
+		-- Space: Jump in Lobby | Flick-Up when on-ball | Slide Tackle when off-ball
+		if InputConfig.matchesInput("FlickUp", input) or InputConfig.matchesInput("SlideTackle", input) then
+			if self.Root and self.Humanoid and self.State == "Free" and not self:_isShowpieceOpen() then
+				local now = os.clock()
+				if self:_isInLobby() then
+					self:_tryJump(now)
+				else
+					local ball = self:_getActiveBall()
+					if self:_hasPossession(ball) then
+						if InputConfig.matchesInput("FlickUp", input) then
+							self:_tryFlickUp(now, ball)
+						end
+					else
+						if InputConfig.matchesInput("SlideTackle", input) then
+							self:_triggerSlideTackle(now)
+						end
 					end
 				end
 			end
@@ -1177,6 +1240,20 @@ function PlayerController:_bindInputs()
 		local ball = self:_getActiveBall()
 		local hasBall = self:_hasPossession(ball)
 
+		-- Skill Moves (On-Ball): X = Ball Roll, C = Elastico
+		if InputConfig.matchesInput("SkillBallRoll", input) then
+			if hasBall then
+				self:_trySkillMove("BallRoll", now, ball)
+			end
+			return
+		elseif InputConfig.matchesInput("SkillElastico", input) then
+			if hasBall then
+				self:_trySkillMove("Elastico", now, ball)
+			end
+			return
+		end
+
+		-- Left Click: Shoot / Charge on-ball, or Poke / Standing Tackle off-ball
 		if InputConfig.matchesInput("NormalShot", input) then
 			self.LmbDown = true
 			if now < self.ActionCooldownUntil then
@@ -1209,38 +1286,12 @@ function PlayerController:_bindInputs()
 			return
 		end
 
+		-- Gamepad fallback for Standing Poke (off-ball only)
 		if InputConfig.matchesInput("StandingTackle", input) then
-			if hasBall or now < self.ActionCooldownUntil or now < self.StandingTackleReadyAt then
+			if hasBall then
 				return
 			end
 			self:_triggerStandingTackle(now)
-			return
-		end
-
-		if InputConfig.matchesInput("SlideTackle", input) then
-			if hasBall or now < self.ActionCooldownUntil or now < self.SlideTackleReadyAt then
-				return
-			end
-			local cfg = Config.Actions.SlideTackle
-			local moveDir = self:_getMoveInput()
-			local slideDir = if moveDir.Magnitude > 0.1 then moveDir else self.CameraController:getPlanarForward()
-			self.FacingDir = slideDir
-			self.SlideDir = slideDir
-			self.IsChargingShot = false
-			self.IsPreloadingLoose = false
-			self.PendingFirstTimeShot = nil
-			self.IsPowerShot = false
-			self.ActiveJumpAnim = nil
-			self.FreeAnimName = nil
-			self.FreeAnimEndTime = 0
-			self:_hideTracer()
-			self.State = "Slide"
-			self.StateEndTime = now + cfg.SlideDuration
-			self.SlideTackleReadyAt = now + (cfg.Cooldown or 5.0)
-			self.LastSlideFleckTime = now
-			self:_setAnim("SlideTackle", 0)
-			self:_emitFootVFX("GrassFlecks", 14)
-			self.Remotes.Action:FireServer("SlideTackle", { aimDir = slideDir })
 			return
 		end
 	end)
@@ -1592,8 +1643,6 @@ function PlayerController:update(dt: number)
 			self:_setAnim("StandUp", 0)
 		end
 	elseif self.State == "Launched" then
-		-- True physics ragdoll with total loss of control: keep Humanoid in PlatformStand
-		-- and NEVER overwrite root.CFrame while tumbling!
 		if not hum.PlatformStand then
 			hum.PlatformStand = true
 		end

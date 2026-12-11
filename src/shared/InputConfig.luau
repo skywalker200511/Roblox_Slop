@@ -1,6 +1,11 @@
 --!strict
 -- Centralized action-based input bindings.
--- Includes DisplayOrder & Bindings metadata required by HUDController's Control Guide.
+-- Includes DisplayOrder & Bindings metadata required by HUDController's Control Guide:
+-- - X (On-Ball): Ball Roll skill move
+-- - C (On-Ball): Elastico skill move
+-- - Space (On-Ball): Flick Up | Space (Off-Ball): Slide Tackle | Space (Lobby): Jump
+-- - LMB (On-Ball): Shoot / Power Shot | LMB (Off-Ball): Poke / Standing Tackle
+-- - F (Off-Ball): Jump
 
 export type ActionBinding = {
 	Action: string,
@@ -36,9 +41,9 @@ InputConfig.Bindings = {
 	Jump = {
 		Action = "Jump",
 		Category = "Movement",
-		DisplayKey = "Space",
-		Description = "Flick Up (Ball) / Jump",
-		KeyCodes = { Enum.KeyCode.Space },
+		DisplayKey = "F",
+		Description = "Jump (Off-Ball)",
+		KeyCodes = { Enum.KeyCode.F },
 		UserInputTypes = {},
 		GamepadCodes = { Enum.KeyCode.ButtonA },
 	},
@@ -78,21 +83,48 @@ InputConfig.Bindings = {
 		UserInputTypes = {},
 		GamepadCodes = { Enum.KeyCode.ButtonR1 },
 	},
+	FlickUp = {
+		Action = "FlickUp",
+		Category = "Skills",
+		DisplayKey = "Space (Ball)",
+		Description = "Flick Up",
+		KeyCodes = { Enum.KeyCode.Space },
+		UserInputTypes = {},
+		GamepadCodes = { Enum.KeyCode.ButtonY },
+	},
+	SkillBallRoll = {
+		Action = "SkillBallRoll",
+		Category = "Skills",
+		DisplayKey = "X",
+		Description = "Ball Roll (On-Ball)",
+		KeyCodes = { Enum.KeyCode.X },
+		UserInputTypes = {},
+		GamepadCodes = {},
+	},
+	SkillElastico = {
+		Action = "SkillElastico",
+		Category = "Skills",
+		DisplayKey = "C",
+		Description = "Elastico (On-Ball)",
+		KeyCodes = { Enum.KeyCode.C },
+		UserInputTypes = {},
+		GamepadCodes = {},
+	},
 	StandingTackle = {
 		Action = "StandingTackle",
 		Category = "Tackles",
 		DisplayKey = "LMB (Off-Ball)",
-		Description = "Poke / Standing Tackle",
-		KeyCodes = { Enum.KeyCode.F },
+		Description = "Poke Tackle",
+		KeyCodes = {},
 		UserInputTypes = {},
 		GamepadCodes = { Enum.KeyCode.ButtonX },
 	},
 	SlideTackle = {
 		Action = "SlideTackle",
 		Category = "Tackles",
-		DisplayKey = "C",
-		Description = "Slide Tackle (Off-Ball)",
-		KeyCodes = { Enum.KeyCode.C },
+		DisplayKey = "Space (Off-Ball)",
+		Description = "Slide Tackle",
+		KeyCodes = { Enum.KeyCode.Space },
 		UserInputTypes = {},
 		GamepadCodes = { Enum.KeyCode.ButtonL2 },
 	},
@@ -142,6 +174,9 @@ InputConfig.DisplayOrder = {
 	"PowerShotMod",
 	"CurveLeftToggle",
 	"CurveRightToggle",
+	"FlickUp",
+	"SkillBallRoll",
+	"SkillElastico",
 	"StandingTackle",
 	"SlideTackle",
 	"ToggleCamera",

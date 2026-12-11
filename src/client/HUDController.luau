@@ -982,10 +982,11 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	-- =========================================================================
 	-- 5. COLLAPSIBLE CONTROLS GUIDE
 	-- =========================================================================
+	local helpWidth = 264
 	local helpContainer = Instance.new("Frame")
 	helpContainer.Name = "ControlsGuide"
 	helpContainer.AnchorPoint = Vector2.new(0, 0)
-	helpContainer.Size = UDim2.new(0, 236, 0, 28)
+	helpContainer.Size = UDim2.new(0, helpWidth, 0, 28)
 	helpContainer.Position = UDim2.new(0, 14, 0.52, -14)
 	helpContainer.BackgroundColor3 = THEME.Bg
 	helpContainer.BackgroundTransparency = 0.10
@@ -1011,7 +1012,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 
 	local listHolder = Instance.new("Frame")
 	listHolder.Name = "Rows"
-	listHolder.Size = UDim2.new(1, -14, 0, 340)
+	listHolder.Size = UDim2.new(1, -14, 0, 380)
 	listHolder.Position = UDim2.new(0, 7, 0, 30)
 	listHolder.BackgroundTransparency = 1
 	listHolder.ZIndex = 5
@@ -1037,7 +1038,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 			row.Parent = listHolder
 
 			local keyLbl = Instance.new("TextLabel")
-			keyLbl.Size = UDim2.new(0.42, 0, 1, 0)
+			keyLbl.Size = UDim2.new(0.45, 0, 1, 0)
 			keyLbl.BackgroundTransparency = 1
 			keyLbl.Font = Enum.Font.GothamBlack
 			keyLbl.Text = binding.DisplayKey
@@ -1049,8 +1050,8 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 			keyLbl.Parent = row
 
 			local descLbl = Instance.new("TextLabel")
-			descLbl.Size = UDim2.new(0.58, 0, 1, 0)
-			descLbl.Position = UDim2.new(0.42, 0, 0, 0)
+			descLbl.Size = UDim2.new(0.55, 0, 1, 0)
+			descLbl.Position = UDim2.new(0.45, 0, 0, 0)
 			descLbl.BackgroundTransparency = 1
 			descLbl.Font = Enum.Font.GothamBold
 			descLbl.Text = binding.Description
@@ -1107,6 +1108,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.AirStroke = airStroke
 	self.AirGlow = airGlow
 	self.HelpContainer = helpContainer
+	self.HelpWidth = helpWidth
 	self.ToggleBtn = toggleBtn
 	self.ExpandedHeight = 36 + orderCount * (rowHeight + 2)
 	self.HelpOpen = false
@@ -1580,8 +1582,8 @@ end
 function HUDController:toggleHelp()
 	self.HelpOpen = not self.HelpOpen
 	self.HelpContainer.Size = if self.HelpOpen
-		then UDim2.new(0, 236, 0, self.ExpandedHeight)
-		else UDim2.new(0, 236, 0, 28)
+		then UDim2.new(0, self.HelpWidth, 0, self.ExpandedHeight)
+		else UDim2.new(0, self.HelpWidth, 0, 28)
 	self.ToggleBtn.Text = if self.HelpOpen then "★ HIDE CONTROLS  [H]" else "★ CONTROLS  [H]"
 	self.ToggleBtn.TextColor3 = if self.HelpOpen then P.Gold else P.Cyan
 end
