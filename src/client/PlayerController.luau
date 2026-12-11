@@ -4,11 +4,12 @@
 -- stamina/sprint, zero-lag leading-foot ball possession with fast client-assisted
 -- loose-ball claims, 0ms local prediction with matching AeroMagnusForce on ALL
 -- possessed shots & flick-ups, pressTime latency compensation on loose-ball
--- shots/volleys/bicycle kicks, Chest & Knee cushion drops, Q/E curve toggles,
--- LMB+RMB Power Shot (20s reuse cooldown), loose-ball shot/volley pre-loading
--- with W ball-homing, remapped controls (X = Ball Roll, C = Elastico, Space =
--- Flick-Up on-ball / Slide Tackle off-ball / Jump in Lobby, LMB off-ball = Poke,
--- F off-ball = Jump), full Practice Mode support ([T] reset & ragdolls), and clean freezes.
+-- shots/volleys/bicycle kicks, directional Ball Roll (X) & Elastico (C) skill
+-- moves with custom procedural animations & lateral ball-drag physics, Chest &
+-- Knee cushion drops, Q/E curve toggles, LMB+RMB Power Shot (20s reuse cooldown),
+-- loose-ball shot/volley pre-loading with W ball-homing, Space off-ball Slide
+-- Tackle / on-ball Flick-Up, LMB off-ball Poke, F off-ball Jump, full Practice
+-- Mode support ([T] reset & ragdolls), and clean freezes.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -31,6 +32,16 @@ type PendingFirstTimeShot = {
 	CurveSign: number,
 	IsPower: boolean,
 	ExpiresAt: number,
+}
+
+type ActiveSkillState = {
+	Name: string, -- "BallRoll" | "Elastico"
+	Side: number, -- -1 = left, +1 = right
+	StartTime: number,
+	Duration: number,
+	ForwardDir: Vector3,
+	RightDir: Vector3,
+	SnapEmitted: boolean,
 }
 
 local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: number, dt: number): Vector3
@@ -199,6 +210,8 @@ function PlayerController.new(remotes: {
 	self.StandingTackleReadyAt = 0
 	self.SlideTackleReadyAt = 0
 	self.SkillReadyAt = 0
+	self.ActiveSkill = nil :: ActiveSkillState?
+	self.LastSkillSide = -1
 	self.SlideDir = Vector3.new(0, 0, -1)
 	self.LaunchStartTime = 0
 	self.LaunchMinEndTime = 0
@@ -343,6 +356,7 @@ function PlayerController:resetLocalState(targetYaw: number?)
 		self.FacingDir = Vector3.new(0, 0, -1)
 	end
 	self.State = "Free"
+	self.ActiveSkill = nil
 	self.LaunchMinEndTime = 0
 	self.IsChargingShot = false
 	self.IsPreloadingLoose = false
@@ -681,6 +695,7 @@ function PlayerController:triggerLaunch(impulseDir: Vector3, launchKind: string?
 	self.LmbDown = false
 	self.RmbDown = false
 	self.ActiveJumpAnim = nil
+	self.ActiveSkill = nil
 	self.FreeAnimName = nil
 	self.FreeAnimEndTime = 0
 	self.LocalReleaseLockUntil = now + duration + self.LaunchStandUpDuration
@@ -730,6 +745,7 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
 	self.ActiveJumpAnim = nil
+	self.ActiveSkill = nil
 	self.FreeAnimName = nil
 	self.FreeAnimEndTime = 0
 	self:_hideTracer()
@@ -764,6 +780,7 @@ function PlayerController:_triggerSlideTackle(now: number)
 	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
 	self.ActiveJumpAnim = nil
+	self.ActiveSkill = nil
 	self.FreeAnimName = nil
 	self.FreeAnimEndTime = 0
 	self:_hideTracer()
@@ -776,10 +793,78 @@ function PlayerController:_triggerSlideTackle(now: number)
 	self.Remotes.Action:FireServer("SlideTackle", { aimDir = slideDir })
 end
 
--- Skill move entry point wired to X (BallRoll) and C (Elastico); full motion &
--- procedural animations are implemented in Part 3.
-function PlayerController:_trySkillMove(_skillName: string, _now: number, _ball: BasePart?)
-	-- Wired in Part 2; implemented in Part 3
+-- Executes directional Ball Roll (X) or Elastico (C) while in possession.
+-- Going left (A) rolls/cuts left (-1); going right (D) rolls/cuts right (+1);
+-- neutral movement checks lateral drift or cleanly alternates direction.
+function PlayerController:_trySkillMove(skillName: string, now: number, ball: BasePart?)
+	if not self.Root or not ball or self:_isInLobby() or self:_isPitchFrozen() then
+		return
+	end
+	if self.State ~= "Free" or now < self.ActionCooldownUntil or now < self.SkillReadyAt then
+		return
+	end
+	local onGround = (self.JumpHeightOffset <= 0.08) and (math.abs(self.VerticalVel) < 0.8)
+	if not onGround then
+		return
+	end
+
+	local skillsCfg = Config.Actions.Skills
+	local moveCfg = if skillName == "Elastico" then skillsCfg.Elastico else skillsCfg.BallRoll
+	local duration = moveCfg.Duration or 0.45
+
+	-- Use camera planar forward so A (left) and D (right) ALWAYS match screen left/right!
+	local fwdDir = ShotPhysics.flatUnit(self.CameraController:getPlanarForward())
+	local rightDir = ShotPhysics.flatUnit(self.CameraController:getPlanarRight())
+
+	local _, strafeX = self:_getMoveInput()
+	local side: number
+	if strafeX < 0 then
+		side = -1
+	elseif strafeX > 0 then
+		side = 1
+	else
+		-- Check if player is already drifting laterally relative to camera
+		local lateralDot = self.CurrentVel:Dot(rightDir)
+		if math.abs(lateralDot) > 1.8 then
+			side = if lateralDot < 0 then -1 else 1
+		else
+			self.LastSkillSide = -self.LastSkillSide
+			side = self.LastSkillSide
+		end
+	end
+	self.LastSkillSide = side
+
+	self.IsChargingShot = false
+	self.IsPreloadingLoose = false
+	self.PendingFirstTimeShot = nil
+	self.IsPowerShot = false
+	self.ActiveJumpAnim = nil
+	self.FreeAnimName = nil
+	self.FreeAnimEndTime = 0
+	self:_hideTracer()
+
+	self.FacingDir = fwdDir
+	self.State = "Skill"
+	self.StateEndTime = now + duration
+	self.ActionCooldownUntil = now + duration * 0.92
+	self.SkillReadyAt = now + (skillsCfg.Cooldown or 2.4)
+	self.ActiveSkill = {
+		Name = skillName,
+		Side = side,
+		StartTime = now,
+		Duration = duration,
+		ForwardDir = fwdDir,
+		RightDir = rightDir,
+		SnapEmitted = false,
+	}
+
+	self:_setAnim(skillName, side)
+	self:_emitFootVFX("GrassFlecks", if skillName == "Elastico" then 10 else 7)
+	self.Remotes.Action:FireServer("SkillMove", {
+		skill = skillName,
+		side = side,
+		aimDir = fwdDir,
+	})
 end
 
 function PlayerController:_applyLocalKickPrediction(ball: BasePart, launchOrigin: Vector3, vel: Vector3, spin: Vector3)
@@ -1333,6 +1418,51 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		then math.sin(self.DribblePhase) * 0.34 + 0.18
 		else Config.Ball.FootSideOffset
 	local forwardDist = Config.Ball.FootLeadForward + math.min(pSpeed * 0.015, 0.45)
+	local followSpeed = 36
+
+	-- Override ball path cleanly during Ball Roll (X) and Elastico (C)
+	local skill = self.ActiveSkill
+	if self.State == "Skill" and skill then
+		local u = math.clamp((os.clock() - skill.StartTime) / math.max(skill.Duration, 0.05), 0, 1)
+		leadDir = skill.ForwardDir
+		rightDir = skill.RightDir
+		followSpeed = 46
+
+		if skill.Name == "BallRoll" then
+			local cfg = Config.Actions.Skills.BallRoll
+			local ease = u * u * (3 - 2 * u)
+			local startSide = -skill.Side * 0.45
+			local peakSide = skill.Side * (cfg.BallLateralOffset or 2.60)
+			-- Sweep smoothly across body, then tuck slightly back into dribbling lane at exit
+			if u <= 0.72 then
+				local p = u / 0.72
+				local pEase = p * p * (3 - 2 * p)
+				sideWeave = startSide + (peakSide - startSide) * pEase
+			else
+				local p = (u - 0.72) / 0.28
+				sideWeave = peakSide + (skill.Side * 0.95 - peakSide) * p
+			end
+			forwardDist = (cfg.BallForwardOffset or 2.25) + math.sin(ease * math.pi) * 0.35
+		elseif skill.Name == "Elastico" then
+			local cfg = Config.Actions.Skills.Elastico
+			local feintFrac = cfg.FeintFraction or 0.40
+			local feintPeak = -skill.Side * (cfg.FeintBallOffset or 2.55)
+			local snapPeak = skill.Side * (cfg.SnapBallOffset or 2.85)
+			if u < feintFrac then
+				-- Phase 1: Sharp outside-foot push toward -side (selling the fake)
+				local p = u / feintFrac
+				local pEase = 1 - (1 - p) * (1 - p)
+				sideWeave = feintPeak * pEase
+				forwardDist = Config.Ball.FootLeadForward + 0.35 * pEase
+			else
+				-- Phase 2: Whip ball rapidly across body to +side & ahead into space
+				local p = (u - feintFrac) / math.max(1 - feintFrac, 0.05)
+				local whip = 1 - math.pow(1 - p, 3)
+				sideWeave = feintPeak + (snapPeak - feintPeak) * whip
+				forwardDist = (cfg.BallForwardOffset or 2.55) + 0.55 * whip
+			end
+		end
+	end
 
 	local groundY = Config.Ball.Radius + 0.02
 	local targetY = groundY
@@ -1389,7 +1519,7 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	local targetZ = arenaCenterZ + math.clamp(rawRelZ, -limitZ, limitZ)
 
 	local prevPos = ball.Position
-	local xzAlpha = 1 - math.exp(-36 * dt)
+	local xzAlpha = 1 - math.exp(-followSpeed * dt)
 	local yAlpha = 1 - math.exp(-yFollowRate * dt)
 	local nextPos = Vector3.new(
 		prevPos.X + (targetX - prevPos.X) * xzAlpha,
@@ -1461,8 +1591,10 @@ function PlayerController:update(dt: number)
 	local baseGroundY = if inLobby then ((Config.Lobby.Center.Y or 120) + STANDING_GROUND_Y) else STANDING_GROUND_Y
 	local arenaCenterZ = if isPractice then PRACTICE_ARENA_Z else 0
 
-	if inLobby or isPractice or matchPhase == "Halftime" or matchPhase == "Fulltime" or matchPhase == "Waiting" then
+	if inLobby or matchPhase == "Halftime" or matchPhase == "Fulltime" or matchPhase == "Waiting" then
 		self:resetAbilityCooldowns()
+	elseif isPractice then
+		self.PowerShotReadyAt = 0
 	end
 
 	if inLobby or pitchFrozen then
@@ -1470,6 +1602,7 @@ function PlayerController:update(dt: number)
 		self.IsPreloadingLoose = false
 		self.PendingFirstTimeShot = nil
 		self.IsPowerShot = false
+		self.ActiveSkill = nil
 		self:_hideBallIndicators()
 	end
 
@@ -1607,6 +1740,56 @@ function PlayerController:update(dt: number)
 		if now >= self.StateEndTime then
 			self.State = "Free"
 			self:_setAnim("Idle", 0)
+		end
+	elseif self.State == "Skill" then
+		local skill = self.ActiveSkill
+		if not skill or not hasBall or now >= self.StateEndTime then
+			self.ActiveSkill = nil
+			self.State = "Free"
+			self:_setAnim("Idle", 0)
+		else
+			local u = math.clamp((now - skill.StartTime) / math.max(skill.Duration, 0.05), 0, 1)
+			local skillVel: Vector3
+			local desiredFace = skill.ForwardDir
+
+			if skill.Name == "BallRoll" then
+				local cfg = Config.Actions.Skills.BallRoll
+				-- Smooth lateral glide bell curve + forward carry
+				local latBell = math.sin(u * math.pi)
+				local latSpd = (cfg.LateralSpeed or 20.0) * (0.35 + 0.85 * latBell)
+				local fwdSpd = cfg.ForwardSpeed or 10.5
+				skillVel = skill.RightDir * (skill.Side * latSpd) + skill.ForwardDir * fwdSpd
+				desiredFace = ShotPhysics.flatUnit(skill.ForwardDir + skill.RightDir * (skill.Side * 0.22 * latBell))
+			else
+				-- Elastico: outside-foot feint away -> explosive inside-foot snap cut in chosen direction
+				local cfg = Config.Actions.Skills.Elastico
+				local feintFrac = cfg.FeintFraction or 0.40
+				if u < feintFrac then
+					local p = u / feintFrac
+					local feintLat = (cfg.FeintLateralSpeed or 11.5) * math.sin(p * math.pi)
+					skillVel = skill.RightDir * (-skill.Side * feintLat) + skill.ForwardDir * 9.5
+					desiredFace = ShotPhysics.flatUnit(skill.ForwardDir - skill.RightDir * (skill.Side * 0.28 * p))
+				else
+					if not skill.SnapEmitted then
+						skill.SnapEmitted = true
+						self:_emitFootVFX("GrassFlecks", 12)
+					end
+					local p = (u - feintFrac) / math.max(1 - feintFrac, 0.05)
+					local burstEnv = 0.45 + 0.75 * math.sin(p * math.pi)
+					local burstLat = (cfg.BurstLateralSpeed or 26.5) * burstEnv
+					local burstFwd = (cfg.BurstForwardSpeed or 18.0) * (0.70 + 0.30 * p)
+					skillVel = skill.RightDir * (skill.Side * burstLat) + skill.ForwardDir * burstFwd
+					desiredFace = ShotPhysics.flatUnit(skill.ForwardDir + skill.RightDir * (skill.Side * 0.42))
+				end
+			end
+
+			self.CurrentVel = skillVel
+			self.FacingDir = rotateYawToward(self.FacingDir, desiredFace, 24, dt)
+			local nextY = self:_stepVerticalMotion(dt, baseGroundY)
+			local nx, nz = clampXZ(root.Position.X + skillVel.X * dt, root.Position.Z + skillVel.Z * dt)
+			local finalPos = Vector3.new(nx, nextY, nz)
+			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
+			root.AssemblyLinearVelocity = Vector3.new(skillVel.X, self.VerticalVel, skillVel.Z)
 		end
 	elseif self.State == "Slide" then
 		local remain = math.max(0, self.StateEndTime - now)
@@ -1782,7 +1965,13 @@ function PlayerController:update(dt: number)
 			local finalPos = Vector3.new(nx, nextY, nz)
 			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
 			root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
-		elseif self.State ~= "Launched" and self.State ~= "Slide" and self.State ~= "SlideFall" and self.State ~= "StandUp" then
+		elseif
+			self.State ~= "Launched"
+			and self.State ~= "Slide"
+			and self.State ~= "SlideFall"
+			and self.State ~= "StandUp"
+			and self.State ~= "Skill"
+		then
 			local nextY = self:_stepVerticalMotion(dt, baseGroundY)
 			local nx, nz = clampXZ(root.Position.X, root.Position.Z)
 			local finalPos = Vector3.new(nx, nextY, nz)
@@ -1795,7 +1984,7 @@ function PlayerController:update(dt: number)
 		self:_updatePossessedBall(dt, ball, root)
 	end
 
-	local moveSpeed = if self.State == "Free" then self.CurrentVel.Magnitude else 0
+	local moveSpeed = if (self.State == "Free" or self.State == "Skill") then self.CurrentVel.Magnitude else 0
 	local chargeAlpha = if self.IsChargingShot and not inLobby then self:_getChargeAlpha(now) else 0
 	local curveSign = if inLobby then 0 else self:_getCurveSign()
 

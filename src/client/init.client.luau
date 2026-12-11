@@ -7,7 +7,8 @@
 --   GoalCelebrationController (Post-goal scorer camera focus, G tap & Hold-G Emote Wheel),
 --   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
 --   LobbyAtmosphereController (hovering Showpiece mannequins), MatchSummaryController,
---   ReplayController, PlayerController, NetSimulator, LobbyTVController, and LobbyDoorController
+--   ReplayController, PlayerController, NetSimulator, LobbyTVController, LobbyDoorController,
+--   and SkillMoveAnimator (Ball Roll & Elastico procedural overlays)
 -- - Resolves solid kinematic collision against the lobby CenterInfoTable so
 --   players glide smoothly around it and cannot walk through it (Lobby Polish Task 6)
 -- - Provides balanced matte indoor lighting in the lobby (preventing player glow)
@@ -39,6 +40,7 @@ local PlayerController = require(script.PlayerController)
 local ProceduralAnimator = require(ReplicatedStorage.Shared.ProceduralAnimator)
 local ReplayController = require(script.ReplayController)
 local ShowpieceController = require(script.ShowpieceController)
+local SkillMoveAnimator = require(script.SkillMoveAnimator)
 
 local localPlayer = Players.LocalPlayer
 
@@ -93,6 +95,7 @@ local goalCelebrationController = GoalCelebrationController.new(cameraController
 local celebrationVFXController = CelebrationVFXController.new(cameraController)
 local matchSummaryController = MatchSummaryController.new(remotes.MatchState, remotes.LobbyAction, cameraController)
 local replayController = ReplayController.new(remotes.ReplayEvent, cameraController)
+local skillMoveAnimator = SkillMoveAnimator.new()
 local playerController = PlayerController.new({
 	Action = remotes.Action,
 	StateSync = remotes.StateSync,
@@ -310,7 +313,6 @@ local function syncTrackedRigs()
 		end
 	end
 
-	-- Track the toggleable Practice Defender inside Workspace.PracticeArena
 	local practiceArena = Workspace:FindFirstChild("PracticeArena")
 	if practiceArena then
 		local practiceDefender = practiceArena:FindFirstChild("PracticeDefender")
@@ -409,6 +411,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	for model, animator in rigAnimators do
 		if model.Parent then
 			animator:update(clampedDt, timeNow)
+			skillMoveAnimator:apply(model, animator, clampedDt, timeNow)
 		else
 			rigAnimators[model] = nil
 		end

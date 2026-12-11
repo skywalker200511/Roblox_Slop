@@ -4,10 +4,10 @@
 -- lobby with vibrant Red & Blue team palette, 4-minute 2-half FIFA-clock match
 -- (2:00 halves running 00:00 -> 45:00 -> 90:00 at 22.5x), post-goal celebration
 -- focus window, skippable goal replay rules, calmer movement & dribbling,
--- time-scaled ball physics, speed-scaled flick-ups, quick-tap knock-on push
--- touches, loose-ball shot/volley pre-loading with W ball-homing, multi-target
--- slide tackle ragdoll launches (5s slide / 2.5s poke cooldowns), and
--- angle-covering dual Goalkeeper AI with capped box rush and wide spread stance.
+-- time-scaled ball physics, speed-scaled flick-ups, Ball Roll (X) & Elastico (C)
+-- skill moves, quick-tap knock-on push touches, loose-ball shot/volley pre-loading
+-- with W ball-homing, multi-target slide tackle ragdoll launches (5s slide / 2.5s
+-- poke cooldowns), and angle-covering dual Goalkeeper AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -145,7 +145,8 @@ local Config = {
 	},
 
 	-- Shooting, quick-tap knock-on push touches, loose-ball pre-loading,
-	-- speed-scaled flick-up (Space in possession), dribble move, volley, and tackle tuning.
+	-- speed-scaled flick-up (Space in possession), Ball Roll (X), Elastico (C),
+	-- volley, and tackle tuning.
 	Actions = {
 		ChargeFillTime = 1.15,
 		GroundAimPitchDeg = -6,
@@ -206,6 +207,29 @@ local Config = {
 			ServerLeadBuffer = 0.065,
 			Backspin = 6,
 			Cooldown = 0.50,
+		},
+
+		-- On-ball Skill Moves: Ball Roll (X) & Elastico (C)
+		Skills = {
+			Cooldown = 2.4,
+			ImmunityDuration = 1.0, -- 1-second timed tackle/poke immunity window (enforced in Part 4)
+			BallRoll = {
+				Duration = 0.44,
+				LateralSpeed = 20.0,
+				ForwardSpeed = 10.5,
+				BallLateralOffset = 2.60,
+				BallForwardOffset = 2.25,
+			},
+			Elastico = {
+				Duration = 0.50,
+				FeintFraction = 0.40, -- First 40%: outside-foot feint away from cut direction
+				FeintLateralSpeed = 11.5,
+				BurstLateralSpeed = 26.5, -- Final 60%: explosive inside-foot snap cut
+				BurstForwardSpeed = 18.0,
+				FeintBallOffset = 2.55,
+				SnapBallOffset = 2.85,
+				BallForwardOffset = 2.55,
+			},
 		},
 
 		DribbleMove = {
@@ -292,9 +316,6 @@ local Config = {
 	},
 
 	-- Dual Goalkeeper AI (one guarding each goal):
-	-- Steps out along the goal-to-ball shooting line up to a tight central limit
-	-- (MaxRushFromGoal / MaxRushX) while holding a wide "make yourself big" spread
-	-- stance so the keeper covers the goal and near post without getting dragged wide.
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		HomeOffsetFromGoal = 7.0,
@@ -304,16 +325,16 @@ local Config = {
 		SlowGatherMaxZ = -168.0,
 		SlowGatherMaxSpeed = 42,
 		SlowGatherSpeed = 12.2,
-		BoxRushTriggerDepth = 56.0, -- Watches attackers entering the penalty box
-		BoxRushTriggerHalfW = 63.0, -- Full penalty box half-width
-		MaxRushFromGoal = 24.0, -- Steps out just past the 6-yard box centrally, never chases to edge of 18
-		WideMaxAdvanceFromGoal = 11.5, -- Pulls back toward near post when attacker drifts wide
-		MaxRushX = 16.0, -- Stays strictly inside the ±19 goal posts to protect the net
-		LooseBoxGatherDepth = 30.0, -- Only rushes out for loose balls within 30 studs centrally
+		BoxRushTriggerDepth = 56.0,
+		BoxRushTriggerHalfW = 63.0,
+		MaxRushFromGoal = 24.0,
+		WideMaxAdvanceFromGoal = 11.5,
+		MaxRushX = 16.0,
+		LooseBoxGatherDepth = 30.0,
 		LooseBoxGatherHalfW = 24.0,
-		RushSpeed = 14.5, -- Briskly claims the angle & closes down central threats
-		BoxReturnSpeed = 13.0, -- Hustles back to goal line when threat clears
-		RushDiveDist = 7.2, -- Smother dive only when attacker closes right into the goal-mouth zone
+		RushSpeed = 14.5,
+		BoxReturnSpeed = 13.0,
+		RushDiveDist = 7.2,
 		MaxPatrolX = 8.5,
 		MaxDiveX = 14.5,
 		ShuffleSpeed = 7.4,
@@ -325,7 +346,7 @@ local Config = {
 		StandUpDuration = 0.52,
 		ReturnSpeed = 12.0,
 		BodyBlockRadius = 3.2,
-		SpreadBlockRadius = 3.85, -- Wider close-range block hitbox when in "make yourself big" spread stance
+		SpreadBlockRadius = 3.85,
 		SaveReachRadius = 3.4,
 		SlowGatherReachRadius = 4.2,
 		DiveSaveReachRadius = 3.9,
@@ -349,23 +370,20 @@ local Config = {
 		MinDistributionDist = 28,
 	},
 
-	-- 4-minute real-time match (2:00 per half -> accelerated FIFA 90-min clock at 22.5x,
-	-- 2.67 real seconds per match minute: 00:00 -> 45:00 in 1ST, 45:00 -> 90:00 in 2ND),
-	-- 5s halftime stats/ratings screen, fulltime summary, and skippable goal replays
 	Match = {
-		HalfDuration = 120, -- 2:00 real seconds per half (4:00 full match)
-		HalfMatchMinutes = 45, -- 45 FIFA match minutes per half (90 mins total -> 2.67s/min, 22.5x speed)
-		HalftimeDuration = 5.0, -- 5s halftime stats & ratings break before swapping sides
-		FulltimeDuration = 15.0, -- Auto-starts next match after 15s (players can Go To Lobby anytime)
+		HalfDuration = 120,
+		HalfMatchMinutes = 45,
+		HalftimeDuration = 5.0,
+		FulltimeDuration = 15.0,
 		GoalResetDelay = 3.0,
-		GoalCelebrationDuration = 4.5, -- Post-goal scorer camera focus & celebration window before Goal Replay
+		GoalCelebrationDuration = 4.5,
 		ReplayBufferSeconds = 4.2,
 		ReplayPostGoalSeconds = 1.1,
-		ReplayPreStrikeLead = 1.05, -- Trim clip start to ~1.05s before the strike for tight pacing
-		ReplaySampleInterval = 0.05, -- 20 Hz server capture
-		ReplaySkipThreshold = 0.75, -- 75% of active pitch players skip -> skip replay
-		ReplayFlightSpeed = 0.75, -- Mid-flight speed-up (0.75x, never normal 1.0x)
-		ReplaySlowSpeed = 0.28, -- Dramatic slow-mo on strike wind-up/contact and net impact
+		ReplayPreStrikeLead = 1.05,
+		ReplaySampleInterval = 0.05,
+		ReplaySkipThreshold = 0.75,
+		ReplayFlightSpeed = 0.75,
+		ReplaySlowSpeed = 0.28,
 	},
 
 	Tracer = {
