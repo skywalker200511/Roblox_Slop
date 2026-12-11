@@ -2,8 +2,8 @@
 -- Walk-On "ENTER" Door Trigger & Colorful Arcade Side Picker UI:
 -- Watches the local player's position relative to LobbyDressingRoom.EnterDoor.EnterDoorTrigger.
 -- Stepping onto the pad opens a vibrant bordered Red / Blue / Practice selection
--- modal with live squad counts, an opt-in "ADD BOTS (4V4)" toggle (OFF by default),
--- and a dedicated empty Practice Arena option (no goalkeepers, no bots, [T] reset).
+-- modal with live squad counts, kit switching, and a dedicated empty Practice
+-- Field option (no fans, no goalkeepers, [T] drill reset).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -89,7 +89,7 @@ function LobbyDoorController:_buildUI()
 	backdrop.Visible = false
 	backdrop.Parent = gui
 
-	-- Three-column modal card: RED SQUAD | BLUE SQUAD | PRACTICE + bottom Bots toggle
+	-- Three-column modal card: RED SQUAD | BLUE SQUAD | PRACTICE
 	local card = Instance.new("Frame")
 	card.Name = "SidePickerCard"
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -125,7 +125,7 @@ function LobbyDoorController:_buildUI()
 	subtitle.Position = UDim2.new(0, 20, 0, 50)
 	subtitle.BackgroundTransparency = 1
 	subtitle.Font = Enum.Font.GothamBold
-	subtitle.Text = "JOIN A MATCH (OPTIONAL 4V4 BOTS BELOW)  •  OR EMPTY PRACTICE ARENA [T] RESET"
+	subtitle.Text = "PICK RED OR BLUE FOR A LIVE MATCH  •  OR EMPTY PRACTICE FIELD WITH [T] RESET"
 	subtitle.TextColor3 = P.Muted
 	subtitle.TextSize = 12
 	subtitle.ZIndex = 6
@@ -276,18 +276,18 @@ function LobbyDoorController:_buildUI()
 		BorderColor = Color3.fromRGB(168, 255, 212),
 		BgTop = Color3.fromRGB(20, 64, 52),
 		BgBottom = Color3.fromRGB(14, 38, 34),
-		RoleText = "EMPTY STADIUM  •  NO GKS",
+		RoleText = "OPEN FIELD  •  NO FANS",
 		ButtonLabel = "PRACTICE [T]",
 		TiltDeg = 1.0,
 	})
 	practiceBadge.Text = "FREE DRILLS  •  [T] RESET"
 	practiceBadge.TextColor3 = P.Lime
 
-	-- Bottom Bar: Left Current Side | Center Add Bots Toggle | Right Stay in Lobby
+	-- Bottom Bar: Left Current Side | Right Stay in Lobby
 	local currentLbl = Instance.new("TextLabel")
 	currentLbl.Name = "CurrentSideLabel"
-	currentLbl.Size = UDim2.new(0, 224, 0, 34)
-	currentLbl.Position = UDim2.new(0, 20, 1, -48)
+	currentLbl.Size = UDim2.new(0, 360, 0, 34)
+	currentLbl.Position = UDim2.new(0, 24, 1, -48)
 	currentLbl.BackgroundTransparency = 1
 	currentLbl.Font = Enum.Font.GothamBlack
 	currentLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -296,28 +296,6 @@ function LobbyDoorController:_buildUI()
 	currentLbl.TextSize = 13
 	currentLbl.ZIndex = 6
 	currentLbl.Parent = card
-
-	local botsToggleBtn = Instance.new("TextButton")
-	botsToggleBtn.Name = "ToggleBotsButton"
-	botsToggleBtn.Size = UDim2.new(0, 260, 0, 38)
-	botsToggleBtn.Position = UDim2.new(0, 258, 1, -52)
-	botsToggleBtn.BackgroundColor3 = Color3.fromRGB(34, 28, 66)
-	botsToggleBtn.BorderSizePixel = 0
-	botsToggleBtn.AutoButtonColor = true
-	botsToggleBtn.Font = Enum.Font.GothamBlack
-	botsToggleBtn.Text = "+ ADD 4V4 BOTS: OFF"
-	botsToggleBtn.TextColor3 = Color3.fromRGB(220, 228, 246)
-	botsToggleBtn.TextSize = 13
-	botsToggleBtn.ZIndex = 6
-	botsToggleBtn.Parent = card
-	UIStyle.addCorner(botsToggleBtn, 10)
-	local botsToggleStroke = UIStyle.addBorder(botsToggleBtn, P.Purple, 1.8, 0.10)
-	UIStyle.addSlopShadow(botsToggleBtn, 10, 3)
-	UIStyle.addTextOutline(botsToggleBtn, P.InkDark, 1.4)
-
-	botsToggleBtn.MouseButton1Click:Connect(function()
-		self.LobbyActionRemote:FireServer("ToggleBots")
-	end)
 
 	local closeBtn = Instance.new("TextButton")
 	closeBtn.Name = "ClosePickerButton"
@@ -349,8 +327,6 @@ function LobbyDoorController:_buildUI()
 	self.BlueCountLabel = blueBadge
 	self.PracticeBadge = practiceBadge
 	self.CurrentSideLabel = currentLbl
-	self.BotsToggleBtn = botsToggleBtn
-	self.BotsToggleStroke = botsToggleStroke
 end
 
 function LobbyDoorController:_bindInputs()
@@ -382,22 +358,8 @@ function LobbyDoorController:_refreshCounts()
 		end
 	end
 
-	local botsEnabled = Workspace:GetAttribute("BotsEnabled") == true
-	if botsEnabled then
-		self.RedCountLabel.Text = string.format("%d / 4  (+%d BOTS)", redCount, math.max(0, 4 - redCount))
-		self.BlueCountLabel.Text = string.format("%d / 4  (+%d BOTS)", blueCount, math.max(0, 4 - blueCount))
-		self.BotsToggleBtn.Text = "✓ 4V4 BOTS: ON (CLICK TO REMOVE)"
-		self.BotsToggleBtn.BackgroundColor3 = Color3.fromRGB(28, 126, 78)
-		self.BotsToggleBtn.TextColor3 = Color3.fromRGB(246, 255, 248)
-		self.BotsToggleStroke.Color = P.Lime
-	else
-		self.RedCountLabel.Text = string.format("%d %s", redCount, if redCount == 1 then "PLAYER" else "PLAYERS")
-		self.BlueCountLabel.Text = string.format("%d %s", blueCount, if blueCount == 1 then "PLAYER" else "PLAYERS")
-		self.BotsToggleBtn.Text = "+ ADD 4V4 BOTS: OFF"
-		self.BotsToggleBtn.BackgroundColor3 = Color3.fromRGB(36, 30, 70)
-		self.BotsToggleBtn.TextColor3 = Color3.fromRGB(210, 220, 242)
-		self.BotsToggleStroke.Color = P.Purple
-	end
+	self.RedCountLabel.Text = string.format("%d %s", redCount, if redCount == 1 then "PLAYER" else "PLAYERS")
+	self.BlueCountLabel.Text = string.format("%d %s", blueCount, if blueCount == 1 then "PLAYER" else "PLAYERS")
 
 	local isPractice = self.LocalPlayer:GetAttribute("PracticeMode") == true
 	local mySide = (self.LocalPlayer:GetAttribute("TeamSide") :: string?) or "Lobby"

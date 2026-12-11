@@ -5,8 +5,8 @@
 -- - Top Section ("YOUR MATCH PERFORMANCE"): Hero Rating badge + 8-tile FIFA stat
 --   breakdown (Goals, Assists, Passes, Shots (SOT), Tackles, Bad Passes,
 --   Possession Lost, Pitch Rank)
--- - Bottom Section ("LIVE SQUAD RATINGS"): Full 4v4 Red & Blue squad leaderboard
---   including both human players and active AI bots sorted by Match Rating
+-- - Bottom Section ("LIVE SQUAD RATINGS"): Full Red & Blue squad leaderboard sorted
+--   by Match Rating showing G, A, PAS, SHT, SOT, TCK, ERR, and color-coded RTG
 -- - Auto-closes cleanly if Locker Room, Item Shop, Showpiece modal, Goal Replay,
 --   or Halftime/Fulltime screens open.
 
@@ -324,7 +324,7 @@ for _, spec in statTileSpecs do
 end
 
 -- =============================================================================
--- 3. FULL LIVE MATCH PLAYER TABLE (Humans + 4v4 AI Bots)
+-- 3. FULL LIVE MATCH PLAYER TABLE (FIFA Scoreboard List)
 -- =============================================================================
 local tableBox = Instance.new("Frame")
 tableBox.Name = "SquadTableBox"
@@ -437,8 +437,7 @@ local function refreshStatsUI()
 	scoreLbl.Text = string.format("RED %d - %d BLUE  •  %s %s", redScore, blueScore, halfLabel, clockText)
 
 	type RowEntry = {
-		Player: Player?,
-		IsBot: boolean,
+		Player: Player,
 		Name: string,
 		Team: string,
 		Goals: number,
@@ -457,11 +456,11 @@ local function refreshStatsUI()
 
 	local entries: { RowEntry } = {}
 	for _, p in Players:GetPlayers() do
-		local team = (p:GetAttribute("TeamSide") :: string?) or "Lobby"
-		local onPitch = (team == "Red" or team == "Blue")
+		local inPractice = p:GetAttribute("PracticeMode") == true
+		local team = if inPractice then "Practice" else ((p:GetAttribute("TeamSide") :: string?) or "Lobby")
+		local onPitch = (not inPractice) and (team == "Red" or team == "Blue")
 		table.insert(entries, {
 			Player = p,
-			IsBot = false,
 			Name = if p.DisplayName ~= "" then p.DisplayName else p.Name,
 			Team = team,
 			Goals = (p:GetAttribute("Goals") :: number?) or 0,
@@ -477,35 +476,6 @@ local function refreshStatsUI()
 			Rating = (p:GetAttribute("MatchRating") :: number?) or 6.0,
 			OnPitch = onPitch,
 		})
-	end
-
-	-- Include active 4v4 AI bots from Workspace.MatchBots
-	local botsFolder = Workspace:FindFirstChild("MatchBots")
-	if botsFolder then
-		for _, botModel in botsFolder:GetChildren() do
-			if botModel:IsA("Model") then
-				local bTeam = (botModel:GetAttribute("TeamSide") :: string?) or "Red"
-				local bName = (botModel:GetAttribute("BotDisplayName") :: string?) or botModel.Name
-				table.insert(entries, {
-					Player = nil,
-					IsBot = true,
-					Name = bName,
-					Team = bTeam,
-					Goals = (botModel:GetAttribute("Goals") :: number?) or 0,
-					Assists = (botModel:GetAttribute("Assists") :: number?) or 0,
-					Passes = (botModel:GetAttribute("Passes") :: number?) or 0,
-					BadPasses = 0,
-					Shots = (botModel:GetAttribute("Shots") :: number?) or 0,
-					ShotsOnTarget = (botModel:GetAttribute("ShotsOnTarget") :: number?) or 0,
-					Tackles = (botModel:GetAttribute("Tackles") :: number?) or 0,
-					PossessionLost = 0,
-					OwnGoals = 0,
-					ErrorsLeadingToGoal = 0,
-					Rating = (botModel:GetAttribute("MatchRating") :: number?) or 6.0,
-					OnPitch = true,
-				})
-			end
-		end
 	end
 
 	table.sort(entries, function(a: RowEntry, b: RowEntry): boolean
@@ -548,6 +518,9 @@ local function refreshStatsUI()
 		elseif localEntry.Team == "Blue" then
 			heroTeamPill.Text = "BLUE SQUAD"
 			heroTeamPill.BackgroundColor3 = Config.Lobby.BlueColor
+		elseif localEntry.Team == "Practice" then
+			heroTeamPill.Text = "PRACTICE"
+			heroTeamPill.BackgroundColor3 = Color3.fromRGB(30, 148, 96)
 		else
 			heroTeamPill.Text = "IN LOBBY"
 			heroTeamPill.BackgroundColor3 = Color3.fromRGB(68, 76, 98)
@@ -562,6 +535,7 @@ local function refreshStatsUI()
 		personalStatLabels.PossLost.Text = tostring(localEntry.PossessionLost)
 		personalStatLabels.Rank.Text = if localPitchRank > 0
 			then string.format("#%d / %d", localPitchRank, pitchCount)
+			elseif localEntry.Team == "Practice" then "PRAC"
 			else "LOBBY"
 	end
 
@@ -607,8 +581,7 @@ local function refreshStatsUI()
 			lbl.Parent = row
 		end
 
-		local nameColor = if isLocal then P.Gold elseif e.IsBot then Color3.fromRGB(196, 208, 230) else P.Text
-		addCell(1, if isLocal then ("★ " .. e.Name) else e.Name, nameColor, isLocal)
+		addCell(1, if isLocal then ("★ " .. e.Name) else e.Name, if isLocal then P.Gold else P.Text, isLocal)
 
 		local tCol = COLUMNS[2]
 		local teamBadge = Instance.new("TextLabel")
@@ -617,10 +590,15 @@ local function refreshStatsUI()
 		teamBadge.BackgroundColor3 = if e.Team == "Red"
 			then Config.Lobby.RedColor
 			elseif e.Team == "Blue" then Config.Lobby.BlueColor
+			elseif e.Team == "Practice" then Color3.fromRGB(30, 148, 96)
 			else Color3.fromRGB(64, 72, 92)
 		teamBadge.BorderSizePixel = 0
 		teamBadge.Font = Enum.Font.GothamBlack
-		teamBadge.Text = if e.Team == "Red" then "RED" elseif e.Team == "Blue" then "BLUE" else "LOBBY"
+		teamBadge.Text = if e.Team == "Red"
+			then "RED"
+			elseif e.Team == "Blue" then "BLUE"
+			elseif e.Team == "Practice" then "PRAC"
+			else "LOBBY"
 		teamBadge.TextColor3 = Color3.fromRGB(255, 255, 255)
 		teamBadge.TextSize = 10
 		teamBadge.ZIndex = 11

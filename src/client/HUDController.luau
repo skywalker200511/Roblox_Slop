@@ -3,7 +3,7 @@
 -- - Crisp, razor-sharp FIFA/Broadcast-style Scoreboard & Time Card
 --   (RED [score] - [score] BLUE | 1ST/2ND + smooth 60 FPS accelerated 90-min clock)
 -- - Dedicated top-center PRACTICE ARENA • [T] RESET badge in Practice Mode
--- - Compact top-right "BOTS: OFF/ON" quick toggle + "EXIT TO LOBBY" button during live matches
+-- - Compact top-right "EXIT TO LOBBY" button during active match & practice play
 -- - Compact right-side Live Player Rating + Goals & Assists card with live
 --   GREEN / RED color wave sweep + floating delta popup whenever rating updates
 -- - Hovering vertical world-space Stamina & Shot Power bars floating cleanly beside the player
@@ -519,35 +519,8 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	practiceText.Parent = practiceBanner
 
 	-- =========================================================================
-	-- 2. TOP-RIGHT BOTS TOGGLE + EXIT TO LOBBY BUTTONS
+	-- 2. TOP-RIGHT EXIT TO LOBBY BUTTON
 	-- =========================================================================
-	local botsBtn = Instance.new("TextButton")
-	botsBtn.Name = "ToggleBotsMatchButton"
-	botsBtn.Size = UDim2.new(0, 114, 0, 38)
-	botsBtn.Position = UDim2.new(1, -284, 0, 16)
-	botsBtn.BackgroundColor3 = Color3.fromRGB(34, 28, 66)
-	botsBtn.BorderSizePixel = 0
-	botsBtn.AutoButtonColor = true
-	botsBtn.Font = Enum.Font.GothamBlack
-	botsBtn.Text = "+ BOTS: OFF"
-	botsBtn.TextColor3 = Color3.fromRGB(218, 228, 248)
-	botsBtn.TextSize = 12
-	botsBtn.Visible = false
-	botsBtn.ZIndex = 5
-	botsBtn.Parent = gui
-	UIStyle.addCorner(botsBtn, 11)
-	local botsBtnStroke = UIStyle.addBorder(botsBtn, P.Purple, 2.0)
-	UIStyle.addSlopShadow(botsBtn, 11, 3)
-	UIStyle.addTextOutline(botsBtn, P.InkDark, 1.4)
-
-	botsBtn.MouseButton1Click:Connect(function()
-		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-		local lobbyAction = if remotes then remotes:FindFirstChild("LobbyAction") else nil
-		if lobbyAction and lobbyAction:IsA("RemoteEvent") then
-			lobbyAction:FireServer("ToggleBots")
-		end
-	end)
-
 	local exitBtn = Instance.new("TextButton")
 	exitBtn.Name = "ExitToLobbyButton"
 	exitBtn.Size = UDim2.new(0, 146, 0, 38)
@@ -1072,8 +1045,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.TimerText = timerText
 	self.TimeAccentBar = timeAccentBar
 	self.LiveDot = liveDot
-	self.BotsButton = botsBtn
-	self.BotsButtonStroke = botsBtnStroke
 	self.ExitButton = exitBtn
 	self.RatingCard = ratingCard
 	self.RatingCardStroke = ratingCardStroke
@@ -1115,7 +1086,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.LastDisplayedGoals = -1
 	self.LastDisplayedAssists = -1
 	self.LastRatingSeq = -1
-	self.LastBotsEnabled = nil :: boolean?
 	self.BaseRatingColor = P.Cyan
 	self.CurveMode = "Off"
 
@@ -1173,25 +1143,6 @@ function HUDController:_shouldHideMatchHUD(): boolean
 		return false
 	end
 	return workspace:GetAttribute("ReplayPlaying") == true or workspace:GetAttribute("MatchFrozen") == true
-end
-
-function HUDController:_syncBotsButtonStyle()
-	local enabled = Workspace:GetAttribute("BotsEnabled") == true
-	if enabled == self.LastBotsEnabled then
-		return
-	end
-	self.LastBotsEnabled = enabled
-	if enabled then
-		self.BotsButton.Text = "✓ BOTS: ON"
-		self.BotsButton.BackgroundColor3 = Color3.fromRGB(28, 126, 78)
-		self.BotsButton.TextColor3 = Color3.fromRGB(246, 255, 248)
-		self.BotsButtonStroke.Color = P.Lime
-	else
-		self.BotsButton.Text = "+ BOTS: OFF"
-		self.BotsButton.BackgroundColor3 = Color3.fromRGB(34, 28, 66)
-		self.BotsButton.TextColor3 = Color3.fromRGB(218, 228, 248)
-		self.BotsButtonStroke.Color = P.Purple
-	end
 end
 
 function HUDController:_triggerRatingWave(delta: number, reason: string, now: number)
@@ -1544,7 +1495,6 @@ function HUDController:_syncVisibility()
 
 	self.ScoreFrame.Visible = (not hideHUD) and (not isPractice)
 	self.PracticeBanner.Visible = isPractice and (not hideHUD)
-	self.BotsButton.Visible = (not hideHUD) and (not isPractice)
 	self.ExitButton.Visible = not hideHUD
 	self.RatingCard.Visible = (not hideHUD) and (not isPractice)
 	self.MeterCluster.Visible = not hideHUD
@@ -1570,7 +1520,6 @@ function HUDController:_syncVisibility()
 		end
 	elseif not isPractice then
 		self:_syncLiveRatingCard(os.clock())
-		self:_syncBotsButtonStyle()
 	else
 		self.RatingDeltaToast.Visible = false
 	end

@@ -234,60 +234,6 @@ task.spawn(function()
 	end)
 end)
 
-local function scanBotTeammateArcs(localTeam: string, now: number)
-	local botsFolder = Workspace:FindFirstChild("MatchBots")
-	if not botsFolder then
-		return
-	end
-	for _, botModel in botsFolder:GetChildren() do
-		if not botModel:IsA("Model") then
-			continue
-		end
-		local key = "B_" .. botModel.Name
-		local botTeam = botModel:GetAttribute("TeamSide")
-		local isActive = botModel:GetAttribute("ArcActive") == true
-		if botTeam == localTeam and isActive then
-			local origin = botModel:GetAttribute("ArcOrigin")
-			local aimDir = botModel:GetAttribute("ArcAimDir")
-			local charge = botModel:GetAttribute("ArcCharge")
-			if typeof(origin) == "Vector3" and typeof(aimDir) == "Vector3" and aimDir.Magnitude > 0.01 then
-				local st = teammateStates[key]
-				local cVal = if typeof(charge) == "number" then math.clamp(charge, 0, 1) else 0.5
-				local cSign = (botModel:GetAttribute("ArcCurveSign") :: number?) or 0
-				local isPow = botModel:GetAttribute("ArcIsPower") == true
-				local spd = (botModel:GetAttribute("MoveSpeed") :: number?) or 0
-				if not st then
-					teammateStates[key] = {
-						TargetOrigin = origin,
-						TargetAimDir = aimDir.Unit,
-						TargetCharge = cVal,
-						CurveSign = cSign,
-						IsPower = isPow,
-						Speed = spd,
-						Team = localTeam,
-						LastUpdate = now,
-						CurOrigin = origin,
-						CurAimDir = aimDir.Unit,
-						CurCharge = cVal,
-						Initialized = true,
-					}
-				else
-					st.TargetOrigin = origin
-					st.TargetAimDir = aimDir.Unit
-					st.TargetCharge = cVal
-					st.CurveSign = cSign
-					st.IsPower = isPow
-					st.Speed = spd
-					st.Team = localTeam
-					st.LastUpdate = now
-				end
-			end
-		elseif teammateStates[key] then
-			teammateStates[key] = nil
-		end
-	end
-end
-
 local function renderArc(pool: ArcVisualPool, st: ArcState, now: number)
 	local shotKind = if st.IsPower
 		then "PowerShot"
@@ -351,8 +297,6 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local now = os.clock()
 	local clampedDt = math.clamp(dt, 1 / 240, 0.05)
 	local smooth = 1 - math.exp(-22 * clampedDt)
-
-	scanBotTeammateArcs(localTeam, now)
 
 	for key, st in teammateStates do
 		if (now - st.LastUpdate) > STALE_TIMEOUT or (st.Team ~= "" and st.Team ~= localTeam) then

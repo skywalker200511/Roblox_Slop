@@ -1,7 +1,7 @@
 --!strict
 -- Server entry point:
 -- 1. Builds the football stadium + grey-textured circular domed dressing room lobby
---    + dedicated empty Practice Arena (no GKs, no bots, [T] drill reset)
+--    + dedicated empty Practice Field (no fans, no GKs, [T] drill reset)
 -- 2. Spawns TWO Goalkeepers (GoalkeeperNorth at -Z, GoalkeeperSouth at +Z),
 --    each synced to its defending team and launching catches to the farthest
 --    teammate strictly capped at the halfway line (Z = 0)
@@ -13,8 +13,7 @@
 -- 5. Drives the Post-Goal Scorer Celebration focus window followed by the 20Hz
 --    Goal Replay recorder + strike yardage + 3-phase speed curve + 75% skip voting
 -- 6. Authoritatively enforces action cooldowns (20s Power Shot, 5s Slide Tackle with
---    multi-target ragdoll launches, 2.5s Standing Poke), fast ClaimBall handoff,
---    and opt-in BotsEnabled toggle.
+--    multi-target ragdoll launches, 2.5s Standing Poke) and fast ClaimBall handoff.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -69,7 +68,6 @@ local PlayerDataSyncRemote = makeRemote("PlayerDataSync")
 local pitchRefs = PitchBuilder.build()
 local lobbyRefs = LobbyBuilder.build()
 
-workspace:SetAttribute("BotsEnabled", false)
 workspace:SetAttribute("GoalCelebrationActive", false)
 workspace:SetAttribute("GoalScorerUserId", 0)
 workspace:SetAttribute("GoalScoringTeam", "")
@@ -92,7 +90,6 @@ type ActiveSlide = {
 	dir: Vector3,
 	hitBall: boolean,
 	hitPlayers: { [Player]: boolean },
-	hitBots: { [Model]: boolean },
 }
 
 type ServerRagdollState = {
@@ -639,11 +636,6 @@ LobbyActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any
 		enterPracticeMode(player)
 	elseif actionName == "ExitToLobby" then
 		exitMatchToLobby(player)
-	elseif actionName == "ToggleBots" then
-		local cur = workspace:GetAttribute("BotsEnabled") == true
-		workspace:SetAttribute("BotsEnabled", not cur)
-	elseif actionName == "SetBotsEnabled" and typeof(payload) == "boolean" then
-		workspace:SetAttribute("BotsEnabled", payload)
 	end
 end)
 
@@ -877,7 +869,6 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 			dir = ShotPhysics.flatUnit(aimDir),
 			hitBall = false,
 			hitPlayers = {},
-			hitBots = {},
 		}
 	elseif actionName == "TestLaunch" then
 		if ballController.Owner == player then
@@ -933,7 +924,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 	end
 
 	local slideHitRange = Config.Actions.SlideTackle.PlayerHitRange or 7.8
-	local botsFolder = workspace:FindFirstChild("MatchBots")
 
 	for player, slide in activeSlides do
 		if now >= slide.endTime or not player.Parent or isPlayerInLobby(player) or isPlayerInPractice(player) or shouldFreezeBall then
@@ -988,42 +978,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 						end
 
 						triggerPlayerLaunch(target, launchDir, "SlideTackle")
-					end
-				end
-
-				-- 3. Multi-target ragdoll sweep against ALL opposing 4v4 AI bots within range
-				if botsFolder then
-					for _, child in botsFolder:GetChildren() do
-						if not child:IsA("Model") or slide.hitBots[child] then
-							continue
-						end
-						local botTeam = (child:GetAttribute("TeamSide") :: string?) or ""
-						if tacklerTeam ~= "" and botTeam == tacklerTeam then
-							continue
-						end
-						if child:GetAttribute("IsRagdolled") == true then
-							continue
-						end
-						local bRoot = child:FindFirstChild("HumanoidRootPart") :: BasePart?
-						if not bRoot then
-							continue
-						end
-
-						local diff = Vector3.new(bRoot.Position.X - tacklerPos.X, 0, bRoot.Position.Z - tacklerPos.Z)
-						if diff.Magnitude <= slideHitRange and bRoot.Position.Y <= 7.5 then
-							slide.hitBots[child] = true
-							local awayDir = if diff.Magnitude > 0.1 then diff.Unit else slide.dir
-							local launchDir = ShotPhysics.flatUnit(slide.dir * 0.72 + awayDir * 0.28)
-
-							if ballController.Ball:GetAttribute("BotOwnerName") == child.Name and not slide.hitBall then
-								slide.hitBall = true
-								matchManager:recordTackle(player)
-								replayManager:markStrike(ballController.Ball.Position)
-							end
-
-							child:SetAttribute("SlideHitDir", launchDir)
-							child:SetAttribute("SlideHitSeq", ((child:GetAttribute("SlideHitSeq") :: number?) or 0) + 1)
-						end
 					end
 				end
 			end
