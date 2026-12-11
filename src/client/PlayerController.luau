@@ -6,8 +6,8 @@
 -- possessed shots & flick-ups, pressTime latency compensation on loose-ball
 -- shots/volleys/bicycle kicks, Chest & Knee cushion drops, Q/E curve toggles,
 -- LMB+RMB Power Shot (20s reuse cooldown), loose-ball shot/volley pre-loading
--- with W ball-homing, off-ball tackles (5s Slide Tackle with ragdoll launch,
--- 2.5s Standing Poke), full Practice Mode support ([T] reset), and clean freezes.
+-- with W ball-homing, off-ball tackles (5s Slide Tackle with full ragdoll launch,
+-- 2.5s Standing Poke), full Practice Mode support ([T] reset & ragdolls), and clean freezes.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -199,7 +199,8 @@ function PlayerController.new(remotes: {
 	self.SlideTackleReadyAt = 0
 	self.SlideDir = Vector3.new(0, 0, -1)
 	self.LaunchStartTime = 0
-	self.LaunchStandUpDuration = Config.Actions.Launch.StandUpDuration or 0.56
+	self.LaunchMinEndTime = 0
+	self.LaunchStandUpDuration = Config.Actions.Launch.StandUpDuration or 0.52
 	self.LastSlideFleckTime = 0
 	self.LastCutFleckTime = 0
 
@@ -339,6 +340,7 @@ function PlayerController:resetLocalState(targetYaw: number?)
 		self.FacingDir = Vector3.new(0, 0, -1)
 	end
 	self.State = "Free"
+	self.LaunchMinEndTime = 0
 	self.IsChargingShot = false
 	self.IsPreloadingLoose = false
 	self.PendingFirstTimeShot = nil
@@ -506,7 +508,14 @@ function PlayerController:_getMoveInput(): (Vector3, number)
 end
 
 function PlayerController:_hasPossession(ball: BasePart?): boolean
-	if not ball or os.clock() < self.LocalReleaseLockUntil or self:_isInLobby() or self:_isPitchFrozen() then
+	if
+		not ball
+		or self.State == "Launched"
+		or self.State == "StandUp"
+		or os.clock() < self.LocalReleaseLockUntil
+		or self:_isInLobby()
+		or self:_isPitchFrozen()
+	then
 		return false
 	end
 	return ball:GetAttribute("OwnerUserId") == Players.LocalPlayer.UserId
@@ -644,7 +653,7 @@ function PlayerController:_getAerialOption(ball: BasePart?): string?
 end
 
 function PlayerController:triggerLaunch(impulseDir: Vector3, launchKind: string?)
-	if self:_isInLobby() or self:_isPracticeMode() or self:_isPitchFrozen() or not self.Character or not self.Root or not self.Humanoid then
+	if self:_isInLobby() or self:_isPitchFrozen() or not self.Character or not self.Root or not self.Humanoid then
 		return
 	end
 	if self.State == "Launched" then
@@ -653,24 +662,30 @@ function PlayerController:triggerLaunch(impulseDir: Vector3, launchKind: string?
 
 	local isTackleLaunch = (launchKind == "SlideTackle")
 	local launchCfg = Config.Actions.Launch
-	local horizSpeed = if isTackleLaunch then (launchCfg.TackleHorizontalSpeed or 24) else (launchCfg.HorizontalSpeed or 38)
-	local upSpeed = if isTackleLaunch then (launchCfg.TackleUpwardSpeed or 16.5) else (launchCfg.UpwardSpeed or 24)
-	local duration = if isTackleLaunch then (launchCfg.TackleDuration or 1.35) else 1.85
+	local horizSpeed = if isTackleLaunch then (launchCfg.TackleHorizontalSpeed or 52) else (launchCfg.HorizontalSpeed or 58)
+	local upSpeed = if isTackleLaunch then (launchCfg.TackleUpwardSpeed or 42) else (launchCfg.UpwardSpeed or 46)
+	local minDuration = if isTackleLaunch then (launchCfg.TackleMinDuration or 1.15) else 1.25
+	local duration = if isTackleLaunch then (launchCfg.TackleDuration or 2.25) else 2.40
 	self.LaunchStandUpDuration = if isTackleLaunch
-		then (launchCfg.TackleStandUpDuration or 0.48)
-		else (launchCfg.StandUpDuration or 0.56)
+		then (launchCfg.TackleStandUpDuration or 0.55)
+		else (launchCfg.StandUpDuration or 0.52)
 
+	local now = os.clock()
 	self.IsChargingShot = false
 	self.IsPreloadingLoose = false
 	self.PendingFirstTimeShot = nil
 	self.IsPowerShot = false
+	self.LmbDown = false
+	self.RmbDown = false
 	self.ActiveJumpAnim = nil
 	self.FreeAnimName = nil
 	self.FreeAnimEndTime = 0
+	self.LocalReleaseLockUntil = now + duration + self.LaunchStandUpDuration
 	self:_hideTracer()
 	self.State = "Launched"
-	self.LaunchStartTime = os.clock()
-	self.StateEndTime = self.LaunchStartTime + duration
+	self.LaunchStartTime = now
+	self.LaunchMinEndTime = now + minDuration
+	self.StateEndTime = now + duration
 
 	local dir = ShotPhysics.flatUnit(impulseDir)
 	local rightAxis = dir:Cross(Vector3.yAxis)
@@ -686,11 +701,13 @@ function PlayerController:triggerLaunch(impulseDir: Vector3, launchKind: string?
 	self.Humanoid:Move(Vector3.zero, false)
 
 	local launchVel = dir * horizSpeed + Vector3.new(0, upSpeed, 0)
-	local tumbleSpin = rightAxis * (if isTackleLaunch then 8.5 else 9.0) + Vector3.new(0, if isTackleLaunch then 5.5 else 6.0, 0)
+	local yawSpin = (if math.random() < 0.5 then -1 else 1) * (8.5 + math.random() * 4.5)
+	local tumbleSpin = rightAxis * (if isTackleLaunch then 13.5 else 15.0) + Vector3.new(0, yawSpin, 0)
 
 	self:_setAnim("Launched", 0)
-	self:_emitFootVFX("DustPuff", 8)
-	self.CameraController:triggerShake(if isTackleLaunch then 0.24 else 0.34, 0.20)
+	self:_emitFootVFX("DustPuff", 12)
+	self.CameraController:setShotPresentation(false, 0, false)
+	self.CameraController:triggerShake(if isTackleLaunch then 0.36 else 0.42, 0.24)
 	RagdollUtil.setRagdoll(self.Character, true, launchVel, tumbleSpin)
 end
 
@@ -1104,6 +1121,11 @@ function PlayerController:_bindInputs()
 			return
 		end
 
+		-- Total loss of gameplay control while ragdolled or standing back up
+		if self.State == "Launched" or self.State == "StandUp" then
+			return
+		end
+
 		if InputConfig.matchesInput("Jump", input) then
 			if self.Root and self.Humanoid and self.State == "Free" and not self:_isShowpieceOpen() then
 				local now = os.clock()
@@ -1424,7 +1446,9 @@ function PlayerController:update(dt: number)
 		return
 	end
 
-	if self.State ~= "Launched" then
+	-- Never fight server-replicated ragdoll state on frame 1 before LaunchPlayerRemote arrives
+	local isCharRagdolled = (char:GetAttribute("IsRagdolled") == true)
+	if self.State ~= "Launched" and not isCharRagdolled then
 		if hum.PlatformStand then
 			hum.PlatformStand = false
 		end
@@ -1436,13 +1460,14 @@ function PlayerController:update(dt: number)
 	local now = os.clock()
 	local ball = self:_getActiveBall()
 	local hasBall = self:_hasPossession(ball)
-	local moveDir = self:_getMoveInput()
+	local moveDir = if (self.State == "Launched" or self.State == "StandUp") then Vector3.zero else self:_getMoveInput()
 
 	if
 		not inLobby
 		and not hasBall
 		and ball
 		and self.State == "Free"
+		and not isCharRagdolled
 		and now >= self.LocalReleaseLockUntil
 		and (now - self.LastClaimRequestAt) >= 0.10
 		and not self.IsPreloadingLoose
@@ -1567,18 +1592,27 @@ function PlayerController:update(dt: number)
 			self:_setAnim("StandUp", 0)
 		end
 	elseif self.State == "Launched" then
-		local elapsedLaunch = now - self.LaunchStartTime
-		local settledOnTurf = (elapsedLaunch >= 0.65)
-			and (root.Position.Y <= 3.85)
-			and (root.AssemblyLinearVelocity.Magnitude < 5.5)
+		-- True physics ragdoll with total loss of control: keep Humanoid in PlatformStand
+		-- and NEVER overwrite root.CFrame while tumbling!
+		if not hum.PlatformStand then
+			hum.PlatformStand = true
+		end
+		hum:Move(Vector3.zero, false)
 
-		if settledOnTurf or now >= self.StateEndTime then
+		local pastMinLock = now >= self.LaunchMinEndTime
+		local settledOnTurf = pastMinLock
+			and (root.Position.Y <= 4.2)
+			and (root.AssemblyLinearVelocity.Magnitude < 3.5)
+		local fellOut = root.Position.Y < -8
+
+		if settledOnTurf or now >= self.StateEndTime or fellOut then
 			local recoverX = math.clamp(root.Position.X, -(Config.Pitch.Width / 2) + 3, (Config.Pitch.Width / 2) - 3)
 			local recoverZ = arenaCenterZ + math.clamp(root.Position.Z - arenaCenterZ, -(Config.Pitch.Length / 2) + 3, (Config.Pitch.Length / 2) - 3)
 			local recoverPos = Vector3.new(recoverX, STANDING_GROUND_Y, recoverZ)
 			RagdollUtil.setRagdoll(char, false)
 			self.VerticalVel = 0
 			self.JumpHeightOffset = 0
+			self.CurrentVel = Vector3.zero
 			root.CFrame = CFrame.lookAt(recoverPos, recoverPos + self.FacingDir)
 			self.State = "StandUp"
 			self.StateEndTime = now + self.LaunchStandUpDuration

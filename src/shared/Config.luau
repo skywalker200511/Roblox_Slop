@@ -261,16 +261,17 @@ local Config = {
 		},
 
 		Launch = {
-			HorizontalSpeed = 32,
-			UpwardSpeed = 26,
+			HorizontalSpeed = 58,
+			UpwardSpeed = 46,
 			LandRollDuration = 0.34,
-			StandUpDuration = 0.44,
+			StandUpDuration = 0.52,
 			HighImpactBallSpeed = 66,
-			-- Lighter arcade ragdoll pop when hit by a Slide Tackle
-			TackleHorizontalSpeed = 24,
-			TackleUpwardSpeed = 16.5,
-			TackleDuration = 1.35,
-			TackleStandUpDuration = 0.48,
+			-- Punchy arcade ragdoll launch when hit by a Slide Tackle (clears turf, flies & tumbles)
+			TackleHorizontalSpeed = 52,
+			TackleUpwardSpeed = 42,
+			TackleMinDuration = 1.15,
+			TackleDuration = 2.25,
+			TackleStandUpDuration = 0.55,
 		},
 	},
 

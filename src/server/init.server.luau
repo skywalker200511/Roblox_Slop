@@ -144,6 +144,12 @@ local function clearServerRagdoll(player: Player)
 	local char = player.Character
 	if char and char.Parent and char:GetAttribute("IsRagdolled") == true then
 		RagdollUtil.setRagdoll(char, false)
+		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root then
+			pcall(function()
+				root:SetNetworkOwner(player)
+			end)
+		end
 	end
 end
 
@@ -290,15 +296,34 @@ local function sendGoalFeedback(text: string)
 	end
 end
 
--- Triggers full replicated ragdoll physics across all clients + client impulse launch
+local ballController: any = nil
+
+-- Triggers full replicated ragdoll physics across all clients + client impulse launch.
+-- Re-asserts player network ownership on the unwelded mechanism so limbs never anchor
+-- the victim down on server ownership while tumbling.
 local function triggerPlayerLaunch(player: Player, impulseDir: Vector3, launchKind: string?)
 	local char = player.Character
+	local now = os.clock()
+	local isTackle = (launchKind == "SlideTackle")
+	local maxDur = if isTackle
+		then ((Config.Actions.Launch.TackleDuration or 2.25) + 0.90)
+		else 3.10
+
+	if ballController then
+		ballController.PlayerPickupLockUntil[player] = math.max(
+			ballController.PlayerPickupLockUntil[player] or 0,
+			now + (if isTackle then 2.6 else 2.8)
+		)
+	end
+
 	if char and char.Parent then
 		RagdollUtil.setRagdoll(char, true)
-		local now = os.clock()
-		local maxDur = if launchKind == "SlideTackle"
-			then ((Config.Actions.Launch.TackleDuration or 1.35) + 0.55)
-			else 2.40
+		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root then
+			pcall(function()
+				root:SetNetworkOwner(player)
+			end)
+		end
 		ragdolledPlayers[player] = {
 			startedAt = now,
 			maxEndAt = now + maxDur,
@@ -307,7 +332,7 @@ local function triggerPlayerLaunch(player: Player, impulseDir: Vector3, launchKi
 	LaunchPlayerRemote:FireClient(player, impulseDir, launchKind)
 end
 
-local ballController = BallController.new(noOpFeedback, function(player: Player, impulseDir: Vector3)
+ballController = BallController.new(noOpFeedback, function(player: Player, impulseDir: Vector3)
 	triggerPlayerLaunch(player, impulseDir, "BallImpact")
 end, function(player: Player)
 	matchManager:recordTouch(player)
@@ -728,11 +753,11 @@ StateSyncRemote.OnServerEvent:Connect(function(player: Player, stateData: any)
 		return
 	end
 
-	-- Re-enable server-replicated Motor6Ds cleanly as soon as a ragdolled player stands back up
+	-- Re-enable server-replicated Motor6Ds cleanly ONLY once the ragdolled player stands up
 	local ragState = ragdolledPlayers[player]
 	if ragState and typeof(stateData.animState) == "string" then
 		local now = os.clock()
-		if stateData.animState == "StandUp" or (stateData.animState == "Idle" and (now - ragState.startedAt) >= 0.45) then
+		if stateData.animState == "StandUp" or (stateData.animState == "Idle" and (now - ragState.startedAt) >= 1.15) then
 			clearServerRagdoll(player)
 		end
 	end
@@ -773,6 +798,9 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	end
 
 	if isPlayerInPractice(player) then
+		if actionName == "ResetPlay" then
+			clearServerRagdoll(player)
+		end
 		PracticeManager.handleAction(player, actionName, data)
 		return
 	end
@@ -788,6 +816,11 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	end
 
 	if isPlayerInLobby(player) or replayManager:isBusy() or matchManager:isFrozenPhase() or celebrationActive then
+		return
+	end
+
+	-- Block all gameplay actions while ragdolled
+	if ragdolledPlayers[player] ~= nil then
 		return
 	end
 
@@ -964,7 +997,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 						local awayDir = if diff.Magnitude > 0.1 then diff.Unit else slide.dir
 						local launchDir = ShotPhysics.flatUnit(slide.dir * 0.72 + awayDir * 0.28)
 
-						if ballController.Owner == target and not slide.hitBall then
+						if ballController.Owner == target then
 							ballController:dispossess(
 								slide.dir,
 								Config.Actions.SlideTackle.DeflectPower,
@@ -972,9 +1005,11 @@ RunService.Heartbeat:Connect(function(dt: number)
 								"SLIDE TACKLE!",
 								"Info"
 							)
-							slide.hitBall = true
-							matchManager:recordTackle(player)
-							replayManager:markStrike(ballController.Ball.Position)
+							if not slide.hitBall then
+								slide.hitBall = true
+								matchManager:recordTackle(player)
+								replayManager:markStrike(ballController.Ball.Position)
+							end
 						end
 
 						triggerPlayerLaunch(target, launchDir, "SlideTackle")
