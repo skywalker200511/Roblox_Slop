@@ -4,8 +4,8 @@
 -- Magnus curve (eliminating 60Hz AssemblyLinearVelocity network stutter),
 -- latency-compensated possessed & loose-ball shots, aerial kicks, knock-ons,
 -- flick-ups, fast client-assisted ball claims, height-aware Foot/Knee/Chest
--- trapping, dual-GK possession, anti-tunneling pitch-line rebounds, and soft
--- goal-net twine damping.
+-- trapping, 1-second skill-move tackle immunity enforcement, dual-GK possession,
+-- anti-tunneling pitch-line rebounds, and soft goal-net twine damping.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -18,6 +18,18 @@ local BallController = {}
 BallController.__index = BallController
 
 local STANDING_ROOT_Y = 3.625
+
+local function isPlayerSkillImmune(player: Player?): boolean
+	if not player then
+		return false
+	end
+	local char = player.Character
+	if not char then
+		return false
+	end
+	local immuneUntil = char:GetAttribute("SkillImmuneUntil")
+	return typeof(immuneUntil) == "number" and Workspace:GetServerTimeNow() < immuneUntil
+end
 
 local function build32PanelSurface(ball: Part)
 	local r = Config.Ball.Radius
@@ -690,8 +702,6 @@ function BallController:performShot(
 	local knockOnMax = Config.Actions.KnockOnMaxCharge or 0.16
 	local isKnockOn = isOwner and (not isPowerShot) and (chargeAlpha <= knockOnMax)
 
-	-- Latency-compensate BOTH possessed and loose-ball shots by client pressTime
-	-- so there is zero dead delay after releasing LMB on published live servers.
 	if pressTime then
 		local netLag = math.clamp(workspace:GetServerTimeNow() - pressTime, 0, if isKnockOn then 0.25 else 0.18)
 		local extraBuf = if isKnockOn then (Config.Actions.KnockOnServerLeadBuffer or 0.055) else 0.025
@@ -901,6 +911,11 @@ function BallController:performStandingTackle(player: Player, root: BasePart, ai
 		return false
 	end
 
+	-- 1-second timed skill immunity: cannot poke-steal the ball from an immune skill mover
+	if self.Owner ~= nil and isPlayerSkillImmune(self.Owner) then
+		return false
+	end
+
 	local cfg = Config.Actions.StandingTackle
 	local dist = (self.Ball.Position - root.Position).Magnitude
 	if dist > (cfg.Range + 1.8) or self.Ball.Position.Y > 4.6 then
@@ -921,6 +936,11 @@ end
 
 function BallController:performSlideTackleTouch(player: Player, root: BasePart, slideDir: Vector3): boolean
 	if self.Owner == player or self.GKHasBall or self.Frozen then
+		return false
+	end
+
+	-- 1-second timed skill immunity: cannot slide-steal the ball from an immune skill mover
+	if self.Owner ~= nil and isPlayerSkillImmune(self.Owner) then
 		return false
 	end
 

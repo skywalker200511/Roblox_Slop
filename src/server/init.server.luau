@@ -1,8 +1,8 @@
 --!strict
 -- Server entry point:
 -- 1. Builds the football stadium + grey-textured circular domed dressing room lobby
---    + dedicated fan-free open Practice Field (no stands/crowd/GKs, [T] drill reset,
---    toggleable chasing & tackling Practice Defender)
+--    + dedicated fan-free open Practice Field inside the city environment
+--    (no stands/crowd/GKs, [T] drill reset, toggleable chasing & tackling Practice Defender)
 -- 2. Spawns TWO Goalkeepers (GoalkeeperNorth at -Z, GoalkeeperSouth at +Z),
 --    each synced to its defending team and launching catches to the farthest
 --    teammate strictly capped at the halfway line (Z = 0)
@@ -14,7 +14,8 @@
 -- 5. Drives the Post-Goal Scorer Celebration focus window followed by the 20Hz
 --    Goal Replay recorder + strike yardage + 3-phase speed curve + 75% skip voting
 -- 6. Authoritatively enforces action cooldowns (20s Power Shot, 5s Slide Tackle with
---    multi-target ragdoll launches, 2.5s Standing Poke) and fast ClaimBall handoff.
+--    multi-target ragdoll launches, 2.5s Standing Poke), SkillMove 1-second tackle
+--    immunity (Ball Roll & Elastico), and fast ClaimBall handoff.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -84,6 +85,7 @@ type PlayerCooldowns = {
 	powerShotReadyAt: number,
 	standingTackleReadyAt: number,
 	slideTackleReadyAt: number,
+	skillReadyAt: number,
 }
 
 type ActiveSlide = {
@@ -119,6 +121,7 @@ local function getCooldowns(player: Player): PlayerCooldowns
 			powerShotReadyAt = 0,
 			standingTackleReadyAt = 0,
 			slideTackleReadyAt = 0,
+			skillReadyAt = 0,
 		}
 		playerCooldowns[player] = cd
 	end
@@ -130,6 +133,7 @@ local function resetPlayerCooldowns(player: Player)
 	cd.powerShotReadyAt = 0
 	cd.standingTackleReadyAt = 0
 	cd.slideTackleReadyAt = 0
+	cd.skillReadyAt = 0
 end
 
 local function resetAllCooldowns()
@@ -137,6 +141,27 @@ local function resetAllCooldowns()
 		cd.powerShotReadyAt = 0
 		cd.standingTackleReadyAt = 0
 		cd.slideTackleReadyAt = 0
+		cd.skillReadyAt = 0
+	end
+end
+
+local function isPlayerSkillImmune(player: Player?): boolean
+	if not player then
+		return false
+	end
+	local char = player.Character
+	if not char then
+		return false
+	end
+	local immuneUntil = char:GetAttribute("SkillImmuneUntil")
+	return typeof(immuneUntil) == "number" and workspace:GetServerTimeNow() < immuneUntil
+end
+
+local function clearSkillImmunity(player: Player)
+	local char = player.Character
+	if char and char.Parent then
+		char:SetAttribute("SkillImmuneUntil", 0)
+		char:SetAttribute("ActiveSkillName", "")
 	end
 end
 
@@ -299,9 +324,6 @@ end
 
 local ballController: any = nil
 
--- Triggers full replicated ragdoll physics across all clients + client impulse launch.
--- Re-asserts player network ownership on the unwelded mechanism so limbs never anchor
--- the victim down on server ownership while tumbling.
 local function triggerPlayerLaunch(player: Player, impulseDir: Vector3, launchKind: string?)
 	local char = player.Character
 	local now = os.clock()
@@ -318,6 +340,8 @@ local function triggerPlayerLaunch(player: Player, impulseDir: Vector3, launchKi
 	end
 
 	if char and char.Parent then
+		char:SetAttribute("SkillImmuneUntil", 0)
+		char:SetAttribute("ActiveSkillName", "")
 		RagdollUtil.setRagdoll(char, true)
 		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if root then
@@ -365,6 +389,8 @@ local function pivotRigTo(rig: Model, targetCF: CFrame, teamSide: string)
 	rig:SetAttribute("AnimState", "Idle")
 	rig:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
 	rig:SetAttribute("PreviewCelebration", "")
+	rig:SetAttribute("SkillImmuneUntil", 0)
+	rig:SetAttribute("ActiveSkillName", "")
 	rig:SetAttribute("MoveSpeed", 0)
 	rig:SetAttribute("IsSprinting", false)
 	rig:SetAttribute("ChargeAlpha", 0)
@@ -444,6 +470,7 @@ local function resetPitchForKickoff(resetCameraForLobbyToo: boolean?)
 			continue
 		end
 		clearServerRagdoll(player)
+		clearSkillImmunity(player)
 		local st = matchManager:ensurePlayer(player)
 		local char = player.Character
 		if st.Team == "Red" or st.Team == "Blue" then
@@ -550,6 +577,8 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 		else getLobbySpawnCF(idx)
 
 	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player", profile.Loadout, if inPractice then "Blue" else st.Team)
+	rig:SetAttribute("SkillImmuneUntil", 0)
+	rig:SetAttribute("ActiveSkillName", "")
 	rig.Parent = workspace
 	player.Character = rig
 
@@ -573,6 +602,7 @@ end
 local function enterMatchOnTeam(player: Player, teamSide: string)
 	PracticeManager.exitPlayer(player)
 	clearServerRagdoll(player)
+	clearSkillImmunity(player)
 	matchManager:setPlayerTeam(player, teamSide)
 	resetPlayerCooldowns(player)
 	activeSlides[player] = nil
@@ -598,6 +628,7 @@ end
 
 local function enterPracticeMode(player: Player)
 	clearServerRagdoll(player)
+	clearSkillImmunity(player)
 	if ballController.Owner == player then
 		ballController:releasePossession(0.25)
 	end
@@ -626,6 +657,7 @@ end
 local function exitMatchToLobby(player: Player)
 	PracticeManager.exitPlayer(player)
 	clearServerRagdoll(player)
+	clearSkillImmunity(player)
 	if ballController.Owner == player then
 		ballController:releasePossession(0.25)
 	end
@@ -764,7 +796,6 @@ StateSyncRemote.OnServerEvent:Connect(function(player: Player, stateData: any)
 		return
 	end
 
-	-- Re-enable server-replicated Motor6Ds cleanly ONLY once the ragdolled player stands up
 	local ragState = ragdolledPlayers[player]
 	if ragState and typeof(stateData.animState) == "string" then
 		local now = os.clock()
@@ -811,6 +842,7 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	if isPlayerInPractice(player) then
 		if actionName == "ResetPlay" then
 			clearServerRagdoll(player)
+			clearSkillImmunity(player)
 		end
 		PracticeManager.handleAction(player, actionName, data)
 		return
@@ -830,7 +862,6 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 		return
 	end
 
-	-- Block all gameplay actions while ragdolled
 	if ragdolledPlayers[player] ~= nil then
 		return
 	end
@@ -855,7 +886,25 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 	local charge = if typeof(data.charge) == "number" then math.clamp(data.charge, 0, 1) else 0.5
 	local pressTime = if typeof(data.pressTime) == "number" then data.pressTime else nil
 
-	if actionName == "Shoot" then
+	if actionName == "SkillMove" then
+		if ballController.Owner ~= player then
+			return
+		end
+		local skillName = data.skill
+		if skillName ~= "BallRoll" and skillName ~= "Elastico" then
+			return
+		end
+		local skillsCfg = Config.Actions.Skills
+		local skillCd = if skillsCfg then (skillsCfg.Cooldown or 2.4) else 2.4
+		local immuneDur = if skillsCfg then (skillsCfg.ImmunityDuration or 1.0) else 1.0
+		if now < (cd.skillReadyAt - 0.12) then
+			return
+		end
+		cd.skillReadyAt = now + skillCd
+		char:SetAttribute("ActiveSkillName", skillName)
+		char:SetAttribute("SkillImmuneUntil", workspace:GetServerTimeNow() + immuneDur)
+		return
+	elseif actionName == "Shoot" then
 		local aerialKind = ballController:evaluateAerialKick(player, root)
 		if aerialKind then
 			if ballController:performAerialKick(root, aimDir, charge, aerialKind, player, pressTime) then
@@ -928,7 +977,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local now = os.clock()
 	local activePitchPlayers = getActivePitchPlayers()
 
-	-- Safety timeout to guarantee no player ever stays stuck in server ragdoll
 	for player, ragState in ragdolledPlayers do
 		if not player.Parent or now >= ragState.maxEndAt then
 			clearServerRagdoll(player)
@@ -976,7 +1024,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			local char = player.Character
 			local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
 			if root then
-				-- 1. Ball contact
+				-- 1. Ball contact (blocked if ball carrier is inside 1s skill immunity window)
 				if not slide.hitBall then
 					if ballController:performSlideTackleTouch(player, root, slide.dir) then
 						slide.hitBall = true
@@ -994,6 +1042,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 					end
 					local targetTeam = (target:GetAttribute("TeamSide") :: string?) or ""
 					if tacklerTeam ~= "" and targetTeam == tacklerTeam then
+						continue
+					end
+					-- Timed skill immunity: 1.0s untackleable & un-ragdollable window
+					if isPlayerSkillImmune(target) then
 						continue
 					end
 					local tChar = target.Character
