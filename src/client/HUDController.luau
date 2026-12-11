@@ -10,7 +10,8 @@
 -- - Hovering vertical world-space Stamina & Shot Power bars floating cleanly beside the player
 -- - Streams live shot-charge telemetry to ShotArcSync so teammates see your shot/pass arc in real time
 -- - Clean bottom-center pill strip: Curve badge ONLY shown when Left/Right curve is active (no CURVE: OFF),
---   Power Shot status/cooldown pill, Slide Tackle / Poke cooldown pills, and Volley/Bicycle aerial badge
+--   Power Shot status/cooldown pill, Slide Tackle / Poke / Skill Immunity & Cooldown pills,
+--   and Volley/Bicycle aerial badge
 -- - Collapsible Controls Guide positioned on the LEFT side (top-anchored below Item Shop [B] in Lobby)
 -- - Auto-hides match HUD cleanly in the Lobby, during Goal Replays, and during Halftime/Fulltime screens.
 
@@ -47,6 +48,8 @@ local THEME = {
 	Power = P.Orange,
 	CooldownBg = Color3.fromRGB(58, 22, 44),
 	CooldownText = Color3.fromRGB(255, 144, 162),
+	SkillImmuneBg = Color3.fromRGB(18, 66, 94),
+	SkillImmuneText = Color3.fromRGB(142, 246, 255),
 	Volley = P.Gold,
 	Bicycle = P.Pink,
 	Goal = P.Gold,
@@ -924,8 +927,9 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 
 	local tackleCooldownRow = Instance.new("Frame")
 	tackleCooldownRow.Name = "TackleCooldownRow"
-	tackleCooldownRow.Size = UDim2.new(0, 232, 0, 24)
-	tackleCooldownRow.Position = UDim2.new(0.5, -116, 1, -54)
+	tackleCooldownRow.AnchorPoint = Vector2.new(0.5, 1)
+	tackleCooldownRow.Size = UDim2.new(0, 380, 0, 24)
+	tackleCooldownRow.Position = UDim2.new(0.5, 0, 1, -54)
 	tackleCooldownRow.BackgroundTransparency = 1
 	tackleCooldownRow.ZIndex = 5
 	tackleCooldownRow.Parent = gui
@@ -936,10 +940,10 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	cdLayout.Padding = UDim.new(0, 8)
 	cdLayout.Parent = tackleCooldownRow
 
-	local function makeCooldownPill(name: string): TextLabel
+	local function makeCooldownPill(name: string, width: number?): (TextLabel, UIStroke)
 		local pill = Instance.new("TextLabel")
 		pill.Name = name
-		pill.Size = UDim2.new(0, 104, 0, 22)
+		pill.Size = UDim2.new(0, width or 104, 0, 22)
 		pill.BackgroundColor3 = THEME.CooldownBg
 		pill.BackgroundTransparency = 0.08
 		pill.BorderSizePixel = 0
@@ -951,13 +955,14 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 		pill.ZIndex = 6
 		pill.Parent = tackleCooldownRow
 		UIStyle.addCorner(pill, 7)
-		UIStyle.addBorder(pill, P.Pink, 1.5, 0.15)
+		local stroke = UIStyle.addBorder(pill, P.Pink, 1.5, 0.15)
 		UIStyle.addTextOutline(pill, P.InkDark, 1.2)
-		return pill
+		return pill, stroke
 	end
 
-	local slideCooldownPill = makeCooldownPill("SlideCooldownPill")
-	local pokeCooldownPill = makeCooldownPill("PokeCooldownPill")
+	local slideCooldownPill = makeCooldownPill("SlideCooldownPill", 104)
+	local pokeCooldownPill = makeCooldownPill("PokeCooldownPill", 100)
+	local skillStatusPill, skillStatusStroke = makeCooldownPill("SkillStatusPill", 136)
 
 	local airBadge = Instance.new("TextLabel")
 	airBadge.Name = "AirBadge"
@@ -1104,6 +1109,8 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.PowerStroke = powerStroke
 	self.SlideCooldownPill = slideCooldownPill
 	self.PokeCooldownPill = pokeCooldownPill
+	self.SkillStatusPill = skillStatusPill
+	self.SkillStatusStroke = skillStatusStroke
 	self.AirBadge = airBadge
 	self.AirStroke = airStroke
 	self.AirGlow = airGlow
@@ -1564,6 +1571,7 @@ function HUDController:_syncVisibility()
 		self.AirBadge.Visible = false
 		self.SlideCooldownPill.Visible = false
 		self.PokeCooldownPill.Visible = false
+		self.SkillStatusPill.Visible = false
 		self.RatingDeltaToast.Visible = false
 		self.WorldMetersBillboard.Enabled = false
 		self.FirstPersonMetersHolder.Visible = false
@@ -1647,7 +1655,9 @@ function HUDController:updateMeters(
 	hasBall: boolean,
 	powerCooldownRemain: number?,
 	slideCooldownRemain: number?,
-	pokeCooldownRemain: number?
+	pokeCooldownRemain: number?,
+	skillCooldownRemain: number?,
+	skillImmuneRemain: number?
 )
 	local s = math.clamp(staminaRatio, 0, 1)
 	local c = math.clamp(chargeRatio, 0, 1)
@@ -1669,6 +1679,7 @@ function HUDController:updateMeters(
 		self.AirBadge.Visible = false
 		self.SlideCooldownPill.Visible = false
 		self.PokeCooldownPill.Visible = false
+		self.SkillStatusPill.Visible = false
 		self.WorldMetersBillboard.Enabled = false
 		self.FirstPersonMetersHolder.Visible = false
 		self:_publishTeammateShotArc(false, 0, false, false, false, now)
@@ -1713,6 +1724,26 @@ function HUDController:updateMeters(
 		self.PokeCooldownPill.Visible = true
 	else
 		self.PokeCooldownPill.Visible = false
+	end
+
+	local immRemain = skillImmuneRemain or 0
+	local skRemain = skillCooldownRemain or 0
+	if immRemain > 0.04 then
+		self.SkillStatusPill.Size = UDim2.new(0, 146, 0, 22)
+		self.SkillStatusPill.BackgroundColor3 = THEME.SkillImmuneBg
+		self.SkillStatusPill.TextColor3 = THEME.SkillImmuneText
+		self.SkillStatusStroke.Color = P.Cyan
+		self.SkillStatusPill.Text = string.format("✦ IMMUNE %.1fs", immRemain)
+		self.SkillStatusPill.Visible = true
+	elseif skRemain > 0.05 then
+		self.SkillStatusPill.Size = UDim2.new(0, 102, 0, 22)
+		self.SkillStatusPill.BackgroundColor3 = THEME.CooldownBg
+		self.SkillStatusPill.TextColor3 = THEME.CooldownText
+		self.SkillStatusStroke.Color = P.Pink
+		self.SkillStatusPill.Text = string.format("SKILL %.1fs", skRemain)
+		self.SkillStatusPill.Visible = true
+	else
+		self.SkillStatusPill.Visible = false
 	end
 
 	if aerialOption == "BicycleKick" then

@@ -5,7 +5,7 @@
 -- loose-ball claims, 0ms local prediction with matching AeroMagnusForce on ALL
 -- possessed shots & flick-ups, pressTime latency compensation on loose-ball
 -- shots/volleys/bicycle kicks, directional Ball Roll (X) & Elastico (C) skill
--- moves with custom procedural animations & lateral ball-drag physics, Chest &
+-- moves with 1.0s timed tackle-immunity visual ring & HUD feedback, Chest &
 -- Knee cushion drops, Q/E curve toggles, LMB+RMB Power Shot (20s reuse cooldown),
 -- loose-ball shot/volley pre-loading with W ball-homing, Space off-ball Slide
 -- Tackle / on-ball Flick-Up, LMB off-ball Poke, F off-ball Jump, full Practice
@@ -210,6 +210,8 @@ function PlayerController.new(remotes: {
 	self.StandingTackleReadyAt = 0
 	self.SlideTackleReadyAt = 0
 	self.SkillReadyAt = 0
+	self.SkillImmuneUntil = 0
+	self.LastSkillName = ""
 	self.ActiveSkill = nil :: ActiveSkillState?
 	self.LastSkillSide = -1
 	self.SlideDir = Vector3.new(0, 0, -1)
@@ -310,6 +312,7 @@ function PlayerController:resetAbilityCooldowns()
 	self.StandingTackleReadyAt = 0
 	self.SlideTackleReadyAt = 0
 	self.SkillReadyAt = 0
+	self.SkillImmuneUntil = 0
 end
 
 function PlayerController:setCharacter(character: Model?)
@@ -357,6 +360,8 @@ function PlayerController:resetLocalState(targetYaw: number?)
 	end
 	self.State = "Free"
 	self.ActiveSkill = nil
+	self.SkillImmuneUntil = 0
+	self.LastSkillName = ""
 	self.LaunchMinEndTime = 0
 	self.IsChargingShot = false
 	self.IsPreloadingLoose = false
@@ -696,6 +701,7 @@ function PlayerController:triggerLaunch(impulseDir: Vector3, launchKind: string?
 	self.RmbDown = false
 	self.ActiveJumpAnim = nil
 	self.ActiveSkill = nil
+	self.SkillImmuneUntil = 0
 	self.FreeAnimName = nil
 	self.FreeAnimEndTime = 0
 	self.LocalReleaseLockUntil = now + duration + self.LaunchStandUpDuration
@@ -794,8 +800,7 @@ function PlayerController:_triggerSlideTackle(now: number)
 end
 
 -- Executes directional Ball Roll (X) or Elastico (C) while in possession.
--- Going left (A) rolls/cuts left (-1); going right (D) rolls/cuts right (+1);
--- neutral movement checks lateral drift or cleanly alternates direction.
+-- Grants a 1.0s timed tackle-immunity window (authoritatively enforced on server).
 function PlayerController:_trySkillMove(skillName: string, now: number, ball: BasePart?)
 	if not self.Root or not ball or self:_isInLobby() or self:_isPitchFrozen() then
 		return
@@ -811,8 +816,8 @@ function PlayerController:_trySkillMove(skillName: string, now: number, ball: Ba
 	local skillsCfg = Config.Actions.Skills
 	local moveCfg = if skillName == "Elastico" then skillsCfg.Elastico else skillsCfg.BallRoll
 	local duration = moveCfg.Duration or 0.45
+	local immuneDur = skillsCfg.ImmunityDuration or 1.0
 
-	-- Use camera planar forward so A (left) and D (right) ALWAYS match screen left/right!
 	local fwdDir = ShotPhysics.flatUnit(self.CameraController:getPlanarForward())
 	local rightDir = ShotPhysics.flatUnit(self.CameraController:getPlanarRight())
 
@@ -823,7 +828,6 @@ function PlayerController:_trySkillMove(skillName: string, now: number, ball: Ba
 	elseif strafeX > 0 then
 		side = 1
 	else
-		-- Check if player is already drifting laterally relative to camera
 		local lateralDot = self.CurrentVel:Dot(rightDir)
 		if math.abs(lateralDot) > 1.8 then
 			side = if lateralDot < 0 then -1 else 1
@@ -848,6 +852,8 @@ function PlayerController:_trySkillMove(skillName: string, now: number, ball: Ba
 	self.StateEndTime = now + duration
 	self.ActionCooldownUntil = now + duration * 0.92
 	self.SkillReadyAt = now + (skillsCfg.Cooldown or 2.4)
+	self.SkillImmuneUntil = now + immuneDur
+	self.LastSkillName = skillName
 	self.ActiveSkill = {
 		Name = skillName,
 		Side = side,
@@ -1248,12 +1254,10 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- Total loss of gameplay control while ragdolled or standing back up
 		if self.State == "Launched" or self.State == "StandUp" then
 			return
 		end
 
-		-- Off-Ball Jump on F (also jumps cleanly in Lobby)
 		if InputConfig.matchesInput("Jump", input) then
 			if self.Root and self.Humanoid and self.State == "Free" and not self:_isShowpieceOpen() then
 				local now = os.clock()
@@ -1269,7 +1273,6 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- Space: Jump in Lobby | Flick-Up when on-ball | Slide Tackle when off-ball
 		if InputConfig.matchesInput("FlickUp", input) or InputConfig.matchesInput("SlideTackle", input) then
 			if self.Root and self.Humanoid and self.State == "Free" and not self:_isShowpieceOpen() then
 				local now = os.clock()
@@ -1325,7 +1328,6 @@ function PlayerController:_bindInputs()
 		local ball = self:_getActiveBall()
 		local hasBall = self:_hasPossession(ball)
 
-		-- Skill Moves (On-Ball): X = Ball Roll, C = Elastico
 		if InputConfig.matchesInput("SkillBallRoll", input) then
 			if hasBall then
 				self:_trySkillMove("BallRoll", now, ball)
@@ -1338,7 +1340,6 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- Left Click: Shoot / Charge on-ball, or Poke / Standing Tackle off-ball
 		if InputConfig.matchesInput("NormalShot", input) then
 			self.LmbDown = true
 			if now < self.ActionCooldownUntil then
@@ -1371,7 +1372,6 @@ function PlayerController:_bindInputs()
 			return
 		end
 
-		-- Gamepad fallback for Standing Poke (off-ball only)
 		if InputConfig.matchesInput("StandingTackle", input) then
 			if hasBall then
 				return
@@ -1420,7 +1420,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	local forwardDist = Config.Ball.FootLeadForward + math.min(pSpeed * 0.015, 0.45)
 	local followSpeed = 36
 
-	-- Override ball path cleanly during Ball Roll (X) and Elastico (C)
 	local skill = self.ActiveSkill
 	if self.State == "Skill" and skill then
 		local u = math.clamp((os.clock() - skill.StartTime) / math.max(skill.Duration, 0.05), 0, 1)
@@ -1433,7 +1432,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 			local ease = u * u * (3 - 2 * u)
 			local startSide = -skill.Side * 0.45
 			local peakSide = skill.Side * (cfg.BallLateralOffset or 2.60)
-			-- Sweep smoothly across body, then tuck slightly back into dribbling lane at exit
 			if u <= 0.72 then
 				local p = u / 0.72
 				local pEase = p * p * (3 - 2 * p)
@@ -1449,13 +1447,11 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 			local feintPeak = -skill.Side * (cfg.FeintBallOffset or 2.55)
 			local snapPeak = skill.Side * (cfg.SnapBallOffset or 2.85)
 			if u < feintFrac then
-				-- Phase 1: Sharp outside-foot push toward -side (selling the fake)
 				local p = u / feintFrac
 				local pEase = 1 - (1 - p) * (1 - p)
 				sideWeave = feintPeak * pEase
 				forwardDist = Config.Ball.FootLeadForward + 0.35 * pEase
 			else
-				-- Phase 2: Whip ball rapidly across body to +side & ahead into space
 				local p = (u - feintFrac) / math.max(1 - feintFrac, 0.05)
 				local whip = 1 - math.pow(1 - p, 3)
 				sideWeave = feintPeak + (snapPeak - feintPeak) * whip
@@ -1603,6 +1599,7 @@ function PlayerController:update(dt: number)
 		self.PendingFirstTimeShot = nil
 		self.IsPowerShot = false
 		self.ActiveSkill = nil
+		self.SkillImmuneUntil = 0
 		self:_hideBallIndicators()
 	end
 
@@ -1630,7 +1627,6 @@ function PlayerController:update(dt: number)
 		return
 	end
 
-	-- Never fight server-replicated ragdoll state on frame 1 before LaunchPlayerRemote arrives
 	local isCharRagdolled = (char:GetAttribute("IsRagdolled") == true)
 	if self.State ~= "Launched" and not isCharRagdolled then
 		if hum.PlatformStand then
@@ -1754,14 +1750,12 @@ function PlayerController:update(dt: number)
 
 			if skill.Name == "BallRoll" then
 				local cfg = Config.Actions.Skills.BallRoll
-				-- Smooth lateral glide bell curve + forward carry
 				local latBell = math.sin(u * math.pi)
 				local latSpd = (cfg.LateralSpeed or 20.0) * (0.35 + 0.85 * latBell)
 				local fwdSpd = cfg.ForwardSpeed or 10.5
 				skillVel = skill.RightDir * (skill.Side * latSpd) + skill.ForwardDir * fwdSpd
 				desiredFace = ShotPhysics.flatUnit(skill.ForwardDir + skill.RightDir * (skill.Side * 0.22 * latBell))
 			else
-				-- Elastico: outside-foot feint away -> explosive inside-foot snap cut in chosen direction
 				local cfg = Config.Actions.Skills.Elastico
 				local feintFrac = cfg.FeintFraction or 0.40
 				if u < feintFrac then
@@ -2021,6 +2015,13 @@ function PlayerController:update(dt: number)
 	local powerRemain = math.max(0, self.PowerShotReadyAt - now)
 	local slideRemain = math.max(0, self.SlideTackleReadyAt - now)
 	local pokeRemain = math.max(0, self.StandingTackleReadyAt - now)
+	local skillRemain = math.max(0, self.SkillReadyAt - now)
+	local localImmune = math.max(0, self.SkillImmuneUntil - now)
+	local serverImmuneAttr = char:GetAttribute("SkillImmuneUntil")
+	local serverImmune = if typeof(serverImmuneAttr) == "number"
+		then math.max(0, serverImmuneAttr - workspace:GetServerTimeNow())
+		else 0
+	local skillImmuneRemain = math.max(localImmune, serverImmune)
 
 	self.HUD:updateMeters(
 		self.Stamina / Config.Movement.MaxStamina,
@@ -2032,7 +2033,9 @@ function PlayerController:update(dt: number)
 		hasBall,
 		powerRemain,
 		slideRemain,
-		pokeRemain
+		pokeRemain,
+		skillRemain,
+		skillImmuneRemain
 	)
 
 	if ball and not inLobby then
@@ -2046,7 +2049,18 @@ function PlayerController:update(dt: number)
 			else Color3.fromRGB(24, 34, 44)
 		self.BallShadow.Transparency = if hasBall then 1 elseif aerialOption then 0.30 else math.clamp(0.54 + h * 0.03, 0.54, 0.85)
 
-		if hasBall then
+		if skillImmuneRemain > 0.02 then
+			local pulse = 0.5 + 0.5 * math.sin(now * 16)
+			local shieldSize = 3.25 + 0.45 * pulse
+			local isElastico = self.LastSkillName == "Elastico" or (char:GetAttribute("ActiveSkillName") == "Elastico")
+			self.PossessionRing.Material = Enum.Material.Neon
+			self.PossessionRing.Color = if isElastico then Color3.fromRGB(255, 206, 68) else Color3.fromRGB(72, 232, 255)
+			self.PossessionRing.Size = Vector3.new(0.06, shieldSize, shieldSize)
+			self.PossessionRing.CFrame = CFrame.new(root.Position.X, 0.06, root.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
+			self.PossessionRing.Transparency = 0.22 + 0.14 * (1 - pulse)
+		elseif hasBall then
+			self.PossessionRing.Material = Enum.Material.SmoothPlastic
+			self.PossessionRing.Color = Color3.fromRGB(238, 244, 250)
 			self.PossessionRing.Size = Vector3.new(0.04, 2.5, 2.5)
 			self.PossessionRing.CFrame = CFrame.new(ball.Position.X, 0.05, ball.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
 			self.PossessionRing.Transparency = 0.55
