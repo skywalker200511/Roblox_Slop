@@ -1,6 +1,7 @@
 --!strict
--- Section 6 / Part 1: Fan-Free Open Practice Field Inside the City Environment,
--- Smooth Practice Ball Physics, [T] Drill Reset, and Toggleable Practice Defender:
+-- Section 6 / Part 4: Fan-Free Open Practice Field Inside the City Environment,
+-- Smooth Practice Ball Physics, [T] Drill Reset, Toggleable Practice Defender,
+-- and 1-Second Timed Skill Tackle Immunity:
 -- - Builds a clean, standalone open Practice Field at Z = -1400 surrounded by the
 --   city park, perimeter avenue, street lamps, trees, 360-degree city skyline
 --   buildings, and horizon hills — with ZERO stands, ZERO fans, and ZERO goalkeepers
@@ -10,8 +11,9 @@
 -- - Spawns a 32-panel Leather PracticeFootball driven by continuous VectorForce
 --   aerodynamics & Magnus curve, latency-compensated kicks/flick-ups, and fast
 --   client-assisted ball claims
--- - Supports instant [T] drill resets (`PracticeManager.resetDrill`) and the
---   opt-in chasing/tackling Practice Defender (`PracticeDefenderEnabled`).
+-- - Enforces server-authoritative 1.0s timed skill immunity during Ball Roll (X)
+--   & Elastico (C) so the Practice Defender cannot poke, dispossess, or ragdoll-
+--   launch you when you time your skill move right!
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -63,6 +65,7 @@ local ballSpin = Vector3.zero
 local pickupLockUntil = 0
 local playerPickupLockUntil: { [Player]: number } = {}
 local playerTackleGraceUntil: { [Player]: number } = {}
+local playerSkillReadyAt: { [Player]: number } = {}
 local lastFlicker: Player? = nil
 local flickStartedAt = 0
 local flickLockUntil = 0
@@ -71,6 +74,18 @@ local defenderEnabled = false
 local defender: DefenderState? = nil
 local activePracticeSlides: { [Player]: PracticeSlide } = {}
 local onLaunchPlayer: ((player: Player, impulseDir: Vector3, launchKind: string?) -> ())? = nil
+
+local function isPlayerSkillImmune(player: Player?): boolean
+	if not player then
+		return false
+	end
+	local char = player.Character
+	if not char then
+		return false
+	end
+	local immuneUntil = char:GetAttribute("SkillImmuneUntil")
+	return typeof(immuneUntil) == "number" and Workspace:GetServerTimeNow() < immuneUntil
+end
 
 local function makeArenaPart(props: {
 	Name: string,
@@ -159,10 +174,6 @@ local function makeArenaSpot(parent: Instance, name: string, pos: Vector3, diame
 	})
 end
 
--- Wraps the fan-free Practice Field inside a clean daylight city environment
--- (park lawn, concrete sidewalks, asphalt loop road, trees, slim corner training
--- light poles, 360-degree skyline buildings with window bands, and distant hills)
--- with zero stands and zero fans.
 local function buildPracticeCityEnvironment(parent: Instance, halfW: number, halfL: number)
 	local envFolder = Instance.new("Folder")
 	envFolder.Name = "PracticeCityEnvironment"
@@ -171,7 +182,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 	local ox, oz = ARENA_ORIGIN.X, ARENA_ORIGIN.Z
 	local rng = Random.new(20261211)
 
-	-- 1. Wide city park ground beneath the entire surrounding block (no void edges)
 	makeArenaPart({
 		Name = "CityParkGround",
 		Size = Vector3.new(980, 4, 980),
@@ -184,7 +194,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 		Parent = envFolder,
 	})
 
-	-- 2. Concrete sidewalk apron & dark asphalt city avenue loop around the field
 	local roadInnerX = halfW + 46
 	local roadInnerZ = halfL + 46
 	local roadWidth = 22
@@ -197,7 +206,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 	local sidewalkCol = Color3.fromRGB(192, 196, 204)
 	local stripeCol = Color3.fromRGB(234, 236, 224)
 
-	-- Sidewalk slabs framing the pitch complex
 	makeArenaPart({
 		Name = "SidewalkPerimeter",
 		Size = Vector3.new(roadSpanX + 20, 0.14, roadSpanZ + 20),
@@ -209,7 +217,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 		CastShadow = false,
 		Parent = envFolder,
 	})
-	-- Inner grass pad inside sidewalk so grass extends cleanly up to the road
 	makeArenaPart({
 		Name = "InnerParkGrass",
 		Size = Vector3.new(roadInnerX * 2 - 8, 0.16, roadInnerZ * 2 - 8),
@@ -222,7 +229,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 		Parent = envFolder,
 	})
 
-	-- 4 straight avenue segments forming the city block loop
 	for _, sign in { -1, 1 } do
 		makeArenaPart({
 			Name = "CityRoadSide",
@@ -247,7 +253,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 			Parent = envFolder,
 		})
 
-		-- Dashed center road markings
 		for zDash = -roadInnerZ, roadInnerZ, 28 do
 			makeArenaPart({
 				Name = "RoadDashZ",
@@ -274,7 +279,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 		end
 	end
 
-	-- 3. Four slim corner training light poles (no stands, no crowd)
 	local poleDistX = halfW + 16
 	local poleDistZ = halfL + 16
 	for _, sx in { -1, 1 } do
@@ -320,7 +324,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 		end
 	end
 
-	-- 4. Park trees lining the green strip outside the pitch
 	local treeCanopyColors = {
 		Color3.fromRGB(68, 132, 62),
 		Color3.fromRGB(58, 118, 54),
@@ -362,7 +365,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 		spawnTree(ox + math.cos(ang) * rx, oz + math.sin(ang) * rz)
 	end
 
-	-- 5. 360-degree City Skyline Buildings surrounding the avenue loop
 	local buildingPalette = {
 		Color3.fromRGB(168, 178, 192),
 		Color3.fromRGB(146, 158, 174),
@@ -390,7 +392,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 			Parent = envFolder,
 		})
 
-		-- Subtle rooftop penthouse / mechanical cap
 		makeArenaPart({
 			Name = "CityBuildingRoof",
 			Size = Vector3.new(w * 0.72, rng:NextNumber(3.5, 8.0), d * 0.72),
@@ -403,7 +404,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 			Parent = envFolder,
 		})
 
-		-- Crisp horizontal window bands for urban silhouette depth
 		local bands = math.min(5, math.max(2, math.floor(h / 22)))
 		for bIdx = 1, bands do
 			local wy = (bIdx / (bands + 1)) * h
@@ -422,7 +422,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 		end
 	end
 
-	-- Inner city ring (mid-rise apartments & offices right across the avenue)
 	local innerCount = 28
 	for b = 1, innerCount do
 		local ang = (b / innerCount) * math.pi * 2 + rng:NextNumber(-0.04, 0.04)
@@ -434,7 +433,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 		spawnBuilding(ox + math.cos(ang) * distX, oz + math.sin(ang) * distZ, w, d, h)
 	end
 
-	-- Outer high-rise skyline ring for tall city backdrop
 	local outerCount = 20
 	for b = 1, outerCount do
 		local ang = ((b + 0.5) / outerCount) * math.pi * 2 + rng:NextNumber(-0.05, 0.05)
@@ -446,7 +444,6 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 		spawnBuilding(ox + math.cos(ang) * distX, oz + math.sin(ang) * distZ, w, d, h)
 	end
 
-	-- 6. Soft distant rolling hills around the outer city horizon (kept well clear of main stadium)
 	for hIdx = 1, 12 do
 		local ang = (hIdx / 12) * math.pi * 2
 		local rx = 405 + rng:NextNumber(0, 40)
@@ -926,10 +923,8 @@ local function ensureArenaBuilt()
 	local lineW = Config.Pitch.LineWidth or 1.1
 	local yLine = 0.03
 
-	-- Wrap the open, fan-free Practice Field inside the city environment
 	buildPracticeCityEnvironment(folder, halfW, halfL)
 
-	-- Practice pitch turf apron
 	makeArenaPart({
 		Name = "PracticeApron",
 		Size = Vector3.new(Config.Pitch.Width + 64, 4, Config.Pitch.Length + 64),
@@ -956,7 +951,6 @@ local function ensureArenaBuilt()
 		turf.CustomPhysicalProperties = PhysicalProperties.new(0.8, 0.50, 0.26, 1, 1)
 	end
 
-	-- Full crisp regulation pitch markings (boxes, center circle, spots, penalty/corner arcs)
 	local linesFolder = Instance.new("Folder")
 	linesFolder.Name = "PracticeMarkings"
 	linesFolder.Parent = folder
@@ -1019,11 +1013,9 @@ local function ensureArenaBuilt()
 		end
 	end
 
-	-- Clean open-field goals at both ends (ZERO GKs!)
 	buildPracticeGoal(folder, "PracticeGoalNorth", Config.Goal.AwayGoalZ, -1)
 	buildPracticeGoal(folder, "PracticeGoalSouth", Config.Goal.HomeGoalZ, 1)
 
-	-- Low clean training pitch border boards + tall invisible rebound walls + Y = 92 invisible roof
 	local wallProps = PhysicalProperties.new(1.0, 0.25, 0.72, 1.0, 1.0)
 	local borderX = halfW + lineW * 0.5 + 0.7
 	local borderZ = halfL + lineW * 0.5 + 0.7
@@ -1371,7 +1363,8 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 		if not def.SlideHitTarget and targetPlayer and targetRoot then
 			local tChar = targetPlayer.Character
 			local alreadyRag = tChar ~= nil and (tChar:GetAttribute("IsRagdolled") == true or tChar:GetAttribute("AnimState") == "Launched")
-			if not alreadyRag then
+			-- 1.0s timed skill immunity: defender slide whiffs completely past an immune skill mover
+			if not alreadyRag and not isPlayerSkillImmune(targetPlayer) then
 				local diff = Vector3.new(targetRoot.Position.X - defPos.X, 0, targetRoot.Position.Z - defPos.Z)
 				if diff.Magnitude <= 6.8 and targetRoot.Position.Y <= 7.5 then
 					def.SlideHitTarget = true
@@ -1464,7 +1457,8 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 						setDefenderAnim(def, "StandingTackle", 0)
 						emitDefenderVFX(def, "GrassFlecks", 8)
 
-						if ballOwner == targetPlayer and practiceBall and practiceBall.Parent then
+						-- 1.0s timed skill immunity blocks defender pokes too
+						if ballOwner == targetPlayer and not isPlayerSkillImmune(targetPlayer) and practiceBall and practiceBall.Parent then
 							setPracticeOwner(nil)
 							practiceBall.AssemblyLinearVelocity = (flatDir + Vector3.new(0, 0.05, 0)).Unit * 16
 							pickupLockUntil = now + 0.25
@@ -1531,6 +1525,7 @@ function PracticeManager.resetDrill(player: Player)
 	ballSpin = Vector3.zero
 	pickupLockUntil = os.clock() + 0.15
 	playerPickupLockUntil[player] = 0
+	playerSkillReadyAt[player] = 0
 	playerTackleGraceUntil[player] = os.clock() + 1.2
 	activePracticeSlides[player] = nil
 	lastFlicker = nil
@@ -1557,6 +1552,8 @@ function PracticeManager.resetDrill(player: Player)
 		root.AssemblyAngularVelocity = Vector3.zero
 		char:SetAttribute("AnimState", "Idle")
 		char:SetAttribute("AnimStartTime", Workspace:GetServerTimeNow())
+		char:SetAttribute("SkillImmuneUntil", 0)
+		char:SetAttribute("ActiveSkillName", "")
 		char:SetAttribute("MoveSpeed", 0)
 		char:SetAttribute("IsSprinting", false)
 		char:SetAttribute("ChargeAlpha", 0)
@@ -1592,6 +1589,8 @@ function PracticeManager.enterPlayer(player: Player)
 		char:SetAttribute("TeamSide", "Blue")
 		char:SetAttribute("AnimState", "Idle")
 		char:SetAttribute("AnimStartTime", Workspace:GetServerTimeNow())
+		char:SetAttribute("SkillImmuneUntil", 0)
+		char:SetAttribute("ActiveSkillName", "")
 	end
 
 	PracticeManager.resetDrill(player)
@@ -1601,7 +1600,13 @@ function PracticeManager.exitPlayer(player: Player)
 	player:SetAttribute("PracticeMode", false)
 	playerPickupLockUntil[player] = nil
 	playerTackleGraceUntil[player] = nil
+	playerSkillReadyAt[player] = nil
 	activePracticeSlides[player] = nil
+	local char = player.Character
+	if char and char.Parent then
+		char:SetAttribute("SkillImmuneUntil", 0)
+		char:SetAttribute("ActiveSkillName", "")
+	end
 	if ballOwner == player then
 		setPracticeOwner(nil)
 	end
@@ -1629,6 +1634,28 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 	end
 
 	local now = os.clock()
+
+	if actionName == "SkillMove" then
+		if ballOwner ~= player then
+			return
+		end
+		local skillName = data.skill
+		if skillName ~= "BallRoll" and skillName ~= "Elastico" then
+			return
+		end
+		local skillsCfg = Config.Actions.Skills
+		local skillCd = if skillsCfg then (skillsCfg.Cooldown or 2.4) else 2.4
+		local immuneDur = if skillsCfg then (skillsCfg.ImmunityDuration or 1.0) else 1.0
+		if now < ((playerSkillReadyAt[player] or 0) - 0.12) then
+			return
+		end
+		playerSkillReadyAt[player] = now + skillCd
+		if char then
+			char:SetAttribute("ActiveSkillName", skillName)
+			char:SetAttribute("SkillImmuneUntil", Workspace:GetServerTimeNow() + immuneDur)
+		end
+		return
+	end
 
 	if actionName == "ClaimBall" then
 		if ballOwner ~= nil or now < pickupLockUntil or now < (playerPickupLockUntil[player] or 0) then
@@ -1737,7 +1764,7 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 	elseif actionName == "StandingTackle" then
 		local cfg = Config.Actions.StandingTackle
 		local flatDir = ShotPhysics.flatUnit(aimDir)
-		if ballOwner ~= player and (ball.Position - root.Position).Magnitude <= (cfg.Range + 1.5) and ball.Position.Y <= 4.6 then
+		if ballOwner ~= player and not isPlayerSkillImmune(ballOwner) and (ball.Position - root.Position).Magnitude <= (cfg.Range + 1.5) and ball.Position.Y <= 4.6 then
 			setPracticeOwner(nil)
 			ball.AssemblyLinearVelocity = (flatDir + Vector3.new(0, cfg.Lift, 0)).Unit * cfg.PokePower
 			pickupLockUntil = now + 0.25
@@ -1767,7 +1794,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			local char = player.Character
 			local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
 			if root then
-				if not slide.hitBall and practiceBall and practiceBall.Parent and ballOwner ~= player then
+				if not slide.hitBall and practiceBall and practiceBall.Parent and ballOwner ~= player and not isPlayerSkillImmune(ballOwner) then
 					if (practiceBall.Position - root.Position).Magnitude <= (Config.Actions.SlideTackle.Range + 1.5) and practiceBall.Position.Y <= 4.6 then
 						slide.hitBall = true
 						setPracticeOwner(nil)
