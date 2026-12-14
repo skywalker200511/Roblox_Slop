@@ -1,17 +1,17 @@
 --!strict
--- Client Halftime (5s) & Fulltime Match Stats / Goals / Player Ratings Screen
--- Upgraded with vibrant arcade borders, soft glow halos, and playful "slop" styling (Tasks 7–9).
+-- Section 5: Minimal Cozy "Animal Crossing" Halftime & Fulltime Match Summary Pop-Up:
+-- Warm cream rounded summary card with cocoa text, pastel Coral Red & Sky Blue
+-- pills, soft honey-butter MVP highlight, clean team stats & goal log, player
+-- ratings table, and a cozy sage "Go to Lobby" button at fulltime.
 
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local Config = require(ReplicatedStorage.Shared.Config)
 local UIStyle = require(script.Parent.UIStyle)
 
 local MatchSummaryController = {}
 MatchSummaryController.__index = MatchSummaryController
 
-local P = UIStyle.Palette
+local C = UIStyle.Cozy
 local MAX_RATING_ROWS = 8
 local MAX_GOAL_ROWS = 6
 
@@ -29,13 +29,13 @@ type RatingRowUI = {
 
 local function ratingColor(rating: number): Color3
 	if rating >= 8.5 then
-		return P.Gold
+		return C.Butter
 	elseif rating >= 7.2 then
-		return P.Lime
+		return C.Sage
 	elseif rating >= 6.0 then
-		return P.SkyBlue
+		return C.Sky
 	end
-	return Color3.fromRGB(162, 174, 204)
+	return C.CreamDeep
 end
 
 function MatchSummaryController.new(
@@ -44,15 +44,11 @@ function MatchSummaryController.new(
 	cameraController: any
 )
 	local self = setmetatable({}, MatchSummaryController)
-
 	self.MatchStateRemote = matchStateRemote
 	self.LobbyActionRemote = lobbyActionRemote
 	self.CameraController = cameraController
 	self.LocalPlayer = Players.LocalPlayer
-
 	self.IsVisible = false
-	self.CurrentPhase = ""
-	self.UnlockedCursorForFulltime = false
 
 	self:_buildUI()
 
@@ -67,14 +63,8 @@ function MatchSummaryController.new(
 	return self
 end
 
-function MatchSummaryController:_isInLobby(): boolean
-	return self.LocalPlayer:GetAttribute("InLobby") == true
-end
-
 function MatchSummaryController:_buildUI()
-	local cfg = Config.Lobby
 	local playerGui = self.LocalPlayer:WaitForChild("PlayerGui")
-
 	local existing = playerGui:FindFirstChild("MatchSummaryGui")
 	if existing then
 		existing:Destroy()
@@ -84,197 +74,183 @@ function MatchSummaryController:_buildUI()
 	gui.Name = "MatchSummaryGui"
 	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = true
-	gui.DisplayOrder = 40
+	gui.DisplayOrder = 25
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.Parent = playerGui
 
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "Backdrop"
 	backdrop.Size = UDim2.fromScale(1, 1)
-	backdrop.BackgroundColor3 = Color3.fromRGB(12, 8, 28)
-	backdrop.BackgroundTransparency = 0.24
+	backdrop.BackgroundColor3 = Color3.fromRGB(58, 48, 38)
+	backdrop.BackgroundTransparency = 0.48
 	backdrop.BorderSizePixel = 0
 	backdrop.Visible = false
 	backdrop.Parent = gui
 
 	local card = Instance.new("Frame")
 	card.Name = "SummaryCard"
-	card.Size = UDim2.new(0, 796, 0, 574)
-	card.Position = UDim2.new(0.5, -398, 0.5, -287)
-	card.BackgroundColor3 = P.BgDark
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.Size = UDim2.new(0, 784, 0, 566)
+	card.Position = UDim2.fromScale(0.5, 0.5)
+	card.BackgroundColor3 = C.Cream
 	card.BorderSizePixel = 0
 	card.ZIndex = 4
 	card.Parent = backdrop
-	UIStyle.addCorner(card, 18)
-	UIStyle.addGradient(card, Color3.fromRGB(36, 24, 78), Color3.fromRGB(18, 14, 42), 115)
-	UIStyle.addBorder(card, P.Cyan, 2.8)
-	UIStyle.addSoftGlow(card, P.Purple, 18, 8, 0.76)
-	UIStyle.addSlopShadow(card, 18, 7)
+	UIStyle.styleCozyCard(card, 24, C.Border, 6)
 
+	-- Header
 	local header = Instance.new("Frame")
-	header.Size = UDim2.new(1, 0, 0, 98)
-	header.BackgroundColor3 = Color3.fromRGB(48, 30, 98)
+	header.Size = UDim2.new(1, -24, 0, 96)
+	header.Position = UDim2.new(0, 12, 0, 12)
+	header.BackgroundColor3 = C.CreamAlt
 	header.BorderSizePixel = 0
 	header.ZIndex = 5
 	header.Parent = card
 	UIStyle.addCorner(header, 18)
-	UIStyle.addGradient(header, Color3.fromRGB(64, 38, 128), Color3.fromRGB(34, 22, 74), 90)
-	UIStyle.addTopGloss(header, 18, 4)
+	UIStyle.addBorder(header, C.BorderSoft, 1.5, 0.12)
 
 	local phaseTag = Instance.new("TextLabel")
 	phaseTag.Name = "PhaseTag"
-	phaseTag.Size = UDim2.new(0.58, 0, 0, 26)
-	phaseTag.Position = UDim2.new(0, 24, 0, 12)
+	phaseTag.Size = UDim2.new(0.60, 0, 0, 24)
+	phaseTag.Position = UDim2.new(0, 18, 0, 10)
 	phaseTag.BackgroundTransparency = 1
-	phaseTag.Font = Enum.Font.GothamBlack
+	phaseTag.Font = Enum.Font.FredokaOne
 	phaseTag.TextXAlignment = Enum.TextXAlignment.Left
-	phaseTag.Text = "★ HALFTIME  •  CHANGING SIDES"
-	phaseTag.TextColor3 = P.Gold
-	phaseTag.TextSize = 16
+	phaseTag.Text = "Halftime • Changing Sides"
+	phaseTag.TextColor3 = C.Cocoa
+	phaseTag.TextSize = 18
 	phaseTag.ZIndex = 6
 	phaseTag.Parent = header
-	UIStyle.addTextOutline(phaseTag, P.InkDark, 1.8)
 
 	local countdownPill = Instance.new("TextLabel")
 	countdownPill.Name = "CountdownPill"
-	countdownPill.Size = UDim2.new(0, 214, 0, 28)
-	countdownPill.Position = UDim2.new(1, -238, 0, 12)
-	countdownPill.BackgroundColor3 = P.BgDark
+	countdownPill.Size = UDim2.new(0, 196, 0, 28)
+	countdownPill.Position = UDim2.new(1, -210, 0, 10)
+	countdownPill.BackgroundColor3 = C.Cream
 	countdownPill.BorderSizePixel = 0
 	countdownPill.Font = Enum.Font.GothamBlack
 	countdownPill.Text = "2ND HALF IN 5s"
-	countdownPill.TextColor3 = P.Cyan
-	countdownPill.TextSize = 13
+	countdownPill.TextColor3 = C.SkyDark
+	countdownPill.TextSize = 12
 	countdownPill.ZIndex = 6
 	countdownPill.Parent = header
-	UIStyle.addCorner(countdownPill, 9)
-	UIStyle.addBorder(countdownPill, P.Cyan, 1.6, 0.15)
+	UIStyle.addCorner(countdownPill, 14)
+	UIStyle.addBorder(countdownPill, C.Border, 1.4, 0.12)
 
 	local scoreRow = Instance.new("Frame")
-	scoreRow.Size = UDim2.new(1, -48, 0, 46)
-	scoreRow.Position = UDim2.new(0, 24, 0, 44)
+	scoreRow.Size = UDim2.new(1, -36, 0, 44)
+	scoreRow.Position = UDim2.new(0, 18, 0, 44)
 	scoreRow.BackgroundTransparency = 1
 	scoreRow.ZIndex = 6
 	scoreRow.Parent = header
 
 	local redPill = Instance.new("TextLabel")
-	redPill.Size = UDim2.new(0, 126, 0, 38)
-	redPill.Position = UDim2.new(0.5, -228, 0.5, -19)
-	redPill.BackgroundColor3 = Color3.fromRGB(244, 78, 102)
+	redPill.Size = UDim2.new(0, 124, 0, 34)
+	redPill.Position = UDim2.new(0.5, -222, 0.5, -17)
+	redPill.BackgroundColor3 = C.Coral
 	redPill.BorderSizePixel = 0
-	redPill.Font = Enum.Font.GothamBlack
-	redPill.Text = "RED SQUAD"
-	redPill.TextColor3 = Color3.fromRGB(255, 255, 255)
-	redPill.TextSize = 15
-	redPill.Rotation = -1.2
+	redPill.Font = Enum.Font.FredokaOne
+	redPill.Text = "Red Squad"
+	redPill.TextColor3 = C.White
+	redPill.TextSize = 16
 	redPill.ZIndex = 7
 	redPill.Parent = scoreRow
-	UIStyle.addCorner(redPill, 10)
-	UIStyle.addBorder(redPill, Color3.fromRGB(255, 178, 190), 1.8)
-	UIStyle.addTextOutline(redPill, Color3.fromRGB(92, 16, 30), 1.6)
+	UIStyle.addCorner(redPill, 17)
 
 	local scoreMain = Instance.new("TextLabel")
 	scoreMain.Name = "ScoreMain"
-	scoreMain.Size = UDim2.new(0, 184, 1, 0)
-	scoreMain.Position = UDim2.new(0.5, -92, 0, 0)
+	scoreMain.Size = UDim2.new(0, 176, 1, 0)
+	scoreMain.Position = UDim2.new(0.5, -88, 0, 0)
 	scoreMain.BackgroundTransparency = 1
-	scoreMain.Font = Enum.Font.GothamBlack
-	scoreMain.Text = "0  -  0"
-	scoreMain.TextColor3 = P.Text
-	scoreMain.TextSize = 36
+	scoreMain.Font = Enum.Font.FredokaOne
+	scoreMain.Text = "0  –  0"
+	scoreMain.TextColor3 = C.Cocoa
+	scoreMain.TextSize = 34
 	scoreMain.ZIndex = 7
 	scoreMain.Parent = scoreRow
-	UIStyle.addTextOutline(scoreMain, P.InkDark, 2.6)
 
 	local bluePill = Instance.new("TextLabel")
-	bluePill.Size = UDim2.new(0, 126, 0, 38)
-	bluePill.Position = UDim2.new(0.5, 102, 0.5, -19)
-	bluePill.BackgroundColor3 = Color3.fromRGB(68, 162, 255)
+	bluePill.Size = UDim2.new(0, 124, 0, 34)
+	bluePill.Position = UDim2.new(0.5, 98, 0.5, -17)
+	bluePill.BackgroundColor3 = C.Sky
 	bluePill.BorderSizePixel = 0
-	bluePill.Font = Enum.Font.GothamBlack
-	bluePill.Text = "BLUE SQUAD"
-	bluePill.TextColor3 = Color3.fromRGB(255, 255, 255)
-	bluePill.TextSize = 15
-	bluePill.Rotation = 1.2
+	bluePill.Font = Enum.Font.FredokaOne
+	bluePill.Text = "Blue Squad"
+	bluePill.TextColor3 = C.White
+	bluePill.TextSize = 16
 	bluePill.ZIndex = 7
 	bluePill.Parent = scoreRow
-	UIStyle.addCorner(bluePill, 10)
-	UIStyle.addBorder(bluePill, Color3.fromRGB(168, 224, 255), 1.8)
-	UIStyle.addTextOutline(bluePill, Color3.fromRGB(14, 44, 96), 1.6)
+	UIStyle.addCorner(bluePill, 17)
 
+	-- Left Column (MVP + Team Stats + Goals)
 	local leftCol = Instance.new("Frame")
-	leftCol.Size = UDim2.new(0, 268, 0, 392)
-	leftCol.Position = UDim2.new(0, 20, 0, 110)
-	leftCol.BackgroundColor3 = Color3.fromRGB(30, 22, 62)
+	leftCol.Size = UDim2.new(0, 264, 0, 382)
+	leftCol.Position = UDim2.new(0, 16, 0, 118)
+	leftCol.BackgroundColor3 = C.CreamAlt
 	leftCol.BorderSizePixel = 0
 	leftCol.ZIndex = 5
 	leftCol.Parent = card
-	UIStyle.addCorner(leftCol, 13)
-	UIStyle.addBorder(leftCol, P.Purple, 1.8, 0.18)
+	UIStyle.addCorner(leftCol, 16)
+	UIStyle.addBorder(leftCol, C.BorderSoft, 1.5, 0.12)
 
 	local mvpBox = Instance.new("Frame")
 	mvpBox.Name = "MVPBox"
-	mvpBox.Size = UDim2.new(1, -20, 0, 64)
+	mvpBox.Size = UDim2.new(1, -20, 0, 62)
 	mvpBox.Position = UDim2.new(0, 10, 0, 10)
-	mvpBox.BackgroundColor3 = Color3.fromRGB(66, 44, 24)
+	mvpBox.BackgroundColor3 = C.ButterSoft
 	mvpBox.BorderSizePixel = 0
-	mvpBox.Rotation = -0.8
 	mvpBox.ZIndex = 6
 	mvpBox.Parent = leftCol
-	UIStyle.addCorner(mvpBox, 11)
-	UIStyle.addGradient(mvpBox, Color3.fromRGB(86, 56, 22), Color3.fromRGB(48, 30, 24), 90)
-	UIStyle.addBorder(mvpBox, P.Gold, 2.2)
-	UIStyle.addSoftGlow(mvpBox, P.Gold, 11, 4, 0.80)
+	UIStyle.addCorner(mvpBox, 14)
+	UIStyle.addBorder(mvpBox, C.Butter, 1.8, 0.12)
 
 	local mvpTitle = Instance.new("TextLabel")
-	mvpTitle.Size = UDim2.new(1, -16, 0, 18)
+	mvpTitle.Size = UDim2.new(1, -16, 0, 16)
 	mvpTitle.Position = UDim2.new(0, 10, 0, 6)
 	mvpTitle.BackgroundTransparency = 1
 	mvpTitle.Font = Enum.Font.GothamBlack
 	mvpTitle.TextXAlignment = Enum.TextXAlignment.Left
-	mvpTitle.Text = "★  MATCH MVP"
-	mvpTitle.TextColor3 = P.Gold
-	mvpTitle.TextSize = 11
+	mvpTitle.Text = "MATCH MVP"
+	mvpTitle.TextColor3 = C.ButterDark
+	mvpTitle.TextSize = 10
 	mvpTitle.ZIndex = 7
 	mvpTitle.Parent = mvpBox
 
 	local mvpName = Instance.new("TextLabel")
-	mvpName.Size = UDim2.new(1, -76, 0, 28)
-	mvpName.Position = UDim2.new(0, 10, 0, 28)
+	mvpName.Size = UDim2.new(1, -74, 0, 26)
+	mvpName.Position = UDim2.new(0, 10, 0, 26)
 	mvpName.BackgroundTransparency = 1
-	mvpName.Font = Enum.Font.GothamBlack
+	mvpName.Font = Enum.Font.FredokaOne
 	mvpName.TextXAlignment = Enum.TextXAlignment.Left
 	mvpName.TextTruncate = Enum.TextTruncate.AtEnd
 	mvpName.Text = "-"
-	mvpName.TextColor3 = P.Text
-	mvpName.TextSize = 17
+	mvpName.TextColor3 = C.Cocoa
+	mvpName.TextSize = 18
 	mvpName.ZIndex = 7
 	mvpName.Parent = mvpBox
-	UIStyle.addTextOutline(mvpName, P.InkDark, 1.5)
 
 	local mvpRating = Instance.new("TextLabel")
-	mvpRating.Size = UDim2.new(0, 54, 0, 32)
-	mvpRating.Position = UDim2.new(1, -64, 0, 22)
-	mvpRating.BackgroundColor3 = P.Gold
+	mvpRating.Size = UDim2.new(0, 52, 0, 30)
+	mvpRating.Position = UDim2.new(1, -60, 0, 20)
+	mvpRating.BackgroundColor3 = C.Butter
 	mvpRating.BorderSizePixel = 0
-	mvpRating.Font = Enum.Font.GothamBlack
+	mvpRating.Font = Enum.Font.FredokaOne
 	mvpRating.Text = "6.0"
-	mvpRating.TextColor3 = P.InkDark
+	mvpRating.TextColor3 = C.Cocoa
 	mvpRating.TextSize = 16
 	mvpRating.ZIndex = 7
 	mvpRating.Parent = mvpBox
-	UIStyle.addCorner(mvpRating, 8)
-	UIStyle.addBorder(mvpRating, Color3.fromRGB(255, 246, 198), 1.5)
+	UIStyle.addCorner(mvpRating, 12)
 
 	local statsHeader = Instance.new("TextLabel")
-	statsHeader.Size = UDim2.new(1, -20, 0, 20)
-	statsHeader.Position = UDim2.new(0, 10, 0, 84)
+	statsHeader.Size = UDim2.new(1, -20, 0, 18)
+	statsHeader.Position = UDim2.new(0, 12, 0, 82)
 	statsHeader.BackgroundTransparency = 1
 	statsHeader.Font = Enum.Font.GothamBlack
 	statsHeader.TextXAlignment = Enum.TextXAlignment.Left
 	statsHeader.Text = "TEAM STATS"
-	statsHeader.TextColor3 = P.Cyan
-	statsHeader.TextSize = 12
+	statsHeader.TextColor3 = C.CocoaSoft
+	statsHeader.TextSize = 11
 	statsHeader.ZIndex = 6
 	statsHeader.Parent = leftCol
 
@@ -282,20 +258,19 @@ function MatchSummaryController:_buildUI()
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, -20, 0, 25)
 		row.Position = UDim2.new(0, 10, 0, yPos)
-		row.BackgroundColor3 = P.Panel
+		row.BackgroundColor3 = C.Cream
 		row.BorderSizePixel = 0
 		row.ZIndex = 6
 		row.Parent = leftCol
-		UIStyle.addCorner(row, 7)
-		UIStyle.addBorder(row, Color3.fromRGB(82, 68, 134), 1.0, 0.35)
+		UIStyle.addCorner(row, 10)
 
 		local leftVal = Instance.new("TextLabel")
 		leftVal.Size = UDim2.new(0.28, 0, 1, 0)
 		leftVal.BackgroundTransparency = 1
-		leftVal.Font = Enum.Font.GothamBlack
+		leftVal.Font = Enum.Font.FredokaOne
 		leftVal.Text = "0"
-		leftVal.TextColor3 = Color3.fromRGB(255, 146, 162)
-		leftVal.TextSize = 14
+		leftVal.TextColor3 = C.CoralDark
+		leftVal.TextSize = 15
 		leftVal.ZIndex = 7
 		leftVal.Parent = row
 
@@ -305,8 +280,8 @@ function MatchSummaryController:_buildUI()
 		midLbl.BackgroundTransparency = 1
 		midLbl.Font = Enum.Font.GothamBold
 		midLbl.Text = labelStr
-		midLbl.TextColor3 = P.Muted
-		midLbl.TextSize = 11
+		midLbl.TextColor3 = C.CocoaSoft
+		midLbl.TextSize = 10
 		midLbl.ZIndex = 7
 		midLbl.Parent = row
 
@@ -314,39 +289,39 @@ function MatchSummaryController:_buildUI()
 		rightVal.Size = UDim2.new(0.28, 0, 1, 0)
 		rightVal.Position = UDim2.new(0.72, 0, 0, 0)
 		rightVal.BackgroundTransparency = 1
-		rightVal.Font = Enum.Font.GothamBlack
+		rightVal.Font = Enum.Font.FredokaOne
 		rightVal.Text = "0"
-		rightVal.TextColor3 = Color3.fromRGB(132, 206, 255)
-		rightVal.TextSize = 14
+		rightVal.TextColor3 = C.SkyDark
+		rightVal.TextSize = 15
 		rightVal.ZIndex = 7
 		rightVal.Parent = row
 
 		return leftVal, rightVal
 	end
 
-	local redShotsLbl, blueShotsLbl = makeStatRow(108, "SHOTS")
-	local redTacklesLbl, blueTacklesLbl = makeStatRow(137, "TACKLES")
-	local redTouchesLbl, blueTouchesLbl = makeStatRow(166, "TOUCHES")
+	local redShotsLbl, blueShotsLbl = makeStatRow(104, "SHOTS")
+	local redTacklesLbl, blueTacklesLbl = makeStatRow(133, "TACKLES")
+	local redTouchesLbl, blueTouchesLbl = makeStatRow(162, "TOUCHES")
 
 	local goalsHeader = Instance.new("TextLabel")
-	goalsHeader.Size = UDim2.new(1, -20, 0, 20)
-	goalsHeader.Position = UDim2.new(0, 10, 0, 202)
+	goalsHeader.Size = UDim2.new(1, -20, 0, 18)
+	goalsHeader.Position = UDim2.new(0, 12, 0, 198)
 	goalsHeader.BackgroundTransparency = 1
 	goalsHeader.Font = Enum.Font.GothamBlack
 	goalsHeader.TextXAlignment = Enum.TextXAlignment.Left
 	goalsHeader.Text = "GOALS"
-	goalsHeader.TextColor3 = P.Pink
-	goalsHeader.TextSize = 12
+	goalsHeader.TextColor3 = C.CocoaSoft
+	goalsHeader.TextSize = 11
 	goalsHeader.ZIndex = 6
 	goalsHeader.Parent = leftCol
 
 	local noGoalsLbl = Instance.new("TextLabel")
 	noGoalsLbl.Size = UDim2.new(1, -20, 0, 28)
-	noGoalsLbl.Position = UDim2.new(0, 10, 0, 228)
+	noGoalsLbl.Position = UDim2.new(0, 10, 0, 222)
 	noGoalsLbl.BackgroundTransparency = 1
 	noGoalsLbl.Font = Enum.Font.GothamBold
-	noGoalsLbl.Text = "NO GOALS SCORED YET"
-	noGoalsLbl.TextColor3 = P.Muted
+	noGoalsLbl.Text = "No goals scored yet"
+	noGoalsLbl.TextColor3 = C.CocoaSoft
 	noGoalsLbl.TextSize = 12
 	noGoalsLbl.ZIndex = 6
 	noGoalsLbl.Parent = leftCol
@@ -355,19 +330,19 @@ function MatchSummaryController:_buildUI()
 	for i = 1, MAX_GOAL_ROWS do
 		local gl = Instance.new("TextLabel")
 		gl.Size = UDim2.new(1, -20, 0, 22)
-		gl.Position = UDim2.new(0, 10, 0, 226 + (i - 1) * 25)
-		gl.BackgroundColor3 = P.Panel
+		gl.Position = UDim2.new(0, 10, 0, 220 + (i - 1) * 25)
+		gl.BackgroundColor3 = C.Cream
 		gl.BorderSizePixel = 0
 		gl.Font = Enum.Font.GothamBold
 		gl.TextXAlignment = Enum.TextXAlignment.Left
 		gl.TextTruncate = Enum.TextTruncate.AtEnd
 		gl.Text = ""
-		gl.TextColor3 = P.Text
+		gl.TextColor3 = C.Cocoa
 		gl.TextSize = 11
 		gl.Visible = false
 		gl.ZIndex = 6
 		gl.Parent = leftCol
-		UIStyle.addCorner(gl, 6)
+		UIStyle.addCorner(gl, 8)
 		local pad = Instance.new("UIPadding")
 		pad.PaddingLeft = UDim.new(0, 8)
 		pad.PaddingRight = UDim.new(0, 8)
@@ -375,36 +350,37 @@ function MatchSummaryController:_buildUI()
 		goalRows[i] = gl
 	end
 
+	-- Right Column (Player Ratings Table)
 	local rightCol = Instance.new("Frame")
-	rightCol.Size = UDim2.new(0, 474, 0, 392)
-	rightCol.Position = UDim2.new(0, 302, 0, 110)
-	rightCol.BackgroundColor3 = Color3.fromRGB(30, 22, 62)
+	rightCol.Size = UDim2.new(0, 476, 0, 382)
+	rightCol.Position = UDim2.new(0, 292, 0, 118)
+	rightCol.BackgroundColor3 = C.CreamAlt
 	rightCol.BorderSizePixel = 0
 	rightCol.ZIndex = 5
 	rightCol.Parent = card
-	UIStyle.addCorner(rightCol, 13)
-	UIStyle.addBorder(rightCol, P.Purple, 1.8, 0.18)
+	UIStyle.addCorner(rightCol, 16)
+	UIStyle.addBorder(rightCol, C.BorderSoft, 1.5, 0.12)
 
 	local ratingsTitle = Instance.new("TextLabel")
-	ratingsTitle.Size = UDim2.new(1, -20, 0, 22)
+	ratingsTitle.Size = UDim2.new(1, -20, 0, 20)
 	ratingsTitle.Position = UDim2.new(0, 12, 0, 10)
 	ratingsTitle.BackgroundTransparency = 1
 	ratingsTitle.Font = Enum.Font.GothamBlack
 	ratingsTitle.TextXAlignment = Enum.TextXAlignment.Left
 	ratingsTitle.Text = "PLAYER RATINGS"
-	ratingsTitle.TextColor3 = P.Gold
-	ratingsTitle.TextSize = 12
+	ratingsTitle.TextColor3 = C.CocoaSoft
+	ratingsTitle.TextSize = 11
 	ratingsTitle.ZIndex = 6
 	ratingsTitle.Parent = rightCol
 
 	local tblHeader = Instance.new("Frame")
 	tblHeader.Size = UDim2.new(1, -20, 0, 24)
 	tblHeader.Position = UDim2.new(0, 10, 0, 34)
-	tblHeader.BackgroundColor3 = P.PanelBright
+	tblHeader.BackgroundColor3 = C.CreamDeep
 	tblHeader.BorderSizePixel = 0
 	tblHeader.ZIndex = 6
 	tblHeader.Parent = rightCol
-	UIStyle.addCorner(tblHeader, 7)
+	UIStyle.addCorner(tblHeader, 10)
 
 	local function addColHeader(txt: string, xPos: number, width: number, align: Enum.TextXAlignment)
 		local h = Instance.new("TextLabel")
@@ -414,8 +390,8 @@ function MatchSummaryController:_buildUI()
 		h.Font = Enum.Font.GothamBlack
 		h.TextXAlignment = align
 		h.Text = txt
-		h.TextColor3 = P.Cyan
-		h.TextSize = 11
+		h.TextColor3 = C.CocoaSoft
+		h.TextSize = 10
 		h.ZIndex = 7
 		h.Parent = tblHeader
 	end
@@ -432,15 +408,14 @@ function MatchSummaryController:_buildUI()
 	local ratingRows: { RatingRowUI } = table.create(MAX_RATING_ROWS)
 	for i = 1, MAX_RATING_ROWS do
 		local rf = Instance.new("Frame")
-		rf.Size = UDim2.new(1, -20, 0, 35)
-		rf.Position = UDim2.new(0, 10, 0, 64 + (i - 1) * 39)
-		rf.BackgroundColor3 = if i % 2 == 1 then P.Panel else Color3.fromRGB(36, 28, 72)
+		rf.Size = UDim2.new(1, -20, 0, 34)
+		rf.Position = UDim2.new(0, 10, 0, 64 + (i - 1) * 38)
+		rf.BackgroundColor3 = if i % 2 == 1 then C.Cream else Color3.fromRGB(251, 245, 232)
 		rf.BorderSizePixel = 0
 		rf.Visible = false
 		rf.ZIndex = 6
 		rf.Parent = rightCol
-		UIStyle.addCorner(rf, 8)
-		UIStyle.addBorder(rf, Color3.fromRGB(84, 68, 138), 1.0, 0.45)
+		UIStyle.addCorner(rf, 10)
 
 		local rankLbl = Instance.new("TextLabel")
 		rankLbl.Size = UDim2.new(0, 24, 1, 0)
@@ -448,8 +423,8 @@ function MatchSummaryController:_buildUI()
 		rankLbl.BackgroundTransparency = 1
 		rankLbl.Font = Enum.Font.GothamBlack
 		rankLbl.Text = tostring(i)
-		rankLbl.TextColor3 = if i == 1 then P.Gold else P.Muted
-		rankLbl.TextSize = 13
+		rankLbl.TextColor3 = if i == 1 then C.ButterDark else C.CocoaSoft
+		rankLbl.TextSize = 12
 		rankLbl.ZIndex = 7
 		rankLbl.Parent = rf
 
@@ -461,23 +436,23 @@ function MatchSummaryController:_buildUI()
 		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
 		nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
 		nameLbl.Text = ""
-		nameLbl.TextColor3 = P.Text
-		nameLbl.TextSize = 13
+		nameLbl.TextColor3 = C.Cocoa
+		nameLbl.TextSize = 12
 		nameLbl.ZIndex = 7
 		nameLbl.Parent = rf
 
 		local teamBadge = Instance.new("TextLabel")
-		teamBadge.Size = UDim2.new(0, 52, 0, 21)
+		teamBadge.Size = UDim2.new(0, 52, 0, 20)
 		teamBadge.Position = UDim2.new(0, 192, 0.5, -10)
-		teamBadge.BackgroundColor3 = cfg.BlueColor
+		teamBadge.BackgroundColor3 = C.Sky
 		teamBadge.BorderSizePixel = 0
 		teamBadge.Font = Enum.Font.GothamBlack
 		teamBadge.Text = "BLUE"
-		teamBadge.TextColor3 = Color3.fromRGB(255, 255, 255)
-		teamBadge.TextSize = 10
+		teamBadge.TextColor3 = C.White
+		teamBadge.TextSize = 9
 		teamBadge.ZIndex = 7
 		teamBadge.Parent = rf
-		UIStyle.addCorner(teamBadge, 6)
+		UIStyle.addCorner(teamBadge, 10)
 
 		local function makeNumCol(xPos: number): TextLabel
 			local l = Instance.new("TextLabel")
@@ -486,8 +461,8 @@ function MatchSummaryController:_buildUI()
 			l.BackgroundTransparency = 1
 			l.Font = Enum.Font.GothamBold
 			l.Text = "0"
-			l.TextColor3 = P.Text
-			l.TextSize = 13
+			l.TextColor3 = C.Cocoa
+			l.TextSize = 12
 			l.ZIndex = 7
 			l.Parent = rf
 			return l
@@ -499,18 +474,17 @@ function MatchSummaryController:_buildUI()
 		local tkLbl = makeNumCol(352)
 
 		local rtgBadge = Instance.new("TextLabel")
-		rtgBadge.Size = UDim2.new(0, 50, 0, 24)
-		rtgBadge.Position = UDim2.new(0, 392, 0.5, -12)
-		rtgBadge.BackgroundColor3 = cfg.BlueColor
+		rtgBadge.Size = UDim2.new(0, 48, 0, 22)
+		rtgBadge.Position = UDim2.new(0, 393, 0.5, -11)
+		rtgBadge.BackgroundColor3 = C.Sky
 		rtgBadge.BorderSizePixel = 0
-		rtgBadge.Font = Enum.Font.GothamBlack
+		rtgBadge.Font = Enum.Font.FredokaOne
 		rtgBadge.Text = "6.0"
-		rtgBadge.TextColor3 = P.InkDark
+		rtgBadge.TextColor3 = C.Cocoa
 		rtgBadge.TextSize = 13
 		rtgBadge.ZIndex = 7
 		rtgBadge.Parent = rf
-		UIStyle.addCorner(rtgBadge, 7)
-		UIStyle.addBorder(rtgBadge, Color3.fromRGB(255, 255, 255), 1.2, 0.45)
+		UIStyle.addCorner(rtgBadge, 11)
 
 		ratingRows[i] = {
 			Frame = rf,
@@ -525,44 +499,42 @@ function MatchSummaryController:_buildUI()
 		}
 	end
 
+	-- Footer
 	local footer = Instance.new("Frame")
-	footer.Size = UDim2.new(1, -40, 0, 50)
-	footer.Position = UDim2.new(0, 20, 1, -60)
+	footer.Size = UDim2.new(1, -36, 0, 48)
+	footer.Position = UDim2.new(0, 18, 1, -56)
 	footer.BackgroundTransparency = 1
 	footer.ZIndex = 5
 	footer.Parent = card
 
 	local footerHint = Instance.new("TextLabel")
-	footerHint.Name = "FooterHint"
 	footerHint.Size = UDim2.new(0.62, 0, 1, 0)
 	footerHint.BackgroundTransparency = 1
 	footerHint.Font = Enum.Font.GothamBold
 	footerHint.TextXAlignment = Enum.TextXAlignment.Left
-	footerHint.Text = "SIDES SWAP AUTOMATICALLY FOR THE SECOND HALF"
-	footerHint.TextColor3 = P.Muted
-	footerHint.TextSize = 13
+	footerHint.Text = "Sides swap automatically for the second half"
+	footerHint.TextColor3 = C.CocoaSoft
+	footerHint.TextSize = 12
 	footerHint.ZIndex = 6
 	footerHint.Parent = footer
 
 	local goToLobbyBtn = Instance.new("TextButton")
 	goToLobbyBtn.Name = "GoToLobbyButton"
-	goToLobbyBtn.Size = UDim2.new(0, 220, 0, 44)
-	goToLobbyBtn.Position = UDim2.new(1, -220, 0.5, -22)
-	goToLobbyBtn.BackgroundColor3 = Color3.fromRGB(64, 214, 128)
+	goToLobbyBtn.Size = UDim2.new(0, 196, 0, 40)
+	goToLobbyBtn.Position = UDim2.new(1, -196, 0.5, -20)
+	goToLobbyBtn.BackgroundColor3 = C.Sage
 	goToLobbyBtn.BorderSizePixel = 0
 	goToLobbyBtn.AutoButtonColor = true
-	goToLobbyBtn.Font = Enum.Font.GothamBlack
-	goToLobbyBtn.Text = "GO TO LOBBY ▶"
-	goToLobbyBtn.TextColor3 = P.InkDark
+	goToLobbyBtn.Font = Enum.Font.FredokaOne
+	goToLobbyBtn.Text = "Go to Lobby"
+	goToLobbyBtn.TextColor3 = C.White
 	goToLobbyBtn.TextSize = 16
 	goToLobbyBtn.Visible = false
 	goToLobbyBtn.ZIndex = 7
 	goToLobbyBtn.Parent = footer
-	UIStyle.addCorner(goToLobbyBtn, 12)
-	UIStyle.addGradient(goToLobbyBtn, P.Lime, Color3.fromRGB(48, 184, 112), 90)
-	UIStyle.addBorder(goToLobbyBtn, Color3.fromRGB(214, 255, 228), 2.0)
-	UIStyle.addSoftGlow(goToLobbyBtn, P.Lime, 12, 4, 0.80)
-	UIStyle.addSlopShadow(goToLobbyBtn, 12, 3)
+	UIStyle.addCorner(goToLobbyBtn, 20)
+	UIStyle.addBorder(goToLobbyBtn, C.SageDark, 1.6, 0.25)
+	UIStyle.addCozyShadow(goToLobbyBtn, 20, 3, 0.82)
 
 	goToLobbyBtn.MouseButton1Click:Connect(function()
 		self.LobbyActionRemote:FireServer("ExitToLobby", {})
@@ -591,92 +563,76 @@ function MatchSummaryController:_buildUI()
 end
 
 function MatchSummaryController:showOverlay(payload: { [string]: any })
-	if self:_isInLobby() then
-		self:hideOverlay()
-		return
-	end
+	local isFulltime = (payload.phase == "Fulltime")
+	local redScore = tonumber(payload.redScore) or 0
+	local blueScore = tonumber(payload.blueScore) or 0
+	local countdown = math.max(0, tonumber(payload.countdown) or 0)
+	local winnerText = if typeof(payload.winnerText) == "string" then payload.winnerText else "DRAW"
 
-	local cfg = Config.Lobby
-	local phase = (payload.phase :: string?) or "Halftime"
-	local isFulltime = (phase == "Fulltime")
-	local redScore = (payload.redScore :: number?) or 0
-	local blueScore = (payload.blueScore :: number?) or 0
-	local countdown = (payload.countdown :: number?) or 0
-	local winnerText = (payload.winnerText :: string?) or "DRAW"
-
-	self.CurrentPhase = phase
-	self.IsVisible = true
-	self.Backdrop.Visible = true
-
-	self.ScoreMain.Text = string.format("%d  -  %d", redScore, blueScore)
+	self.ScoreMain.Text = string.format("%d  –  %d", redScore, blueScore)
 
 	if isFulltime then
-		self.PhaseTag.Text = string.format("★ FULLTIME  •  %s", winnerText)
+		self.PhaseTag.Text = string.format("Fulltime • %s", winnerText)
 		self.CountdownPill.Text = string.format("NEXT MATCH IN %ds", countdown)
-		self.MVPTitle.Text = "★  MATCH MVP"
-		self.FooterHint.Text = "STAY ON PITCH FOR NEXT MATCH OR RETURN TO DRESSING ROOM"
+		self.MVPTitle.Text = "MATCH MVP"
+		self.FooterHint.Text = "Stay on the pitch for the next match or head back to the lobby"
 		self.GoToLobbyButton.Visible = true
-
-		if not self.UnlockedCursorForFulltime and self.CameraController then
-			self.UnlockedCursorForFulltime = true
-			self.CameraController:setMouseLocked(false)
+		if self.CameraController then
+			if self.CameraController.setCursorUnlocked then
+				self.CameraController:setCursorUnlocked(true)
+			elseif self.CameraController.setMouseLock then
+				self.CameraController:setMouseLock(false)
+			end
 		end
 	else
-		self.PhaseTag.Text = "★ HALFTIME  •  CHANGING SIDES"
+		self.PhaseTag.Text = "Halftime • Changing Sides"
 		self.CountdownPill.Text = string.format("2ND HALF IN %ds", countdown)
-		self.MVPTitle.Text = "★  1ST HALF LEADER"
-		self.FooterHint.Text = "TEAMS & GOALKEEPERS SWAP ENDS FOR THE SECOND HALF"
+		self.MVPTitle.Text = "1ST HALF LEADER"
+		self.FooterHint.Text = "Teams & goalkeepers swap ends for the second half"
 		self.GoToLobbyButton.Visible = false
 	end
 
 	local mvp = payload.mvp
 	if typeof(mvp) == "table" then
-		local rVal = (mvp.Rating :: number?) or 6.0
-		self.MVPName.Text = (mvp.Name :: string?) or "-"
-		self.MVPRating.Text = string.format("%.1f", rVal)
-		self.MVPRating.BackgroundColor3 = ratingColor(rVal)
+		self.MVPName.Text = tostring(mvp.Name or "-")
+		self.MVPRating.Text = string.format("%.1f", tonumber(mvp.Rating) or 6.0)
 	else
-		self.MVPName.Text = "NO PLAYERS"
-		self.MVPRating.Text = "-"
-		self.MVPRating.BackgroundColor3 = Color3.fromRGB(92, 104, 126)
+		self.MVPName.Text = "-"
+		self.MVPRating.Text = "6.0"
 	end
 
-	local ts = payload.teamStats
-	if typeof(ts) == "table" then
-		self.RedShots.Text = tostring(ts.redShots or 0)
-		self.BlueShots.Text = tostring(ts.blueShots or 0)
-		self.RedTackles.Text = tostring(ts.redTackles or 0)
-		self.BlueTackles.Text = tostring(ts.blueTackles or 0)
-		self.RedTouches.Text = tostring(ts.redTouches or 0)
-		self.BlueTouches.Text = tostring(ts.blueTouches or 0)
+	local tStats = payload.teamStats
+	if typeof(tStats) == "table" then
+		self.RedShots.Text = tostring(tStats.redShots or 0)
+		self.BlueShots.Text = tostring(tStats.blueShots or 0)
+		self.RedTackles.Text = tostring(tStats.redTackles or 0)
+		self.BlueTackles.Text = tostring(tStats.blueTackles or 0)
+		self.RedTouches.Text = tostring(tStats.redTouches or 0)
+		self.BlueTouches.Text = tostring(tStats.blueTouches or 0)
 	end
 
-	local goals = if typeof(payload.goals) == "table" then payload.goals else {}
-	self.NoGoalsLabel.Visible = (#goals == 0)
-	local startGoalIdx = math.max(1, #goals - MAX_GOAL_ROWS + 1)
+	local goalLog = if typeof(payload.goalLog) == "table" then payload.goalLog else {}
+	self.NoGoalsLabel.Visible = (#goalLog == 0)
 	for i = 1, MAX_GOAL_ROWS do
 		local gRow = self.GoalRows[i]
-		local gData = goals[startGoalIdx + i - 1]
-		if gData then
-			local teamTag = if gData.ScoringTeam == "Red" then "[RED]" else "[BLUE]"
+		local gData = goalLog[i]
+		if typeof(gData) == "table" then
 			local ogTag = if gData.IsOwnGoal then " (OG)" else ""
-			local ydsTag = if typeof(gData.ShotYards) == "number"
-				then string.format(" • %.1f yds", gData.ShotYards)
+			local astTag = if typeof(gData.AssistName) == "string" and gData.AssistName ~= ""
+				then ("  [A: " .. gData.AssistName .. "]")
 				else ""
-			local astTag = if gData.AssistName then (" • A: " .. tostring(gData.AssistName)) else ""
+			local ydTag = if typeof(gData.ShotYards) == "number" and gData.ShotYards > 0
+				then string.format(" (%dyd)", gData.ShotYards)
+				else ""
 			gRow.Text = string.format(
-				"%s %s%s (%s %s%s)%s",
-				teamTag,
+				"%s  %s%s%s%s",
+				tostring(gData.ClockText or ""),
 				tostring(gData.ScorerName or ""),
 				ogTag,
-				tostring(gData.HalfLabel or ""),
-				tostring(gData.ClockText or ""),
-				ydsTag,
+				ydTag,
 				astTag
 			)
-			gRow.TextColor3 = if gData.ScoringTeam == "Red"
-				then Color3.fromRGB(255, 166, 180)
-				else Color3.fromRGB(152, 214, 255)
+			gRow.TextColor3 = if gData.ScoringTeam == "Red" then C.CoralDark else C.SkyDark
 			gRow.Visible = true
 		else
 			gRow.Visible = false
@@ -687,30 +643,35 @@ function MatchSummaryController:showOverlay(payload: { [string]: any })
 	for i = 1, MAX_RATING_ROWS do
 		local ui = self.RatingRows[i]
 		local row = ratings[i]
-		if row then
-			ui.Frame.Visible = true
-			ui.RankLabel.Text = tostring(i)
+		if typeof(row) == "table" then
 			ui.NameLabel.Text = tostring(row.Name or "")
 			local tSide = tostring(row.Team or "Lobby")
 			ui.TeamBadge.Text = string.upper(tSide)
 			if tSide == "Red" then
-				ui.TeamBadge.BackgroundColor3 = cfg.RedColor
+				ui.TeamBadge.BackgroundColor3 = C.Coral
+				ui.TeamBadge.TextColor3 = C.White
 			elseif tSide == "Blue" then
-				ui.TeamBadge.BackgroundColor3 = cfg.BlueColor
+				ui.TeamBadge.BackgroundColor3 = C.Sky
+				ui.TeamBadge.TextColor3 = C.White
 			else
-				ui.TeamBadge.BackgroundColor3 = Color3.fromRGB(76, 66, 118)
+				ui.TeamBadge.BackgroundColor3 = C.CreamDeep
+				ui.TeamBadge.TextColor3 = C.Cocoa
 			end
 			ui.GoalsLabel.Text = tostring(row.Goals or 0)
 			ui.AssistsLabel.Text = tostring(row.Assists or 0)
 			ui.ShotsLabel.Text = tostring(row.Shots or 0)
 			ui.TacklesLabel.Text = tostring(row.Tackles or 0)
-			local rNum = (row.Rating :: number?) or 6.0
-			ui.RatingBadge.Text = string.format("%.1f", rNum)
-			ui.RatingBadge.BackgroundColor3 = ratingColor(rNum)
+			local rVal = tonumber(row.Rating) or 6.0
+			ui.RatingBadge.Text = string.format("%.1f", rVal)
+			ui.RatingBadge.BackgroundColor3 = ratingColor(rVal)
+			ui.Frame.Visible = true
 		else
 			ui.Frame.Visible = false
 		end
 	end
+
+	self.IsVisible = true
+	self.Backdrop.Visible = true
 end
 
 function MatchSummaryController:hideOverlay()
@@ -718,12 +679,9 @@ function MatchSummaryController:hideOverlay()
 		return
 	end
 	self.IsVisible = false
-	self.CurrentPhase = ""
 	self.Backdrop.Visible = false
-
-	if self.UnlockedCursorForFulltime and self.CameraController then
-		self.UnlockedCursorForFulltime = false
-		self.CameraController:setMouseLocked(true)
+	if self.CameraController and self.CameraController.setCursorUnlocked then
+		self.CameraController:setCursorUnlocked(false)
 	end
 end
 
