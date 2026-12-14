@@ -1,25 +1,16 @@
 --!strict
--- Section 6 / Part 4: Fan-Free Open Practice Field Inside the City Environment,
--- Smooth Practice Ball Physics, [T] Drill Reset, Toggleable Practice Defender,
--- and 1-Second Timed Skill Tackle Immunity (0.5s post-skill cooldown):
--- - Builds a clean, standalone open Practice Field at Z = -1400 surrounded by the
---   city park, perimeter avenue, street lamps, trees, 360-degree city skyline
---   buildings, and horizon hills — with ZERO stands, ZERO fans, and ZERO goalkeepers
--- - Full regulation pitch markings (boxes, center circle, penalty/corner arcs),
---   netted goals with soft-catch colliders, low pitch border boards, rebound
---   containment walls, and a Y = 92 invisible roof
--- - Spawns a 32-panel Leather PracticeFootball driven by continuous VectorForce
---   aerodynamics & Magnus curve, latency-compensated kicks/flick-ups, and fast
---   client-assisted ball claims
--- - Enforces server-authoritative 1.0s timed skill immunity during Ball Roll (X)
---   & Elastico (C) so the Practice Defender cannot poke, dispossess, or ragdoll-
---   launch you when you time your skill move right!
+-- Section 6 / Active-Ragdoll compatible Practice Field:
+-- Fan-free open Practice Field inside the daylight city environment at Z = -1400,
+-- smooth PracticeFootball physics, [T] drill reset (with ActiveRagdollRig limb
+-- velocity reset), toggleable chasing/tackling Practice Defender, and 1.0s timed
+-- skill tackle immunity (0.5s post-skill cooldown).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
+local ActiveRagdollRig = require(ReplicatedStorage.Shared.ActiveRagdollRig)
 local CharacterBuilder = require(script.Parent.CharacterBuilder)
 local Config = require(ReplicatedStorage.Shared.Config)
 local CosmeticsConfig = require(ReplicatedStorage.Shared.CosmeticsConfig)
@@ -1546,8 +1537,7 @@ function PracticeManager.resetDrill(player: Player)
 		end
 		local cf = PracticeManager.getSpawnCF()
 		char:PivotTo(cf)
-		root.AssemblyLinearVelocity = Vector3.zero
-		root.AssemblyAngularVelocity = Vector3.zero
+		ActiveRagdollRig.resetVelocities(char)
 		char:SetAttribute("AnimState", "Idle")
 		char:SetAttribute("AnimStartTime", Workspace:GetServerTimeNow())
 		char:SetAttribute("SkillImmuneUntil", 0)
@@ -1572,10 +1562,9 @@ function PracticeManager.enterPlayer(player: Player)
 	if char and char.Parent then
 		local cf = PracticeManager.getSpawnCF()
 		char:PivotTo(cf)
+		ActiveRagdollRig.resetVelocities(char)
 		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if root then
-			root.AssemblyLinearVelocity = Vector3.zero
-			root.AssemblyAngularVelocity = Vector3.zero
 			if practiceBall and not root:FindFirstChild("NoPracticeBallCollision") then
 				local nc = Instance.new("NoCollisionConstraint")
 				nc.Name = "NoPracticeBallCollision"
