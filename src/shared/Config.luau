@@ -4,11 +4,11 @@
 -- lobby with vibrant Red & Blue team palette, 4-minute 2-half FIFA-clock match
 -- (2:00 halves running 00:00 -> 45:00 -> 90:00 at 22.5x), post-goal celebration
 -- focus window, skippable goal replay rules, grounded bipedal active-ragdoll
--- physics locomotion, time-scaled ball physics, faster curve shots, speed-scaled
--- flick-ups, Ball Roll (X) & Elastico (C) skill moves (0.5s post-skill cooldown
--- + 1.0s tackle immunity), quick-tap knock-on push touches, loose-ball shot/volley
--- pre-loading with W ball-homing, multi-target slide tackle ragdoll launches
--- (5s slide / 2.5s poke cooldowns), and angle-covering dual Goalkeeper AI.
+-- physics locomotion, ragdoll-foot-driven ball dribbling, time-scaled ball physics,
+-- faster curve shots, speed-scaled flick-ups, Ball Roll (X) & Elastico (C) skill
+-- moves (0.5s post-skill cooldown + 1.0s tackle immunity), quick-tap knock-on
+-- push touches, loose-ball shot/volley pre-loading with W ball-homing, multi-target
+-- slide tackle ragdoll launches (5s slide / 2.5s poke cooldowns), and dual GK AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -108,28 +108,28 @@ local Config = {
 	-- Section 3: Grounded Bipedal Active-Ragdoll Physics Locomotion tuning
 	-- Dual-foot raycasted leg suspension spring + physical drive force + loose upright tilt
 	BipedalPhysics = {
-		StandHeight = 3.60, -- Pelvis height above ground when standing on both feet
-		SlideHeight = 1.95, -- Low pelvis drop during a slide tackle
-		MaxLegSupportHeight = 4.35, -- Above this height above ground, player is airborne
+		StandHeight = 3.60,
+		SlideHeight = 1.95,
+		MaxLegSupportHeight = 4.35,
 		FootRaycastLength = 5.6,
-		SuspensionStiffness = 195, -- Springy bipedal leg support (feels every step & landing)
-		SuspensionDamping = 21, -- Underdamped slightly for lively bounce without jitter
-		MoveForceGain = 11.5, -- Physical acceleration responsiveness on turf
-		SkillForceGain = 16.5, -- Snappy burst during Ball Roll / Elastico
-		AirForceGain = 3.6, -- Natural air momentum with subtle control
+		SuspensionStiffness = 195,
+		SuspensionDamping = 21,
+		MoveForceGain = 11.5,
+		SkillForceGain = 16.5,
+		AirForceGain = 3.6,
 		MaxHorizontalAccel = 95,
-		UprightResponsiveness = 17, -- Loose, reactive pelvis stabilization
+		UprightResponsiveness = 17,
 		UprightTorquePerMass = 460,
-		StrideBobAmplitude = 0.16, -- Vertical bounce felt on every footstep
-		StrideRollDeg = 4.2, -- Subtle left/right hip rock over each planted foot
-		ForwardLeanMaxDeg = 12.5, -- Forward sprint lean + braking tilt-back
-		TurnBankMaxDeg = 10.0, -- Lateral lean into cuts & turns
-		LandingSquashMax = 0.58, -- Max vertical knee-bend compression on hard landings
+		StrideBobAmplitude = 0.16,
+		StrideRollDeg = 4.2,
+		ForwardLeanMaxDeg = 12.5,
+		TurnBankMaxDeg = 10.0,
+		LandingSquashMax = 0.58,
 		LandingDecayRate = 6.5,
 	},
 
 	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay)
-	-- + height-aware Foot / Knee / Chest control up to a realistic speed cap.
+	-- + height-aware Foot / Knee / Chest control + ragdoll-foot-driven dribbling.
 	Ball = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
@@ -152,6 +152,22 @@ local Config = {
 		FootSideOffset = 0.45,
 		PossessionDribbleTapInterval = 0.22,
 		BodyDeflectRadius = 2.3,
+
+		-- Section 4: Ragdoll-foot-driven ball dribbling parameters
+		FootDribble = {
+			ContactRadius = 1.72, -- Live physical cleat-to-ball touch reach
+			FootTapDebounce = 0.13, -- Prevents buzzing while keeping crisp per-stride taps
+			TapSpeedLeadMult = 1.24, -- Foot touch pushes ball ahead of stride so you run onto it
+			TapBasePush = 2.4, -- Minimum gentle forward touch when starting to walk
+			TapFootVelWeight = 0.26, -- How much physical foot swing speed adds to touch punch
+			TapSideWeave = 1.45, -- Natural slight inward angle off left vs right cleat
+			TurfRollDrag = 2.65, -- Natural grass rolling slowdown between footsteps
+			IdlePocketStiffness = 24.0, -- Gentle rest tuck beside dominant foot when standing
+			HookStiffness = 38.0, -- Foot-hook recovery spring when cutting sharply
+			HookDamping = 6.8,
+			MaxPocketRadius = 3.45, -- Soft control leash so ball stays playable on sharp cuts
+			FirstTouchCushion = 0.52, -- Retains half the incoming velocity on first touch
+		},
 	},
 
 	-- Power-scaled shot accuracy error settings (degrees of max half-angle spread).
@@ -180,7 +196,6 @@ local Config = {
 		MinElevation = 0.0,
 		MaxElevation = 0.46,
 
-		-- Quick LMB tap while in possession pushes the ball ahead in stride (knock-on)
 		KnockOnMaxCharge = 0.16,
 		KnockOnCarryMultiplier = 0.58,
 		KnockOnSelfLock = 0.45,
@@ -218,10 +233,9 @@ local Config = {
 			SpinAmount = 12,
 			CounterAimOffset = 0.06,
 			Cooldown = 0.50,
-			ReuseCooldown = 20.0, -- 1 Power Shot every 20 seconds
+			ReuseCooldown = 20.0,
 		},
 
-		-- Speed-scaled flick-up with stronger horizontal speed so the ball stays well ahead of the player
 		FlickUp = {
 			Range = 7.4,
 			MaxGroundBallY = 3.4,
@@ -238,8 +252,8 @@ local Config = {
 
 		-- On-ball Skill Moves: Ball Roll (X) & Elastico (C)
 		Skills = {
-			Cooldown = 0.5, -- 0.5s cooldown after finishing a skill move
-			ImmunityDuration = 1.0, -- 1-second timed tackle/poke immunity window
+			Cooldown = 0.5,
+			ImmunityDuration = 1.0,
 			BallRoll = {
 				Duration = 0.48,
 				LateralSpeed = 20.0,
