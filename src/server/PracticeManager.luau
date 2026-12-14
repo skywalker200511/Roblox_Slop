@@ -1,7 +1,7 @@
 --!strict
 -- Section 6 / Part 4: Fan-Free Open Practice Field Inside the City Environment,
 -- Smooth Practice Ball Physics, [T] Drill Reset, Toggleable Practice Defender,
--- and 1-Second Timed Skill Tackle Immunity:
+-- and 1-Second Timed Skill Tackle Immunity (0.5s post-skill cooldown):
 -- - Builds a clean, standalone open Practice Field at Z = -1400 surrounded by the
 --   city park, perimeter avenue, street lamps, trees, 360-degree city skyline
 --   buildings, and horizon hills — with ZERO stands, ZERO fans, and ZERO goalkeepers
@@ -1363,7 +1363,6 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 		if not def.SlideHitTarget and targetPlayer and targetRoot then
 			local tChar = targetPlayer.Character
 			local alreadyRag = tChar ~= nil and (tChar:GetAttribute("IsRagdolled") == true or tChar:GetAttribute("AnimState") == "Launched")
-			-- 1.0s timed skill immunity: defender slide whiffs completely past an immune skill mover
 			if not alreadyRag and not isPlayerSkillImmune(targetPlayer) then
 				local diff = Vector3.new(targetRoot.Position.X - defPos.X, 0, targetRoot.Position.Z - defPos.Z)
 				if diff.Magnitude <= 6.8 and targetRoot.Position.Y <= 7.5 then
@@ -1457,7 +1456,6 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 						setDefenderAnim(def, "StandingTackle", 0)
 						emitDefenderVFX(def, "GrassFlecks", 8)
 
-						-- 1.0s timed skill immunity blocks defender pokes too
 						if ballOwner == targetPlayer and not isPlayerSkillImmune(targetPlayer) and practiceBall and practiceBall.Parent then
 							setPracticeOwner(nil)
 							practiceBall.AssemblyLinearVelocity = (flatDir + Vector3.new(0, 0.05, 0)).Unit * 16
@@ -1644,12 +1642,14 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 			return
 		end
 		local skillsCfg = Config.Actions.Skills
-		local skillCd = if skillsCfg then (skillsCfg.Cooldown or 2.4) else 2.4
+		local moveCfg = if skillsCfg then (if skillName == "Elastico" then skillsCfg.Elastico else skillsCfg.BallRoll) else nil
+		local moveDur = if moveCfg then (moveCfg.Duration or 0.48) else 0.48
+		local postCd = if skillsCfg then (skillsCfg.Cooldown or 0.5) else 0.5
 		local immuneDur = if skillsCfg then (skillsCfg.ImmunityDuration or 1.0) else 1.0
-		if now < ((playerSkillReadyAt[player] or 0) - 0.12) then
+		if now < ((playerSkillReadyAt[player] or 0) - 0.10) then
 			return
 		end
-		playerSkillReadyAt[player] = now + skillCd
+		playerSkillReadyAt[player] = now + moveDur + postCd
 		if char then
 			char:SetAttribute("ActiveSkillName", skillName)
 			char:SetAttribute("SkillImmuneUntil", Workspace:GetServerTimeNow() + immuneDur)

@@ -10,7 +10,7 @@
 -- - Hovering vertical world-space Stamina & Shot Power bars floating cleanly beside the player
 -- - Streams live shot-charge telemetry to ShotArcSync so teammates see your shot/pass arc in real time
 -- - Clean bottom-center pill strip: Curve badge ONLY shown when Left/Right curve is active (no CURVE: OFF),
---   Power Shot status/cooldown pill, Slide Tackle / Poke / Skill Immunity & Cooldown pills,
+--   Power Shot status/cooldown pill, Slide Tackle / Poke / Skill Immunity & 0.5s Cooldown pills,
 --   and Volley/Bicycle aerial badge
 -- - Collapsible Controls Guide positioned on the LEFT side (top-anchored below Item Shop [B] in Lobby)
 -- - Auto-hides match HUD cleanly in the Lobby, during Goal Replays, and during Halftime/Fulltime screens.
@@ -928,7 +928,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	local tackleCooldownRow = Instance.new("Frame")
 	tackleCooldownRow.Name = "TackleCooldownRow"
 	tackleCooldownRow.AnchorPoint = Vector2.new(0.5, 1)
-	tackleCooldownRow.Size = UDim2.new(0, 380, 0, 24)
+	tackleCooldownRow.Size = UDim2.new(0, 480, 0, 24)
 	tackleCooldownRow.Position = UDim2.new(0.5, 0, 1, -54)
 	tackleCooldownRow.BackgroundTransparency = 1
 	tackleCooldownRow.ZIndex = 5
@@ -962,7 +962,11 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 
 	local slideCooldownPill = makeCooldownPill("SlideCooldownPill", 104)
 	local pokeCooldownPill = makeCooldownPill("PokeCooldownPill", 100)
-	local skillStatusPill, skillStatusStroke = makeCooldownPill("SkillStatusPill", 136)
+	local skillImmunePill, skillImmuneStroke = makeCooldownPill("SkillImmunePill", 136)
+	skillImmunePill.BackgroundColor3 = THEME.SkillImmuneBg
+	skillImmunePill.TextColor3 = THEME.SkillImmuneText
+	skillImmuneStroke.Color = P.Cyan
+	local skillCooldownPill = makeCooldownPill("SkillCooldownPill", 98)
 
 	local airBadge = Instance.new("TextLabel")
 	airBadge.Name = "AirBadge"
@@ -1109,8 +1113,8 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.PowerStroke = powerStroke
 	self.SlideCooldownPill = slideCooldownPill
 	self.PokeCooldownPill = pokeCooldownPill
-	self.SkillStatusPill = skillStatusPill
-	self.SkillStatusStroke = skillStatusStroke
+	self.SkillImmunePill = skillImmunePill
+	self.SkillCooldownPill = skillCooldownPill
 	self.AirBadge = airBadge
 	self.AirStroke = airStroke
 	self.AirGlow = airGlow
@@ -1571,7 +1575,8 @@ function HUDController:_syncVisibility()
 		self.AirBadge.Visible = false
 		self.SlideCooldownPill.Visible = false
 		self.PokeCooldownPill.Visible = false
-		self.SkillStatusPill.Visible = false
+		self.SkillImmunePill.Visible = false
+		self.SkillCooldownPill.Visible = false
 		self.RatingDeltaToast.Visible = false
 		self.WorldMetersBillboard.Enabled = false
 		self.FirstPersonMetersHolder.Visible = false
@@ -1679,7 +1684,8 @@ function HUDController:updateMeters(
 		self.AirBadge.Visible = false
 		self.SlideCooldownPill.Visible = false
 		self.PokeCooldownPill.Visible = false
-		self.SkillStatusPill.Visible = false
+		self.SkillImmunePill.Visible = false
+		self.SkillCooldownPill.Visible = false
 		self.WorldMetersBillboard.Enabled = false
 		self.FirstPersonMetersHolder.Visible = false
 		self:_publishTeammateShotArc(false, 0, false, false, false, now)
@@ -1727,23 +1733,19 @@ function HUDController:updateMeters(
 	end
 
 	local immRemain = skillImmuneRemain or 0
-	local skRemain = skillCooldownRemain or 0
 	if immRemain > 0.04 then
-		self.SkillStatusPill.Size = UDim2.new(0, 146, 0, 22)
-		self.SkillStatusPill.BackgroundColor3 = THEME.SkillImmuneBg
-		self.SkillStatusPill.TextColor3 = THEME.SkillImmuneText
-		self.SkillStatusStroke.Color = P.Cyan
-		self.SkillStatusPill.Text = string.format("✦ IMMUNE %.1fs", immRemain)
-		self.SkillStatusPill.Visible = true
-	elseif skRemain > 0.05 then
-		self.SkillStatusPill.Size = UDim2.new(0, 102, 0, 22)
-		self.SkillStatusPill.BackgroundColor3 = THEME.CooldownBg
-		self.SkillStatusPill.TextColor3 = THEME.CooldownText
-		self.SkillStatusStroke.Color = P.Pink
-		self.SkillStatusPill.Text = string.format("SKILL %.1fs", skRemain)
-		self.SkillStatusPill.Visible = true
+		self.SkillImmunePill.Text = string.format("✦ IMMUNE %.1fs", immRemain)
+		self.SkillImmunePill.Visible = true
 	else
-		self.SkillStatusPill.Visible = false
+		self.SkillImmunePill.Visible = false
+	end
+
+	local skRemain = skillCooldownRemain or 0
+	if skRemain > 0.04 then
+		self.SkillCooldownPill.Text = string.format("SKILL %.1fs", skRemain)
+		self.SkillCooldownPill.Visible = true
+	else
+		self.SkillCooldownPill.Visible = false
 	end
 
 	if aerialOption == "BicycleKick" then

@@ -14,8 +14,8 @@
 -- 5. Drives the Post-Goal Scorer Celebration focus window followed by the 20Hz
 --    Goal Replay recorder + strike yardage + 3-phase speed curve + 75% skip voting
 -- 6. Authoritatively enforces action cooldowns (20s Power Shot, 5s Slide Tackle with
---    multi-target ragdoll launches, 2.5s Standing Poke), SkillMove 1-second tackle
---    immunity (Ball Roll & Elastico), and fast ClaimBall handoff.
+--    multi-target ragdoll launches, 2.5s Standing Poke), SkillMove 0.5s post-skill
+--    cooldown & 1.0s tackle immunity (Ball Roll & Elastico), and fast ClaimBall handoff.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -895,12 +895,14 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 			return
 		end
 		local skillsCfg = Config.Actions.Skills
-		local skillCd = if skillsCfg then (skillsCfg.Cooldown or 2.4) else 2.4
+		local moveCfg = if skillsCfg then (if skillName == "Elastico" then skillsCfg.Elastico else skillsCfg.BallRoll) else nil
+		local moveDur = if moveCfg then (moveCfg.Duration or 0.48) else 0.48
+		local postCd = if skillsCfg then (skillsCfg.Cooldown or 0.5) else 0.5
 		local immuneDur = if skillsCfg then (skillsCfg.ImmunityDuration or 1.0) else 1.0
-		if now < (cd.skillReadyAt - 0.12) then
+		if now < (cd.skillReadyAt - 0.10) then
 			return
 		end
-		cd.skillReadyAt = now + skillCd
+		cd.skillReadyAt = now + moveDur + postCd
 		char:SetAttribute("ActiveSkillName", skillName)
 		char:SetAttribute("SkillImmuneUntil", workspace:GetServerTimeNow() + immuneDur)
 		return
@@ -1024,7 +1026,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 			local char = player.Character
 			local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
 			if root then
-				-- 1. Ball contact (blocked if ball carrier is inside 1s skill immunity window)
 				if not slide.hitBall then
 					if ballController:performSlideTackleTouch(player, root, slide.dir) then
 						slide.hitBall = true
@@ -1033,7 +1034,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 					end
 				end
 
-				-- 2. Multi-target ragdoll sweep against ALL opposing human players within range
 				local tacklerTeam = (player:GetAttribute("TeamSide") :: string?) or ""
 				local tacklerPos = root.Position
 				for _, target in activePitchPlayers do
@@ -1044,7 +1044,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 					if tacklerTeam ~= "" and targetTeam == tacklerTeam then
 						continue
 					end
-					-- Timed skill immunity: 1.0s untackleable & un-ragdollable window
 					if isPlayerSkillImmune(target) then
 						continue
 					end
