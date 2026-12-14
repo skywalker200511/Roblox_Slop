@@ -1,18 +1,16 @@
 --!strict
 -- Client 2D HUD, Hovering Vertical Player Meters & Controls Guide:
--- - Crisp, razor-sharp FIFA/Broadcast-style Scoreboard & Time Card
---   (RED [score] - [score] BLUE | 1ST/2ND + smooth 60 FPS accelerated 90-min clock)
+-- - Crisp FIFA/Broadcast-style Scoreboard & Time Card
 -- - Dedicated top-center PRACTICE FIELD • [T] RESET badge + top-right
 --   "+ DEFENDER: OFF/ON" toggle button in Practice Mode
 -- - Compact top-right "EXIT TO LOBBY" button during active match & practice play
--- - Compact right-side Live Player Rating + Goals & Assists card with live
---   GREEN / RED color wave sweep + floating delta popup whenever rating updates
--- - Hovering vertical world-space Stamina & Shot Power bars floating cleanly beside the player
--- - Streams live shot-charge telemetry to ShotArcSync so teammates see your shot/pass arc in real time
--- - Clean bottom-center pill strip: Curve badge ONLY shown when Left/Right curve is active (no CURVE: OFF),
---   Power Shot status/cooldown pill, Slide Tackle / Poke / Skill Immunity & 0.5s Cooldown pills,
---   and Volley/Bicycle aerial badge
--- - Collapsible Controls Guide positioned on the LEFT side (top-anchored below Item Shop [B] in Lobby)
+-- - Compact right-side Live Player Rating + Goals & Assists card
+-- - Hovering vertical world-space Stamina & Shot Power bars beside the player
+-- - Streams live shot-charge telemetry to ShotArcSync for teammates
+-- - Minimal bottom area: NO tackle/poke/skill/power/immune cooldown pills—only
+--   shows a clean Curve Left/Right pill when curve is actively toggled and an
+--   aerial Volley/Bicycle pill when an airborne strike is ready
+-- - Collapsible Controls Guide on the LEFT side
 -- - Auto-hides match HUD cleanly in the Lobby, during Goal Replays, and during Halftime/Fulltime screens.
 
 local Players = game:GetService("Players")
@@ -45,11 +43,6 @@ local THEME = {
 	ChargeMid = P.Gold,
 	ChargeHigh = P.Pink,
 	Curve = Color3.fromRGB(116, 214, 255),
-	Power = P.Orange,
-	CooldownBg = Color3.fromRGB(58, 22, 44),
-	CooldownText = Color3.fromRGB(255, 144, 162),
-	SkillImmuneBg = Color3.fromRGB(18, 66, 94),
-	SkillImmuneText = Color3.fromRGB(142, 246, 255),
 	Volley = P.Gold,
 	Bicycle = P.Pink,
 	Goal = P.Gold,
@@ -873,12 +866,13 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	local fpMeters = buildVerticalMeterPair(fpMetersHolder)
 
 	-- =========================================================================
-	-- 4B. CLEAN BOTTOM-CENTER ACTION PILL STRIP
+	-- 4B. MINIMAL BOTTOM INDICATOR (Curve only when active + Aerial ready)
+	-- All cooldown pills (Tackle / Poke / Skill / Immune / Power) removed.
 	-- =========================================================================
 	local meterCluster = Instance.new("Frame")
 	meterCluster.Name = "ActionStatusStrip"
 	meterCluster.AnchorPoint = Vector2.new(0.5, 1)
-	meterCluster.Size = UDim2.new(0, 340, 0, 28)
+	meterCluster.Size = UDim2.new(0, 160, 0, 28)
 	meterCluster.Position = UDim2.new(0.5, 0, 1, -20)
 	meterCluster.BackgroundTransparency = 1
 	meterCluster.BorderSizePixel = 0
@@ -894,7 +888,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 
 	local curveBadge = Instance.new("TextLabel")
 	curveBadge.Name = "CurveBadge"
-	curveBadge.Size = UDim2.new(0, 106, 0, 24)
+	curveBadge.Size = UDim2.new(0, 108, 0, 24)
 	curveBadge.BackgroundColor3 = Color3.fromRGB(24, 58, 104)
 	curveBadge.BackgroundTransparency = 0.06
 	curveBadge.BorderSizePixel = 0
@@ -909,69 +903,10 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	local curveStroke = UIStyle.addBorder(curveBadge, P.Cyan, 1.6, 0.08)
 	UIStyle.addTextOutline(curveBadge, P.InkDark, 1.2)
 
-	local powerBadge = Instance.new("TextLabel")
-	powerBadge.Name = "PowerBadge"
-	powerBadge.Size = UDim2.new(0, 122, 0, 24)
-	powerBadge.BackgroundColor3 = Color3.fromRGB(50, 32, 86)
-	powerBadge.BackgroundTransparency = 0.06
-	powerBadge.BorderSizePixel = 0
-	powerBadge.Font = Enum.Font.GothamBlack
-	powerBadge.Text = "⚡ POWER READY"
-	powerBadge.TextColor3 = P.Gold
-	powerBadge.TextSize = 10
-	powerBadge.ZIndex = 6
-	powerBadge.Parent = meterCluster
-	UIStyle.addCorner(powerBadge, 8)
-	local powerStroke = UIStyle.addBorder(powerBadge, P.Orange, 1.5, 0.18)
-	UIStyle.addTextOutline(powerBadge, P.InkDark, 1.2)
-
-	local tackleCooldownRow = Instance.new("Frame")
-	tackleCooldownRow.Name = "TackleCooldownRow"
-	tackleCooldownRow.AnchorPoint = Vector2.new(0.5, 1)
-	tackleCooldownRow.Size = UDim2.new(0, 480, 0, 24)
-	tackleCooldownRow.Position = UDim2.new(0.5, 0, 1, -54)
-	tackleCooldownRow.BackgroundTransparency = 1
-	tackleCooldownRow.ZIndex = 5
-	tackleCooldownRow.Parent = gui
-
-	local cdLayout = Instance.new("UIListLayout")
-	cdLayout.FillDirection = Enum.FillDirection.Horizontal
-	cdLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	cdLayout.Padding = UDim.new(0, 8)
-	cdLayout.Parent = tackleCooldownRow
-
-	local function makeCooldownPill(name: string, width: number?): (TextLabel, UIStroke)
-		local pill = Instance.new("TextLabel")
-		pill.Name = name
-		pill.Size = UDim2.new(0, width or 104, 0, 22)
-		pill.BackgroundColor3 = THEME.CooldownBg
-		pill.BackgroundTransparency = 0.08
-		pill.BorderSizePixel = 0
-		pill.Font = Enum.Font.GothamBlack
-		pill.Text = ""
-		pill.TextColor3 = THEME.CooldownText
-		pill.TextSize = 10
-		pill.Visible = false
-		pill.ZIndex = 6
-		pill.Parent = tackleCooldownRow
-		UIStyle.addCorner(pill, 7)
-		local stroke = UIStyle.addBorder(pill, P.Pink, 1.5, 0.15)
-		UIStyle.addTextOutline(pill, P.InkDark, 1.2)
-		return pill, stroke
-	end
-
-	local slideCooldownPill = makeCooldownPill("SlideCooldownPill", 104)
-	local pokeCooldownPill = makeCooldownPill("PokeCooldownPill", 100)
-	local skillImmunePill, skillImmuneStroke = makeCooldownPill("SkillImmunePill", 136)
-	skillImmunePill.BackgroundColor3 = THEME.SkillImmuneBg
-	skillImmunePill.TextColor3 = THEME.SkillImmuneText
-	skillImmuneStroke.Color = P.Cyan
-	local skillCooldownPill = makeCooldownPill("SkillCooldownPill", 98)
-
 	local airBadge = Instance.new("TextLabel")
 	airBadge.Name = "AirBadge"
 	airBadge.Size = UDim2.new(0, 200, 0, 28)
-	airBadge.Position = UDim2.new(0.5, -100, 1, -88)
+	airBadge.Position = UDim2.new(0.5, -100, 1, -56)
 	airBadge.BackgroundColor3 = Color3.fromRGB(48, 22, 80)
 	airBadge.BackgroundTransparency = 0.06
 	airBadge.BorderSizePixel = 0
@@ -1109,12 +1044,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.MeterCluster = meterCluster
 	self.CurveBadge = curveBadge
 	self.CurveStroke = curveStroke
-	self.PowerBadge = powerBadge
-	self.PowerStroke = powerStroke
-	self.SlideCooldownPill = slideCooldownPill
-	self.PokeCooldownPill = pokeCooldownPill
-	self.SkillImmunePill = skillImmunePill
-	self.SkillCooldownPill = skillCooldownPill
 	self.AirBadge = airBadge
 	self.AirStroke = airStroke
 	self.AirGlow = airGlow
@@ -1573,10 +1502,6 @@ function HUDController:_syncVisibility()
 
 	if hideHUD then
 		self.AirBadge.Visible = false
-		self.SlideCooldownPill.Visible = false
-		self.PokeCooldownPill.Visible = false
-		self.SkillImmunePill.Visible = false
-		self.SkillCooldownPill.Visible = false
 		self.RatingDeltaToast.Visible = false
 		self.WorldMetersBillboard.Enabled = false
 		self.FirstPersonMetersHolder.Visible = false
@@ -1658,11 +1583,11 @@ function HUDController:updateMeters(
 	powerActive: boolean,
 	aerialOption: string?,
 	hasBall: boolean,
-	powerCooldownRemain: number?,
-	slideCooldownRemain: number?,
-	pokeCooldownRemain: number?,
-	skillCooldownRemain: number?,
-	skillImmuneRemain: number?
+	_powerCooldownRemain: number?,
+	_slideCooldownRemain: number?,
+	_pokeCooldownRemain: number?,
+	_skillCooldownRemain: number?,
+	_skillImmuneRemain: number?
 )
 	local s = math.clamp(staminaRatio, 0, 1)
 	local c = math.clamp(chargeRatio, 0, 1)
@@ -1682,10 +1607,6 @@ function HUDController:updateMeters(
 	if self:_shouldHideMatchHUD() then
 		self.MeterCluster.Visible = false
 		self.AirBadge.Visible = false
-		self.SlideCooldownPill.Visible = false
-		self.PokeCooldownPill.Visible = false
-		self.SkillImmunePill.Visible = false
-		self.SkillCooldownPill.Visible = false
 		self.WorldMetersBillboard.Enabled = false
 		self.FirstPersonMetersHolder.Visible = false
 		self:_publishTeammateShotArc(false, 0, false, false, false, now)
@@ -1697,56 +1618,6 @@ function HUDController:updateMeters(
 
 	self.MeterCluster.Visible = true
 	self.CurveBadge.Visible = curveActive and (self.CurveMode == "Left" or self.CurveMode == "Right")
-
-	local pRemain = powerCooldownRemain or 0
-	if pRemain > 0.05 then
-		self.PowerBadge.BackgroundColor3 = THEME.CooldownBg
-		self.PowerBadge.TextColor3 = THEME.CooldownText
-		self.PowerStroke.Color = P.Pink
-		self.PowerBadge.Text = string.format("POWER: %ds", math.ceil(pRemain))
-	elseif powerActive then
-		self.PowerBadge.BackgroundColor3 = Color3.fromRGB(112, 46, 22)
-		self.PowerBadge.TextColor3 = P.Gold
-		self.PowerStroke.Color = P.Gold
-		self.PowerBadge.Text = "⚡ POWER SHOT!"
-	else
-		self.PowerBadge.BackgroundColor3 = Color3.fromRGB(50, 32, 86)
-		self.PowerBadge.TextColor3 = P.Gold
-		self.PowerStroke.Color = P.Orange
-		self.PowerBadge.Text = "⚡ POWER READY"
-	end
-
-	local sRemain = slideCooldownRemain or 0
-	if sRemain > 0.05 then
-		self.SlideCooldownPill.Text = string.format("TACKLE %.1fs", sRemain)
-		self.SlideCooldownPill.Visible = true
-	else
-		self.SlideCooldownPill.Visible = false
-	end
-
-	local kRemain = pokeCooldownRemain or 0
-	if kRemain > 0.05 then
-		self.PokeCooldownPill.Text = string.format("POKE %.1fs", kRemain)
-		self.PokeCooldownPill.Visible = true
-	else
-		self.PokeCooldownPill.Visible = false
-	end
-
-	local immRemain = skillImmuneRemain or 0
-	if immRemain > 0.04 then
-		self.SkillImmunePill.Text = string.format("✦ IMMUNE %.1fs", immRemain)
-		self.SkillImmunePill.Visible = true
-	else
-		self.SkillImmunePill.Visible = false
-	end
-
-	local skRemain = skillCooldownRemain or 0
-	if skRemain > 0.04 then
-		self.SkillCooldownPill.Text = string.format("SKILL %.1fs", skRemain)
-		self.SkillCooldownPill.Visible = true
-	else
-		self.SkillCooldownPill.Visible = false
-	end
 
 	if aerialOption == "BicycleKick" then
 		self.AirBadge.Text = "⚡ BICYCLE KICK READY!"

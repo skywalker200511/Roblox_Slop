@@ -4,11 +4,11 @@
 -- lobby with vibrant Red & Blue team palette, 4-minute 2-half FIFA-clock match
 -- (2:00 halves running 00:00 -> 45:00 -> 90:00 at 22.5x), post-goal celebration
 -- focus window, skippable goal replay rules, calmer movement & dribbling,
--- time-scaled ball physics, speed-scaled flick-ups, Ball Roll (X) & Elastico (C)
--- skill moves (0.5s post-skill cooldown + 1.0s tackle immunity), quick-tap
--- knock-on push touches, loose-ball shot/volley pre-loading with W ball-homing,
--- multi-target slide tackle ragdoll launches (5s slide / 2.5s poke cooldowns),
--- and angle-covering dual Goalkeeper AI.
+-- time-scaled ball physics, faster curve shots, speed-scaled flick-ups,
+-- Ball Roll (X) & Elastico (C) skill moves (0.5s post-skill cooldown + 1.0s
+-- tackle immunity), quick-tap knock-on push touches, loose-ball shot/volley
+-- pre-loading with W ball-homing, multi-target slide tackle ragdoll launches
+-- (5s slide / 2.5s poke cooldowns), and angle-covering dual Goalkeeper AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -174,12 +174,13 @@ local Config = {
 			Cooldown = 0.36,
 		},
 
+		-- Faster, zippier curve shots & curling passes
 		CurveShot = {
 			Range = 8.6,
-			MinPower = 26,
-			MaxPower = 78,
+			MinPower = 30,
+			MaxPower = 88,
 			BaseLift = 0.15,
-			SpinAmount = 19,
+			SpinAmount = 20,
 			CounterAimOffset = 0.12,
 			Cooldown = 0.42,
 		},
