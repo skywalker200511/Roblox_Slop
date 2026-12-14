@@ -1,10 +1,14 @@
 --!strict
--- Procedural Skill Move Animator Overlay (Client):
--- Layers crisp, directional procedural Motor6D animations for Ball Roll (X)
--- and Elastico (C) directly over ProceduralAnimator for BOTH local and remote
--- players (replicated cleanly via AnimState / AnimStartTime / AnimDir).
--- - BallRoll: sole-of-boot lateral roll sweeping the ball across the body
--- - Elastico: two-phase outside-foot feint followed by explosive inside-foot snap cut
+-- Exclusive Procedural Skill Move Animator (Client):
+-- Takes full exclusive control of all 15 Motor6D joints during Ball Roll (X)
+-- and Elastico (C) so ProceduralAnimator's leg IK never fights or dampens the
+-- footwork! Works identically for BOTH local and remote players via replicated
+-- AnimState / AnimStartTime / AnimDir attributes.
+-- - BallRoll: plants support foot, climbs opposite sole onto the ball, sweeps
+--   the leg across the body with angled cleat, and steps cleanly into stride.
+-- - Elastico: plants support foot, swings working foot far outward for a hard
+--   outside-of-boot shoulder feint, then whips the leg & inside-of-boot violently
+--   across the body into an explosive sprint cut.
 
 local SkillMoveAnimator = {}
 SkillMoveAnimator.__index = SkillMoveAnimator
@@ -13,6 +17,9 @@ type PoseTable = { [string]: CFrame }
 type Keyframe = { t: number, pose: PoseTable }
 
 local ZERO_CF = CFrame.new()
+
+local BALL_ROLL_MAX_DUR = 0.50
+local ELASTICO_MAX_DUR = 0.56
 
 local JOINT_NAMES = {
 	"RootJoint",
@@ -69,16 +76,14 @@ local function evalSequence(frames: { Keyframe }, elapsed: number): PoseTable
 	return frames[#frames].pose
 end
 
--- Helper that mirrors leg & arm poses cleanly for left (-1) vs right (+1) direction
+-- Exact YZ-plane mirror for left (-1) vs right (+1) direction
 local function mirrorSidePose(side: number, rightBase: PoseTable): PoseTable
 	if side >= 0 then
 		return rightBase
 	end
 
-	-- Mirror X-translation, yaw, and roll; swap Left <-> Right limbs
 	local function mirrorCF(cf: CFrame): CFrame
 		local rx, ry, rz = cf:ToEulerAnglesYXZ()
-		-- In YXZ: ry is yaw, rx is pitch, rz is roll -> negate yaw and roll, negate X position
 		return CFrame.new(-cf.X, cf.Y, cf.Z) * CFrame.fromEulerAnglesYXZ(rx, -ry, -rz)
 	end
 
@@ -105,161 +110,218 @@ local function mirrorSidePose(side: number, rightBase: PoseTable): PoseTable
 	return out
 end
 
--- Ball Roll (defined for rolling RIGHT, side = +1: left sole drags ball across to right)
+-- Ball Roll (authored for rolling RIGHT, side = +1: left foot climbs onto ball
+-- and sweeps it across to the right while the right leg drives laterally)
 local function buildBallRollPose(elapsed: number, side: number): PoseTable?
-	if elapsed > 0.46 then
+	if elapsed > BALL_ROLL_MAX_DUR then
 		return nil
 	end
 
 	local frames: { Keyframe } = {
 		{
-			-- Frame 1: Quick dip, plant right leg, lift left sole onto top of ball
-			t = 0.0,
+			-- 0.00s: Quick dip, plant right foot, lift left foot high & forward onto top of ball
+			t = 0.00,
 			pose = mirrorSidePose(side, {
-				RootJoint = CFrame.new(0, -0.18, 0) * CFrame.Angles(rad(-8), rad(10), rad(-6)),
-				Waist = CFrame.Angles(rad(-8), rad(8), rad(-6)),
-				Neck = CFrame.Angles(rad(10), rad(-10), 0),
-				LeftHip = CFrame.Angles(rad(42), rad(14), rad(-6)),
+				RootJoint = CFrame.new(0, -0.18, 0) * CFrame.Angles(rad(-10), rad(12), rad(-5)),
+				Waist = CFrame.Angles(rad(-8), rad(10), rad(-5)),
+				Neck = CFrame.Angles(rad(10), rad(-12), 0),
+				LeftHip = CFrame.Angles(rad(58), rad(14), rad(-14)),
 				LeftKnee = CFrame.Angles(rad(-52), 0, 0),
-				LeftAnkle = CFrame.Angles(rad(-18), 0, rad(12)),
-				RightHip = CFrame.Angles(rad(14), 0, rad(14)),
-				RightKnee = CFrame.Angles(rad(-28), 0, 0),
-				RightAnkle = CFrame.Angles(rad(14), 0, rad(-14)),
-				LeftShoulder = CFrame.Angles(rad(18), 0, rad(-34)),
-				LeftElbow = CFrame.Angles(rad(44), 0, 0),
-				RightShoulder = CFrame.Angles(rad(-16), 0, rad(42)),
-				RightElbow = CFrame.Angles(rad(38), 0, 0),
+				LeftAnkle = CFrame.Angles(rad(-28), rad(-8), rad(14)),
+				RightHip = CFrame.Angles(rad(18), 0, rad(12)),
+				RightKnee = CFrame.Angles(rad(-32), 0, 0),
+				RightAnkle = CFrame.Angles(rad(18), 0, rad(-12)),
+				LeftShoulder = CFrame.Angles(rad(22), 0, rad(-40)),
+				LeftElbow = CFrame.Angles(rad(48), 0, 0),
+				RightShoulder = CFrame.Angles(rad(-18), 0, rad(44)),
+				RightElbow = CFrame.Angles(rad(40), 0, 0),
 			}),
 		},
 		{
-			-- Frame 2: Mid sole-roll sweep across body toward +X (right)
-			t = 0.16,
+			-- 0.14s: Sole pressed squarely onto ball, starting lateral drag across center
+			t = 0.14,
 			pose = mirrorSidePose(side, {
-				RootJoint = CFrame.new(0, -0.24, -0.04) * CFrame.Angles(rad(-10), rad(-12), rad(-15)),
-				Waist = CFrame.Angles(rad(-10), rad(-10), rad(-10)),
-				Neck = CFrame.Angles(rad(12), rad(14), rad(10)),
-				LeftHip = CFrame.Angles(rad(36), rad(-24), rad(16)),
-				LeftKnee = CFrame.Angles(rad(-36), 0, 0),
-				LeftAnkle = CFrame.Angles(rad(-22), rad(-14), rad(-16)),
-				RightHip = CFrame.Angles(rad(20), rad(-6), rad(26)),
-				RightKnee = CFrame.Angles(rad(-38), 0, 0),
-				RightAnkle = CFrame.Angles(rad(18), 0, rad(-20)),
-				LeftShoulder = CFrame.Angles(rad(-18), 0, rad(-46)),
-				LeftElbow = CFrame.Angles(rad(42), 0, 0),
-				RightShoulder = CFrame.Angles(rad(26), 0, rad(52)),
-				RightElbow = CFrame.Angles(rad(46), 0, 0),
+				RootJoint = CFrame.new(0, -0.26, -0.02) * CFrame.Angles(rad(-12), rad(-4), rad(-12)),
+				Waist = CFrame.Angles(rad(-10), rad(-4), rad(-8)),
+				Neck = CFrame.Angles(rad(12), rad(8), rad(8)),
+				LeftHip = CFrame.Angles(rad(52), rad(-6), rad(6)),
+				LeftKnee = CFrame.Angles(rad(-34), 0, 0),
+				LeftAnkle = CFrame.Angles(rad(-24), rad(-12), rad(-6)),
+				RightHip = CFrame.Angles(rad(16), 0, rad(24)),
+				RightKnee = CFrame.Angles(rad(-42), 0, 0),
+				RightAnkle = CFrame.Angles(rad(24), 0, rad(-22)),
+				LeftShoulder = CFrame.Angles(rad(-6), 0, rad(-48)),
+				LeftElbow = CFrame.Angles(rad(46), 0, 0),
+				RightShoulder = CFrame.Angles(rad(16), 0, rad(52)),
+				RightElbow = CFrame.Angles(rad(44), 0, 0),
 			}),
 		},
 		{
-			-- Frame 3: Complete drag & wide lateral step-out into stride
-			t = 0.32,
+			-- 0.28s: Full sole sweep across the front of the body to the right + wide lateral push
+			t = 0.28,
 			pose = mirrorSidePose(side, {
-				RootJoint = CFrame.new(0, -0.16, -0.06) * CFrame.Angles(rad(-10), rad(-14), rad(-8)),
-				Waist = CFrame.Angles(rad(-6), rad(-8), rad(-4)),
-				Neck = CFrame.Angles(rad(10), rad(12), 0),
-				LeftHip = CFrame.Angles(rad(18), rad(-10), rad(4)),
+				RootJoint = CFrame.new(0, -0.24, -0.06) * CFrame.Angles(rad(-12), rad(-20), rad(-18)),
+				Waist = CFrame.Angles(rad(-10), rad(-12), rad(-10)),
+				Neck = CFrame.Angles(rad(14), rad(24), rad(14)),
+				LeftHip = CFrame.Angles(rad(42), rad(-26), rad(34)),
 				LeftKnee = CFrame.Angles(rad(-24), 0, 0),
-				LeftAnkle = CFrame.Angles(rad(8), 0, 0),
-				RightHip = CFrame.Angles(rad(30), 0, rad(18)),
-				RightKnee = CFrame.Angles(rad(-34), 0, 0),
-				RightAnkle = CFrame.Angles(rad(10), 0, rad(-12)),
-				LeftShoulder = CFrame.Angles(rad(12), 0, rad(-28)),
-				LeftElbow = CFrame.Angles(rad(36), 0, 0),
-				RightShoulder = CFrame.Angles(rad(-14), 0, rad(32)),
-				RightElbow = CFrame.Angles(rad(38), 0, 0),
+				LeftAnkle = CFrame.Angles(rad(-20), rad(-18), rad(-18)),
+				RightHip = CFrame.Angles(rad(28), rad(-8), rad(30)),
+				RightKnee = CFrame.Angles(rad(-44), 0, 0),
+				RightAnkle = CFrame.Angles(rad(18), 0, rad(-24)),
+				LeftShoulder = CFrame.Angles(rad(-26), 0, rad(-52)),
+				LeftElbow = CFrame.Angles(rad(44), 0, 0),
+				RightShoulder = CFrame.Angles(rad(32), 0, rad(56)),
+				RightElbow = CFrame.Angles(rad(48), 0, 0),
 			}),
 		},
 		{
-			t = 0.46,
-			pose = {},
+			-- 0.39s: Left foot steps down on new lane while right knee drives forward into stride
+			t = 0.39,
+			pose = mirrorSidePose(side, {
+				RootJoint = CFrame.new(0, -0.14, -0.08) * CFrame.Angles(rad(-12), rad(-10), rad(-8)),
+				Waist = CFrame.Angles(rad(-6), rad(-6), rad(-4)),
+				Neck = CFrame.Angles(rad(12), rad(10), 0),
+				LeftHip = CFrame.Angles(rad(12), rad(-6), rad(8)),
+				LeftKnee = CFrame.Angles(rad(-22), 0, 0),
+				LeftAnkle = CFrame.Angles(rad(14), 0, rad(-6)),
+				RightHip = CFrame.Angles(rad(48), 0, rad(14)),
+				RightKnee = CFrame.Angles(rad(-62), 0, 0),
+				RightAnkle = CFrame.Angles(rad(-10), 0, rad(-8)),
+				LeftShoulder = CFrame.Angles(rad(22), 0, rad(-28)),
+				LeftElbow = CFrame.Angles(rad(42), 0, 0),
+				RightShoulder = CFrame.Angles(rad(-20), 0, rad(30)),
+				RightElbow = CFrame.Angles(rad(42), 0, 0),
+			}),
+		},
+		{
+			-- 0.50s: Smooth athletic exit into locomotion
+			t = BALL_ROLL_MAX_DUR,
+			pose = mirrorSidePose(side, {
+				RootJoint = CFrame.new(0, -0.16, 0) * CFrame.Angles(rad(-10), 0, 0),
+				Waist = CFrame.Angles(rad(-4), 0, 0),
+				Neck = CFrame.Angles(rad(10), 0, 0),
+				LeftHip = CFrame.Angles(rad(12), 0, rad(-4)),
+				LeftKnee = CFrame.Angles(rad(-22), 0, 0),
+				LeftAnkle = CFrame.Angles(rad(14), 0, 0),
+				RightHip = CFrame.Angles(rad(18), 0, rad(4)),
+				RightKnee = CFrame.Angles(rad(-26), 0, 0),
+				RightAnkle = CFrame.Angles(rad(10), 0, 0),
+				LeftShoulder = CFrame.Angles(rad(8), 0, rad(-18)),
+				LeftElbow = CFrame.Angles(rad(36), 0, 0),
+				RightShoulder = CFrame.Angles(rad(-8), 0, rad(18)),
+				RightElbow = CFrame.Angles(rad(36), 0, 0),
+			}),
 		},
 	}
 
 	return evalSequence(frames, elapsed)
 end
 
--- Elastico (defined for cutting RIGHT, side = +1: outside-foot feint LEFT, explosive inside-foot snap RIGHT)
+-- Elastico / Flip-Flap (authored for cutting RIGHT, side = +1:
+-- Left foot fakes LEFT with outside of boot + big shoulder drop, then whips violently
+-- RIGHT with inside of boot into an explosive burst stride. Mirrored for cutting LEFT
+-- using the Right foot!)
 local function buildElasticoPose(elapsed: number, side: number): PoseTable?
-	if elapsed > 0.52 then
+	if elapsed > ELASTICO_MAX_DUR then
 		return nil
 	end
 
 	local frames: { Keyframe } = {
 		{
-			-- Frame 1: Quick coil
-			t = 0.0,
+			-- 0.00s: Low coil, plant right leg, cock left leg forward
+			t = 0.00,
 			pose = mirrorSidePose(side, {
-				RootJoint = CFrame.new(0, -0.22, 0) * CFrame.Angles(rad(-10), rad(12), rad(10)),
+				RootJoint = CFrame.new(0, -0.22, 0) * CFrame.Angles(rad(-12), rad(12), rad(8)),
 				Waist = CFrame.Angles(rad(-10), rad(10), rad(8)),
 				Neck = CFrame.Angles(rad(10), rad(-10), 0),
-				LeftHip = CFrame.Angles(rad(22), 0, rad(-12)),
-				LeftKnee = CFrame.Angles(rad(-36), 0, 0),
-				LeftAnkle = CFrame.Angles(rad(16), 0, rad(10)),
-				RightHip = CFrame.Angles(rad(34), rad(18), rad(-6)),
-				RightKnee = CFrame.Angles(rad(-48), 0, 0),
-				RightAnkle = CFrame.Angles(rad(-16), rad(20), rad(14)),
-				LeftShoulder = CFrame.Angles(rad(-14), 0, rad(-42)),
+				RightHip = CFrame.Angles(rad(24), 0, rad(10)),
+				RightKnee = CFrame.Angles(rad(-42), 0, 0),
+				RightAnkle = CFrame.Angles(rad(20), 0, rad(-10)),
+				LeftHip = CFrame.Angles(rad(36), rad(16), rad(-14)),
+				LeftKnee = CFrame.Angles(rad(-52), 0, 0),
+				LeftAnkle = CFrame.Angles(rad(-18), rad(16), rad(-14)),
+				LeftShoulder = CFrame.Angles(rad(-18), 0, rad(-44)),
 				LeftElbow = CFrame.Angles(rad(48), 0, 0),
-				RightShoulder = CFrame.Angles(rad(24), 0, rad(36)),
-				RightElbow = CFrame.Angles(rad(44), 0, 0),
+				RightShoulder = CFrame.Angles(rad(26), 0, rad(40)),
+				RightElbow = CFrame.Angles(rad(46), 0, 0),
 			}),
 		},
 		{
-			-- Frame 2 (Peak of Feint): Hard shoulder drop left (-side) + outside-of-boot flick left
+			-- 0.17s (Peak of Fake): Hard shoulder drop LEFT + outside-of-left-boot slap LEFT
 			t = 0.17,
 			pose = mirrorSidePose(side, {
-				RootJoint = CFrame.new(0, -0.28, -0.02) * CFrame.Angles(rad(-14), rad(22), rad(18)),
-				Waist = CFrame.Angles(rad(-12), rad(18), rad(14)),
-				Neck = CFrame.Angles(rad(14), rad(-22), rad(-12)),
-				LeftHip = CFrame.Angles(rad(24), 0, rad(-20)),
-				LeftKnee = CFrame.Angles(rad(-46), 0, 0),
-				LeftAnkle = CFrame.Angles(rad(22), 0, rad(16)),
-				RightHip = CFrame.Angles(rad(48), rad(28), rad(-14)),
-				RightKnee = CFrame.Angles(rad(-32), 0, 0),
-				RightAnkle = CFrame.Angles(rad(-22), rad(28), rad(20)),
-				LeftShoulder = CFrame.Angles(rad(-24), 0, rad(-54)),
-				LeftElbow = CFrame.Angles(rad(52), 0, 0),
-				RightShoulder = CFrame.Angles(rad(36), 0, rad(46)),
-				RightElbow = CFrame.Angles(rad(48), 0, 0),
+				RootJoint = CFrame.new(0, -0.32, -0.02) * CFrame.Angles(rad(-15), rad(24), rad(22)),
+				Waist = CFrame.Angles(rad(-14), rad(22), rad(16)),
+				Neck = CFrame.Angles(rad(14), rad(10), rad(-10)),
+				RightHip = CFrame.Angles(rad(26), 0, rad(22)),
+				RightKnee = CFrame.Angles(rad(-50), 0, 0),
+				RightAnkle = CFrame.Angles(rad(24), 0, rad(-18)),
+				LeftHip = CFrame.Angles(rad(54), rad(26), rad(-36)),
+				LeftKnee = CFrame.Angles(rad(-28), 0, 0),
+				LeftAnkle = CFrame.Angles(rad(-24), rad(24), rad(-22)),
+				LeftShoulder = CFrame.Angles(rad(-28), 0, rad(-60)),
+				LeftElbow = CFrame.Angles(rad(54), 0, 0),
+				RightShoulder = CFrame.Angles(rad(44), 0, rad(50)),
+				RightElbow = CFrame.Angles(rad(50), 0, 0),
 			}),
 		},
 		{
-			-- Frame 3 (Explosive Snap Cut): Whip hips & inside-of-boot sharply RIGHT (+side)
-			t = 0.31,
+			-- 0.32s (Explosive Whip Snap): Left leg whips 66 degrees across to RIGHT with inside of boot!
+			t = 0.32,
 			pose = mirrorSidePose(side, {
-				RootJoint = CFrame.new(0, -0.16, -0.12) * CFrame.Angles(rad(-14), rad(-26), rad(-20)),
-				Waist = CFrame.Angles(rad(-10), rad(-22), rad(-14)),
-				Neck = CFrame.Angles(rad(14), rad(24), rad(12)),
-				LeftHip = CFrame.Angles(rad(-12), rad(-10), rad(-10)),
-				LeftKnee = CFrame.Angles(rad(-22), 0, 0),
-				LeftAnkle = CFrame.Angles(rad(16), 0, rad(8)),
-				RightHip = CFrame.Angles(rad(58), rad(-24), rad(28)),
-				RightKnee = CFrame.Angles(rad(-20), 0, 0),
-				RightAnkle = CFrame.Angles(rad(-14), rad(-26), rad(-18)),
-				LeftShoulder = CFrame.Angles(rad(42), 0, rad(-44)),
-				LeftElbow = CFrame.Angles(rad(54), 0, 0),
-				RightShoulder = CFrame.Angles(rad(-36), 0, rad(58)),
+				RootJoint = CFrame.new(0, -0.14, -0.14) * CFrame.Angles(rad(-14), rad(-28), rad(-22)),
+				Waist = CFrame.Angles(rad(-10), rad(-24), rad(-16)),
+				Neck = CFrame.Angles(rad(14), rad(28), rad(14)),
+				RightHip = CFrame.Angles(rad(-18), rad(-10), rad(16)),
+				RightKnee = CFrame.Angles(rad(-24), 0, 0),
+				RightAnkle = CFrame.Angles(rad(-22), 0, rad(-10)),
+				LeftHip = CFrame.Angles(rad(66), rad(-34), rad(30)),
+				LeftKnee = CFrame.Angles(rad(-20), 0, 0),
+				LeftAnkle = CFrame.Angles(rad(-12), rad(-28), rad(18)),
+				LeftShoulder = CFrame.Angles(rad(48), 0, rad(-48)),
+				LeftElbow = CFrame.Angles(rad(56), 0, 0),
+				RightShoulder = CFrame.Angles(rad(-42), 0, rad(62)),
 				RightElbow = CFrame.Angles(rad(44), 0, 0),
 			}),
 		},
 		{
-			-- Frame 4: Explosive sprint exit in cut direction
-			t = 0.44,
+			-- 0.45s: Explosive sprint exit step driving forward-right
+			t = 0.45,
 			pose = mirrorSidePose(side, {
-				RootJoint = CFrame.new(0, -0.12, -0.08) * CFrame.Angles(rad(-12), rad(-10), rad(-8)),
-				Waist = CFrame.Angles(rad(-8), rad(-8), rad(-4)),
-				Neck = CFrame.Angles(rad(12), rad(8), 0),
-				LeftHip = CFrame.Angles(rad(30), 0, rad(-6)),
-				LeftKnee = CFrame.Angles(rad(-36), 0, 0),
-				RightHip = CFrame.Angles(rad(-10), 0, rad(10)),
-				RightKnee = CFrame.Angles(rad(-18), 0, 0),
-				LeftShoulder = CFrame.Angles(rad(-18), 0, rad(-26)),
-				RightShoulder = CFrame.Angles(rad(24), 0, rad(28)),
+				RootJoint = CFrame.new(0, -0.12, -0.10) * CFrame.Angles(rad(-14), rad(-12), rad(-10)),
+				Waist = CFrame.Angles(rad(-8), rad(-8), rad(-5)),
+				Neck = CFrame.Angles(rad(12), rad(10), 0),
+				LeftHip = CFrame.Angles(rad(10), rad(-4), rad(6)),
+				LeftKnee = CFrame.Angles(rad(-20), 0, 0),
+				LeftAnkle = CFrame.Angles(rad(12), 0, rad(-4)),
+				RightHip = CFrame.Angles(rad(58), 0, rad(12)),
+				RightKnee = CFrame.Angles(rad(-68), 0, 0),
+				RightAnkle = CFrame.Angles(rad(-14), 0, rad(-8)),
+				LeftShoulder = CFrame.Angles(rad(-24), 0, rad(-30)),
+				LeftElbow = CFrame.Angles(rad(44), 0, 0),
+				RightShoulder = CFrame.Angles(rad(34), 0, rad(32)),
+				RightElbow = CFrame.Angles(rad(46), 0, 0),
 			}),
 		},
 		{
-			t = 0.52,
-			pose = {},
+			-- 0.56s: Clean sprint handoff back to locomotion IK
+			t = ELASTICO_MAX_DUR,
+			pose = mirrorSidePose(side, {
+				RootJoint = CFrame.new(0, -0.16, 0) * CFrame.Angles(rad(-12), 0, 0),
+				Waist = CFrame.Angles(rad(-6), 0, 0),
+				Neck = CFrame.Angles(rad(10), 0, 0),
+				LeftHip = CFrame.Angles(rad(-8), 0, rad(-4)),
+				LeftKnee = CFrame.Angles(rad(-22), 0, 0),
+				LeftAnkle = CFrame.Angles(rad(12), 0, 0),
+				RightHip = CFrame.Angles(rad(24), 0, rad(4)),
+				RightKnee = CFrame.Angles(rad(-32), 0, 0),
+				RightAnkle = CFrame.Angles(rad(8), 0, 0),
+				LeftShoulder = CFrame.Angles(rad(-10), 0, rad(-20)),
+				LeftElbow = CFrame.Angles(rad(38), 0, 0),
+				RightShoulder = CFrame.Angles(rad(14), 0, rad(20)),
+				RightElbow = CFrame.Angles(rad(38), 0, 0),
+			}),
 		},
 	}
 
@@ -271,19 +333,29 @@ function SkillMoveAnimator.new()
 	return self
 end
 
-function SkillMoveAnimator:apply(character: Model, animator: any, dt: number, timeNow: number)
-	if not character or not character.Parent or not animator then
-		return
+function SkillMoveAnimator:isActive(character: Model?, timeNow: number): boolean
+	if not character or not character.Parent then
+		return false
 	end
 	if character:GetAttribute("IsRagdolled") == true then
-		return
+		return false
+	end
+	local animState = (character:GetAttribute("AnimState") :: string?) or "Idle"
+	if animState ~= "BallRoll" and animState ~= "Elastico" then
+		return false
+	end
+	local animStart = (character:GetAttribute("AnimStartTime") :: number?) or timeNow
+	local elapsed = math.max(0, timeNow - animStart)
+	local maxDur = if animState == "BallRoll" then BALL_ROLL_MAX_DUR else ELASTICO_MAX_DUR
+	return elapsed <= maxDur
+end
+
+function SkillMoveAnimator:apply(character: Model, animator: any, dt: number, timeNow: number): boolean
+	if not self:isActive(character, timeNow) or not animator then
+		return false
 	end
 
 	local animState = (character:GetAttribute("AnimState") :: string?) or "Idle"
-	if animState ~= "BallRoll" and animState ~= "Elastico" then
-		return
-	end
-
 	local animStart = (character:GetAttribute("AnimStartTime") :: number?) or timeNow
 	local animDir = (character:GetAttribute("AnimDir") :: number?) or 1
 	local side = if animDir < 0 then -1 else 1
@@ -294,17 +366,27 @@ function SkillMoveAnimator:apply(character: Model, animator: any, dt: number, ti
 		else buildElasticoPose(elapsed, side)
 
 	if not pose then
-		return
+		return false
 	end
 
 	local joints = animator.Joints
 	local restC0 = animator.RestC0
 	local currentPose = animator.CurrentPose
 	if not joints or not restC0 or not currentPose then
-		return
+		return false
 	end
 
-	local alpha = 1 - math.exp(-26 * math.min(dt, 0.05))
+	-- Keep ProceduralAnimator root tracking synced while we own the joints exclusively
+	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if root then
+		animator.LastRootPos = root.Position
+	end
+	animator.FeetNeedReset = true
+
+	-- Snappy blend so every foot lift, sole sweep, and inside-foot whip hits at full amplitude
+	local clampedDt = math.min(dt, 0.05)
+	local blendRate = if elapsed < 0.06 then 32 else 52
+	local alpha = 1 - math.exp(-blendRate * clampedDt)
 	local surfaceDelta = if typeof(animator.SmoothedSurfaceDelta) == "number" then animator.SmoothedSurfaceDelta else 0
 
 	for _, name in JOINT_NAMES do
@@ -324,7 +406,7 @@ function SkillMoveAnimator:apply(character: Model, animator: any, dt: number, ti
 		end
 	end
 
-	animator.FeetNeedReset = true
+	return true
 end
 
 return SkillMoveAnimator

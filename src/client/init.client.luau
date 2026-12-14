@@ -8,7 +8,7 @@
 --   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
 --   LobbyAtmosphereController (hovering Showpiece mannequins), MatchSummaryController,
 --   ReplayController, PlayerController, NetSimulator, LobbyTVController, LobbyDoorController,
---   and SkillMoveAnimator (Ball Roll & Elastico procedural overlays)
+--   and SkillMoveAnimator (exclusive Ball Roll & Elastico footwork animations)
 -- - Resolves solid kinematic collision against the lobby CenterInfoTable so
 --   players glide smoothly around it and cannot walk through it (Lobby Polish Task 6)
 -- - Provides balanced matte indoor lighting in the lobby (preventing player glow)
@@ -410,8 +410,13 @@ RunService.RenderStepped:Connect(function(dt: number)
 
 	for model, animator in rigAnimators do
 		if model.Parent then
-			animator:update(clampedDt, timeNow)
-			skillMoveAnimator:apply(model, animator, clampedDt, timeNow)
+			-- Yield joint ownership exclusively to SkillMoveAnimator during BallRoll / Elastico
+			-- so ProceduralAnimator's leg IK never overrides or dampens the skill footwork!
+			if skillMoveAnimator:isActive(model, timeNow) then
+				skillMoveAnimator:apply(model, animator, clampedDt, timeNow)
+			else
+				animator:update(clampedDt, timeNow)
+			end
 		else
 			rigAnimators[model] = nil
 		end

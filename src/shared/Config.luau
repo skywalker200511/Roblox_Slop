@@ -5,9 +5,10 @@
 -- (2:00 halves running 00:00 -> 45:00 -> 90:00 at 22.5x), post-goal celebration
 -- focus window, skippable goal replay rules, calmer movement & dribbling,
 -- time-scaled ball physics, speed-scaled flick-ups, Ball Roll (X) & Elastico (C)
--- skill moves, quick-tap knock-on push touches, loose-ball shot/volley pre-loading
--- with W ball-homing, multi-target slide tackle ragdoll launches (5s slide / 2.5s
--- poke cooldowns), and angle-covering dual Goalkeeper AI.
+-- skill moves (0.5s post-skill cooldown + 1.0s tackle immunity), quick-tap
+-- knock-on push touches, loose-ball shot/volley pre-loading with W ball-homing,
+-- multi-target slide tackle ragdoll launches (5s slide / 2.5s poke cooldowns),
+-- and angle-covering dual Goalkeeper AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -211,23 +212,23 @@ local Config = {
 
 		-- On-ball Skill Moves: Ball Roll (X) & Elastico (C)
 		Skills = {
-			Cooldown = 2.4,
-			ImmunityDuration = 1.0, -- 1-second timed tackle/poke immunity window (enforced in Part 4)
+			Cooldown = 0.5, -- 0.5s cooldown after finishing a skill move
+			ImmunityDuration = 1.0, -- 1-second timed tackle/poke immunity window
 			BallRoll = {
-				Duration = 0.44,
+				Duration = 0.48,
 				LateralSpeed = 20.0,
 				ForwardSpeed = 10.5,
-				BallLateralOffset = 2.60,
+				BallLateralOffset = 2.55,
 				BallForwardOffset = 2.25,
 			},
 			Elastico = {
-				Duration = 0.50,
+				Duration = 0.54,
 				FeintFraction = 0.40, -- First 40%: outside-foot feint away from cut direction
 				FeintLateralSpeed = 11.5,
 				BurstLateralSpeed = 26.5, -- Final 60%: explosive inside-foot snap cut
 				BurstForwardSpeed = 18.0,
-				FeintBallOffset = 2.55,
-				SnapBallOffset = 2.85,
+				FeintBallOffset = 2.45,
+				SnapBallOffset = 2.75,
 				BallForwardOffset = 2.55,
 			},
 		},

@@ -5,11 +5,11 @@
 -- loose-ball claims, 0ms local prediction with matching AeroMagnusForce on ALL
 -- possessed shots & flick-ups, pressTime latency compensation on loose-ball
 -- shots/volleys/bicycle kicks, directional Ball Roll (X) & Elastico (C) skill
--- moves with 1.0s timed tackle-immunity visual ring & HUD feedback, Chest &
--- Knee cushion drops, Q/E curve toggles, LMB+RMB Power Shot (20s reuse cooldown),
--- loose-ball shot/volley pre-loading with W ball-homing, Space off-ball Slide
--- Tackle / on-ball Flick-Up, LMB off-ball Poke, F off-ball Jump, full Practice
--- Mode support ([T] reset & ragdolls), and clean freezes.
+-- moves (0.5s post-skill cooldown, exclusive footwork animations, 1.0s timed
+-- tackle immunity), Chest & Knee cushion drops, Q/E curve toggles, LMB+RMB
+-- Power Shot (20s reuse cooldown), loose-ball shot/volley pre-loading with W
+-- ball-homing, Space off-ball Slide Tackle / on-ball Flick-Up, LMB off-ball Poke,
+-- F off-ball Jump, full Practice Mode support ([T] reset & ragdolls), and clean freezes.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -800,7 +800,8 @@ function PlayerController:_triggerSlideTackle(now: number)
 end
 
 -- Executes directional Ball Roll (X) or Elastico (C) while in possession.
--- Grants a 1.0s timed tackle-immunity window (authoritatively enforced on server).
+-- Plays exclusive full-body + footwork animation, grants 1.0s timed tackle immunity,
+-- and enforces a crisp 0.5s cooldown after the skill finishes.
 function PlayerController:_trySkillMove(skillName: string, now: number, ball: BasePart?)
 	if not self.Root or not ball or self:_isInLobby() or self:_isPitchFrozen() then
 		return
@@ -815,7 +816,8 @@ function PlayerController:_trySkillMove(skillName: string, now: number, ball: Ba
 
 	local skillsCfg = Config.Actions.Skills
 	local moveCfg = if skillName == "Elastico" then skillsCfg.Elastico else skillsCfg.BallRoll
-	local duration = moveCfg.Duration or 0.45
+	local duration = moveCfg.Duration or 0.48
+	local postCooldown = skillsCfg.Cooldown or 0.5
 	local immuneDur = skillsCfg.ImmunityDuration or 1.0
 
 	local fwdDir = ShotPhysics.flatUnit(self.CameraController:getPlanarForward())
@@ -850,8 +852,8 @@ function PlayerController:_trySkillMove(skillName: string, now: number, ball: Ba
 	self.FacingDir = fwdDir
 	self.State = "Skill"
 	self.StateEndTime = now + duration
-	self.ActionCooldownUntil = now + duration * 0.92
-	self.SkillReadyAt = now + (skillsCfg.Cooldown or 2.4)
+	self.ActionCooldownUntil = now + duration * 0.90
+	self.SkillReadyAt = now + duration + postCooldown
 	self.SkillImmuneUntil = now + immuneDur
 	self.LastSkillName = skillName
 	self.ActiveSkill = {
@@ -1425,37 +1427,50 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		local u = math.clamp((os.clock() - skill.StartTime) / math.max(skill.Duration, 0.05), 0, 1)
 		leadDir = skill.ForwardDir
 		rightDir = skill.RightDir
-		followSpeed = 46
+		followSpeed = 52
 
 		if skill.Name == "BallRoll" then
 			local cfg = Config.Actions.Skills.BallRoll
-			local ease = u * u * (3 - 2 * u)
-			local startSide = -skill.Side * 0.45
-			local peakSide = skill.Side * (cfg.BallLateralOffset or 2.60)
-			if u <= 0.72 then
-				local p = u / 0.72
+			local startSide = -skill.Side * 0.55
+			local peakSide = skill.Side * (cfg.BallLateralOffset or 2.55)
+			if u <= 0.16 then
+				-- Foot climbs onto ball at startSide
+				sideWeave = startSide
+				forwardDist = 2.05
+			elseif u <= 0.72 then
+				-- Sole sweeps ball across body into peakSide
+				local p = (u - 0.16) / 0.56
 				local pEase = p * p * (3 - 2 * p)
 				sideWeave = startSide + (peakSide - startSide) * pEase
+				forwardDist = (cfg.BallForwardOffset or 2.25) + math.sin(p * math.pi) * 0.30
 			else
+				-- Tucks smoothly ahead of exit stride
 				local p = (u - 0.72) / 0.28
-				sideWeave = peakSide + (skill.Side * 0.95 - peakSide) * p
+				sideWeave = peakSide + (skill.Side * 1.05 - peakSide) * p
+				forwardDist = (cfg.BallForwardOffset or 2.25) + 0.20 * p
 			end
-			forwardDist = (cfg.BallForwardOffset or 2.25) + math.sin(ease * math.pi) * 0.35
 		elseif skill.Name == "Elastico" then
 			local cfg = Config.Actions.Skills.Elastico
 			local feintFrac = cfg.FeintFraction or 0.40
-			local feintPeak = -skill.Side * (cfg.FeintBallOffset or 2.55)
-			local snapPeak = skill.Side * (cfg.SnapBallOffset or 2.85)
+			local feintPeak = -skill.Side * (cfg.FeintBallOffset or 2.45)
+			local snapPeak = skill.Side * (cfg.SnapBallOffset or 2.75)
 			if u < feintFrac then
+				-- Phase 1: Outside-of-boot slaps ball outward toward -side
 				local p = u / feintFrac
 				local pEase = 1 - (1 - p) * (1 - p)
 				sideWeave = feintPeak * pEase
-				forwardDist = Config.Ball.FootLeadForward + 0.35 * pEase
-			else
-				local p = (u - feintFrac) / math.max(1 - feintFrac, 0.05)
+				forwardDist = 2.05 + 0.38 * pEase
+			elseif u < 0.78 then
+				-- Phase 2: Inside-of-boot whips ball violently across body to +side
+				local p = (u - feintFrac) / math.max(0.78 - feintFrac, 0.05)
 				local whip = 1 - math.pow(1 - p, 3)
 				sideWeave = feintPeak + (snapPeak - feintPeak) * whip
-				forwardDist = (cfg.BallForwardOffset or 2.55) + 0.55 * whip
+				forwardDist = (cfg.BallForwardOffset or 2.55) + 0.45 * whip
+			else
+				-- Phase 3: Ball glides ahead into sprint lane
+				local p = (u - 0.78) / 0.22
+				sideWeave = snapPeak + (skill.Side * 1.10 - snapPeak) * p
+				forwardDist = (cfg.BallForwardOffset or 2.55) + 0.45 - 0.25 * p
 			end
 		end
 	end
@@ -2015,7 +2030,7 @@ function PlayerController:update(dt: number)
 	local powerRemain = math.max(0, self.PowerShotReadyAt - now)
 	local slideRemain = math.max(0, self.SlideTackleReadyAt - now)
 	local pokeRemain = math.max(0, self.StandingTackleReadyAt - now)
-	local skillRemain = math.max(0, self.SkillReadyAt - now)
+	local skillRemain = if self.State == "Skill" then 0 else math.max(0, self.SkillReadyAt - now)
 	local localImmune = math.max(0, self.SkillImmuneUntil - now)
 	local serverImmuneAttr = char:GetAttribute("SkillImmuneUntil")
 	local serverImmune = if typeof(serverImmuneAttr) == "number"
