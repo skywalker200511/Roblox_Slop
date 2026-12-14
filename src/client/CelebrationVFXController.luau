@@ -1,12 +1,11 @@
 --!strict
--- Section 4B: Client-side Celebration VFX Controller.
--- Watches all player characters (on pitch and during Locker Room previews)
--- whenever AnimState == "Celebrate" and drives synchronized visual effects,
--- while suppressing pitch celebration VFX during Goal Replays (Task 19):
--- - cel_knee_slide (Common): Turf grass flecks & dust spray along the slide
--- - cel_shockwave_siuu (Legendary): Expanding ground shockwave ring + radial dust/gold pulse on landing (t = 0.78s)
--- - cel_firework_backflip (Legendary): Flip spark trail + golden firework starburst at apex (t = 0.52s)
--- - cel_crown_throne (Legendary): Materializing floating metallic gold crown + gentle gold confetti aura
+-- Section 6: Minimal Cozy Client-Side Celebration VFX Controller:
+-- Keeps charming, understated celebration accents while removing loud sparks,
+-- heavy shockwaves, and bright neon bursts:
+-- - cel_knee_slide: light turf dust puffs along the slide
+-- - cel_shockwave_siuu: single soft matte cream dust ring + gentle puff on landing
+-- - cel_firework_backflip: subtle pastel butter/cream mini-sparkle pop at apex
+-- - cel_crown_throne: floating metallic gold crown + quiet pastel flutter aura.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -130,7 +129,7 @@ function CelebrationVFXController:_spawnExpandingRing(
 )
 	local ring = makeVFXPart("ShockwaveRing", Vector3.new(startThick, startDiam, startDiam), cf, color, Enum.Material.SmoothPlastic, self.Container)
 	ring.Shape = Enum.PartType.Cylinder
-	ring.Transparency = startTrans or 0.25
+	ring.Transparency = startTrans or 0.50
 
 	table.insert(self.ActiveRings, {
 		Part = ring,
@@ -141,7 +140,7 @@ function CelebrationVFXController:_spawnExpandingRing(
 		StartThickness = startThick,
 		EndThickness = endThick,
 		BaseCFrame = cf,
-		StartTrans = startTrans or 0.25,
+		StartTrans = startTrans or 0.50,
 	})
 end
 
@@ -166,8 +165,8 @@ function CelebrationVFXController:_emitOneShotBurst(
 	pe.Color = colorSeq
 	pe.Size = sizeSeq
 	pe.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.15),
-		NumberSequenceKeypoint.new(0.75, 0.45),
+		NumberSequenceKeypoint.new(0, 0.35),
+		NumberSequenceKeypoint.new(0.75, 0.62),
 		NumberSequenceKeypoint.new(1, 1),
 	})
 	pe.Speed = speedRange
@@ -175,8 +174,8 @@ function CelebrationVFXController:_emitOneShotBurst(
 	pe.SpreadAngle = spreadAngle
 	pe.Acceleration = accel
 	pe.Drag = drag
-	pe.LightInfluence = 0.35
-	pe.LightEmission = lightEmission
+	pe.LightInfluence = 0.65
+	pe.LightEmission = math.min(lightEmission, 0.18)
 	pe.EmissionDirection = emitDir or Enum.NormalId.Top
 	pe.Parent = holder
 
@@ -190,109 +189,87 @@ function CelebrationVFXController:_emitOneShotBurst(
 end
 
 function CelebrationVFXController:_triggerShockwaveSiuu(char: Model, rootPos: Vector3, floorY: number)
-	local groundPos = Vector3.new(rootPos.X, floorY + 0.14, rootPos.Z)
+	local groundPos = Vector3.new(rootPos.X, floorY + 0.10, rootPos.Z)
 	local flatRingCF = CFrame.new(groundPos) * CFrame.Angles(0, 0, math.rad(90))
 
-	self:_spawnExpandingRing(flatRingCF, Color3.fromRGB(224, 218, 202), 2.6, 17.0, 0.24, 0.06, 0.56, 0.28)
-	self:_spawnExpandingRing(
-		CFrame.new(rootPos.X, floorY + 0.22, rootPos.Z) * CFrame.Angles(0, 0, math.rad(90)),
-		Color3.fromRGB(232, 184, 58),
-		2.0,
-		13.0,
-		0.18,
-		0.04,
-		0.46,
-		0.22
-	)
+	-- Single soft matte cream dust ring
+	self:_spawnExpandingRing(flatRingCF, Color3.fromRGB(242, 236, 222), 2.2, 10.5, 0.12, 0.04, 0.48, 0.50)
 
 	local isLobby = floorY >= 60
 	local dustColor = if isLobby
-		then ColorSequence.new(Color3.fromRGB(214, 218, 226), Color3.fromRGB(168, 174, 186))
-		else ColorSequence.new(Color3.fromRGB(228, 222, 204), Color3.fromRGB(116, 168, 86))
+		then ColorSequence.new(Color3.fromRGB(224, 222, 214), Color3.fromRGB(192, 190, 184))
+		else ColorSequence.new(Color3.fromRGB(238, 232, 216), Color3.fromRGB(154, 196, 134))
 
 	self:_emitOneShotBurst(
-		Vector3.new(rootPos.X, floorY + 0.35, rootPos.Z),
-		28,
+		Vector3.new(rootPos.X, floorY + 0.30, rootPos.Z),
+		10,
 		dustColor,
 		NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.55),
-			NumberSequenceKeypoint.new(0.5, 1.35),
-			NumberSequenceKeypoint.new(1, 0.30),
+			NumberSequenceKeypoint.new(0, 0.36),
+			NumberSequenceKeypoint.new(0.5, 0.72),
+			NumberSequenceKeypoint.new(1, 0.18),
 		}),
-		NumberRange.new(12, 24),
-		NumberRange.new(0.35, 0.65),
-		Vector2.new(88, 18),
-		Vector3.new(0, -14, 0),
-		3.2,
-		0.10,
+		NumberRange.new(6, 13),
+		NumberRange.new(0.32, 0.54),
+		Vector2.new(82, 16),
+		Vector3.new(0, -10, 0),
+		3.6,
+		0.0,
 		Enum.NormalId.Top
 	)
 
 	self:_emitOneShotBurst(
-		Vector3.new(rootPos.X, floorY + 0.40, rootPos.Z),
-		20,
-		ColorSequence.new(Color3.fromRGB(255, 228, 128), Color3.fromRGB(224, 164, 42)),
+		Vector3.new(rootPos.X, floorY + 0.35, rootPos.Z),
+		6,
+		ColorSequence.new(Color3.fromRGB(252, 236, 174), Color3.fromRGB(242, 206, 112)),
 		NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.22),
-			NumberSequenceKeypoint.new(1, 0.04),
+			NumberSequenceKeypoint.new(0, 0.16),
+			NumberSequenceKeypoint.new(1, 0.03),
 		}),
-		NumberRange.new(10, 20),
-		NumberRange.new(0.35, 0.70),
-		Vector2.new(75, 40),
-		Vector3.new(0, -22, 0),
-		1.8,
-		0.40,
+		NumberRange.new(6, 11),
+		NumberRange.new(0.30, 0.52),
+		Vector2.new(70, 35),
+		Vector3.new(0, -16, 0),
+		2.2,
+		0.12,
 		Enum.NormalId.Top
 	)
 
 	if char == self.LocalPlayer.Character and self.CameraController and not isLobby then
-		self.CameraController:triggerShake(0.24, 0.22)
+		self.CameraController:triggerShake(0.10, 0.16)
 	end
 end
 
 function CelebrationVFXController:_triggerFireworkApex(rootPos: Vector3, isSecondary: boolean)
-	local burstPos = rootPos + Vector3.new(0, if isSecondary then 2.8 else 2.2, 0)
-
-	if not isSecondary then
-		self:_spawnExpandingRing(
-			CFrame.new(burstPos) * CFrame.Angles(0, 0, math.rad(90)),
-			Color3.fromRGB(244, 204, 88),
-			1.6,
-			10.5,
-			0.16,
-			0.03,
-			0.44,
-			0.25
-		)
-	end
+	local burstPos = rootPos + Vector3.new(0, if isSecondary then 2.6 else 2.2, 0)
 
 	local sparkColors = if isSecondary
 		then ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 244, 198)),
-			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(246, 178, 56)),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(224, 96, 56)),
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 248, 224)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(244, 208, 118)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(234, 146, 132)),
 		})
 		else ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 236, 148)),
-			ColorSequenceKeypoint.new(0.6, Color3.fromRGB(236, 174, 48)),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(214, 104, 110)),
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 246, 214)),
+			ColorSequenceKeypoint.new(0.6, Color3.fromRGB(242, 202, 110)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(168, 212, 238)),
 		})
 
 	self:_emitOneShotBurst(
 		burstPos,
-		if isSecondary then 24 else 40,
+		if isSecondary then 8 else 12,
 		sparkColors,
 		NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.22),
-			NumberSequenceKeypoint.new(0.6, 0.14),
+			NumberSequenceKeypoint.new(0, 0.16),
+			NumberSequenceKeypoint.new(0.6, 0.10),
 			NumberSequenceKeypoint.new(1, 0.02),
 		}),
-		NumberRange.new(if isSecondary then 7 else 11, if isSecondary then 15 else 21),
-		NumberRange.new(0.45, 0.85),
+		NumberRange.new(if isSecondary then 5 else 7, if isSecondary then 10 else 13),
+		NumberRange.new(0.36, 0.65),
 		Vector2.new(180, 180),
-		Vector3.new(0, -18, 0),
-		2.2,
-		0.45,
+		Vector3.new(0, -14, 0),
+		2.6,
+		0.16,
 		Enum.NormalId.Top
 	)
 end
@@ -303,15 +280,15 @@ function CelebrationVFXController:_ensureFlipTrail(st: CharacterVFXState, rootPo
 		holder.Transparency = 1
 		local pe = Instance.new("ParticleEmitter")
 		pe.Name = "BackflipSparks"
-		pe.Color = ColorSequence.new(Color3.fromRGB(255, 224, 118), Color3.fromRGB(232, 134, 48))
-		pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.16), NumberSequenceKeypoint.new(1, 0.02) })
-		pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
-		pe.Lifetime = NumberRange.new(0.28, 0.52)
-		pe.Rate = 28
-		pe.Speed = NumberRange.new(1.5, 4.0)
-		pe.SpreadAngle = Vector2.new(60, 60)
-		pe.Acceleration = Vector3.new(0, -8, 0)
-		pe.LightEmission = 0.42
+		pe.Color = ColorSequence.new(Color3.fromRGB(252, 240, 186), Color3.fromRGB(242, 198, 122))
+		pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.12), NumberSequenceKeypoint.new(1, 0.02) })
+		pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.42), NumberSequenceKeypoint.new(1, 1) })
+		pe.Lifetime = NumberRange.new(0.22, 0.38)
+		pe.Rate = 10
+		pe.Speed = NumberRange.new(1.0, 2.8)
+		pe.SpreadAngle = Vector2.new(50, 50)
+		pe.Acceleration = Vector3.new(0, -6, 0)
+		pe.LightEmission = 0.14
 		pe.Parent = holder
 		st.FlipTrailHolder = holder
 	end
@@ -322,35 +299,35 @@ end
 
 function CelebrationVFXController:_ensureCrownAndAura(st: CharacterVFXState, char: Model, rootPos: Vector3, elapsed: number)
 	if not st.AuraHolder then
-		local holder = makeVFXPart("CrownAuraAnchor", Vector3.new(3.4, 0.2, 3.4), CFrame.new(rootPos + Vector3.new(0, 2.2, 0)), Color3.fromRGB(255, 255, 255), Enum.Material.SmoothPlastic, self.Container)
+		local holder = makeVFXPart("CrownAuraAnchor", Vector3.new(3.2, 0.2, 3.2), CFrame.new(rootPos + Vector3.new(0, 2.2, 0)), Color3.fromRGB(255, 255, 255), Enum.Material.SmoothPlastic, self.Container)
 		holder.Transparency = 1
 
 		local confetti = Instance.new("ParticleEmitter")
 		confetti.Name = "GoldConfettiAura"
 		confetti.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 232, 132)),
-			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(232, 184, 58)),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(246, 240, 214)),
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(252, 240, 186)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(242, 206, 112)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(252, 248, 236)),
 		})
 		confetti.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.16),
-			NumberSequenceKeypoint.new(0.6, 0.14),
-			NumberSequenceKeypoint.new(1, 0.04),
+			NumberSequenceKeypoint.new(0, 0.12),
+			NumberSequenceKeypoint.new(0.6, 0.10),
+			NumberSequenceKeypoint.new(1, 0.03),
 		})
 		confetti.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.15),
-			NumberSequenceKeypoint.new(0.8, 0.35),
+			NumberSequenceKeypoint.new(0, 0.35),
+			NumberSequenceKeypoint.new(0.8, 0.55),
 			NumberSequenceKeypoint.new(1, 1),
 		})
-		confetti.Lifetime = NumberRange.new(0.9, 1.5)
-		confetti.Rate = 22
-		confetti.Speed = NumberRange.new(0.8, 2.4)
-		confetti.SpreadAngle = Vector2.new(45, 45)
-		confetti.Acceleration = Vector3.new(0, -2.4, 0)
-		confetti.RotSpeed = NumberRange.new(-140, 140)
+		confetti.Lifetime = NumberRange.new(0.8, 1.3)
+		confetti.Rate = 8
+		confetti.Speed = NumberRange.new(0.6, 1.6)
+		confetti.SpreadAngle = Vector2.new(40, 40)
+		confetti.Acceleration = Vector3.new(0, -1.8, 0)
+		confetti.RotSpeed = NumberRange.new(-90, 90)
 		confetti.Rotation = NumberRange.new(0, 360)
-		confetti.LightInfluence = 0.35
-		confetti.LightEmission = 0.32
+		confetti.LightInfluence = 0.65
+		confetti.LightEmission = 0.10
 		confetti.Parent = holder
 
 		st.AuraHolder = holder
@@ -368,11 +345,11 @@ function CelebrationVFXController:_ensureCrownAndAura(st: CharacterVFXState, cha
 			crownModel.Name = "ThroneFloatingCrown"
 			crownModel.Parent = self.Container
 
-			local gold = Color3.fromRGB(232, 184, 58)
-			local gemRed = Config.Lobby.RedColor
-			local gemBlue = Config.Lobby.BlueColor
+			local gold = Color3.fromRGB(242, 198, 88)
+			local gemRed = Color3.fromRGB(234, 114, 106)
+			local gemBlue = Color3.fromRGB(102, 176, 232)
 
-			local basePivot = makeVFXPart("CrownBase", Vector3.new(0.18, 1.18, 1.18), CFrame.new(headPos) * CFrame.Angles(0, 0, math.rad(90)), gold, Enum.Material.Metal, crownModel)
+			local basePivot = makeVFXPart("CrownBase", Vector3.new(0.18, 1.18, 1.18), CFrame.new(headPos) * CFrame.Angles(0, 0, math.rad(90)), gold, Enum.Material.SmoothPlastic, crownModel)
 			basePivot.Shape = Enum.PartType.Cylinder
 			crownModel.PrimaryPart = basePivot
 
@@ -387,7 +364,7 @@ function CelebrationVFXController:_ensureCrownAndAura(st: CharacterVFXState, cha
 					Vector3.new(0.16, 0.36, 0.12),
 					CFrame.new(headPos + Vector3.new(px, 0.22, pz)) * CFrame.Angles(0, -a, 0),
 					gold,
-					Enum.Material.Metal,
+					Enum.Material.SmoothPlastic,
 					crownModel
 				)
 				local gem = makeVFXPart(
@@ -413,22 +390,22 @@ function CelebrationVFXController:_ensureCrownAndAura(st: CharacterVFXState, cha
 
 			self:_emitOneShotBurst(
 				headPos + Vector3.new(0, 0.9, 0),
-				18,
-				ColorSequence.new(Color3.fromRGB(255, 236, 148), gold),
-				NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.16), NumberSequenceKeypoint.new(1, 0.02) }),
-				NumberRange.new(3.5, 7.5),
-				NumberRange.new(0.35, 0.65),
+				6,
+				ColorSequence.new(Color3.fromRGB(255, 246, 206), gold),
+				NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.12), NumberSequenceKeypoint.new(1, 0.02) }),
+				NumberRange.new(2.5, 5.0),
+				NumberRange.new(0.30, 0.50),
 				Vector2.new(180, 180),
-				Vector3.new(0, 1.5, 0),
-				2.5,
-				0.42,
+				Vector3.new(0, 1.0, 0),
+				2.8,
+				0.12,
 				Enum.NormalId.Top
 			)
 		end
 
 		if st.CrownModel then
-			local bob = math.sin((elapsed - 0.56) * 3.8) * 0.10
-			local spin = (elapsed - 0.56) * 1.1
+			local bob = math.sin((elapsed - 0.56) * 3.2) * 0.08
+			local spin = (elapsed - 0.56) * 0.9
 			local crownPos = headPos + Vector3.new(0, 0.92 + bob, 0)
 			st.CrownModel:PivotTo(CFrame.new(crownPos) * CFrame.Angles(0, spin, math.rad(90)))
 		end
@@ -475,7 +452,6 @@ function CelebrationVFXController:update(_dt: number, timeNow: number)
 			continue
 		end
 
-		-- Never render pitch celebration VFX during a goal replay (keep Lobby previews working)
 		if replayPlaying and root.Position.Y < 60 then
 			if self.CharStates[char] then
 				self:_cleanupCharacter(char)
@@ -517,23 +493,23 @@ function CelebrationVFXController:update(_dt: number, timeNow: number)
 		end
 
 		if celId == "cel_knee_slide" then
-			if elapsed >= 0.22 and elapsed <= 1.65 and (now - st.LastTickVfxAt) >= 0.09 then
+			if elapsed >= 0.22 and elapsed <= 1.65 and (now - st.LastTickVfxAt) >= 0.13 then
 				st.LastTickVfxAt = now
 				local isLobby = floorY >= 60
 				local col = if isLobby
-					then ColorSequence.new(Color3.fromRGB(204, 208, 216), Color3.fromRGB(164, 170, 182))
-					else ColorSequence.new(Color3.fromRGB(96, 174, 78), Color3.fromRGB(164, 152, 118))
+					then ColorSequence.new(Color3.fromRGB(224, 222, 214), Color3.fromRGB(196, 194, 186))
+					else ColorSequence.new(Color3.fromRGB(142, 194, 128), Color3.fromRGB(224, 214, 188))
 				self:_emitOneShotBurst(
-					Vector3.new(root.Position.X, floorY + 0.22, root.Position.Z),
-					7,
+					Vector3.new(root.Position.X, floorY + 0.20, root.Position.Z),
+					3,
 					col,
-					NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.24), NumberSequenceKeypoint.new(1, 0.06) }),
-					NumberRange.new(5, 11),
-					NumberRange.new(0.28, 0.52),
-					Vector2.new(65, 45),
-					Vector3.new(0, -28, 0),
-					2.0,
-					0.05,
+					NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.18), NumberSequenceKeypoint.new(1, 0.05) }),
+					NumberRange.new(3, 7),
+					NumberRange.new(0.24, 0.42),
+					Vector2.new(55, 35),
+					Vector3.new(0, -20, 0),
+					2.4,
+					0.0,
 					Enum.NormalId.Top
 				)
 			end

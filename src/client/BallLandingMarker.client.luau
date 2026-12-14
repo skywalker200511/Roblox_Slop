@@ -1,8 +1,8 @@
 --!strict
--- Rocket League-style 3D Ball Landing Marker (Client):
--- Predicts the exact landing point of an airborne loose football (both in live
--- 4v4 matches and inside the dedicated Practice Arena) using the shared
--- ShotPhysics aero/gravity model including pitch-line wall & invisible roof rebounds.
+-- Section 6: Minimal Cozy 3D Ball Landing Marker (Client):
+-- Predicts the landing point of an airborne loose football (in live matches and
+-- Practice Mode) and projects a subtle, clean Animal Crossing-style cream ring
+-- with a soft pastel timing circle (Sky -> Butter -> Sage) flat on the turf.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -15,16 +15,17 @@ local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 local localPlayer = Players.LocalPlayer
 
 local PRACTICE_ARENA_Z = -1400
-local MARKER_SIZE = 7.4
-local MARKER_Y = 0.07
+local MARKER_SIZE = 6.8
+local MARKER_Y = 0.06
 local AIRBORNE_MIN_HEIGHT = 1.45
 local MAX_PREDICT_TIME = 4.6
 local SIM_DT = 0.035
 local RING_MAX_TIME = 2.2
 
-local COLOR_HIGH = Color3.fromRGB(76, 224, 255)
-local COLOR_MID = Color3.fromRGB(255, 212, 74)
-local COLOR_IMMINENT = Color3.fromRGB(132, 255, 142)
+-- Soft cozy pastel timing ramp (Sky -> Butter -> Sage)
+local COLOR_HIGH = Color3.fromRGB(122, 190, 234)
+local COLOR_MID = Color3.fromRGB(242, 206, 112)
+local COLOR_IMMINENT = Color3.fromRGB(116, 198, 146)
 
 local existing = Workspace:FindFirstChild("BallLandingMarker")
 if existing then
@@ -48,8 +49,8 @@ surfaceGui.Name = "LandingReticleGui"
 surfaceGui.Face = Enum.NormalId.Top
 surfaceGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 surfaceGui.CanvasSize = Vector2.new(256, 256)
-surfaceGui.LightInfluence = 0
-surfaceGui.Brightness = 1.15
+surfaceGui.LightInfluence = 0.45
+surfaceGui.Brightness = 1.0
 surfaceGui.AlwaysOnTop = false
 surfaceGui.Enabled = false
 surfaceGui.Parent = markerPart
@@ -64,9 +65,9 @@ local discFill = Instance.new("Frame")
 discFill.Name = "DiscFill"
 discFill.AnchorPoint = Vector2.new(0.5, 0.5)
 discFill.Position = UDim2.fromScale(0.5, 0.5)
-discFill.Size = UDim2.fromScale(0.86, 0.86)
-discFill.BackgroundColor3 = COLOR_HIGH
-discFill.BackgroundTransparency = 0.86
+discFill.Size = UDim2.fromScale(0.84, 0.84)
+discFill.BackgroundColor3 = Color3.fromRGB(255, 250, 238)
+discFill.BackgroundTransparency = 0.92
 discFill.BorderSizePixel = 0
 discFill.Parent = rootFrame
 Instance.new("UICorner", discFill).CornerRadius = UDim.new(0.5, 0)
@@ -75,42 +76,23 @@ local outerRing = Instance.new("Frame")
 outerRing.Name = "OuterRing"
 outerRing.AnchorPoint = Vector2.new(0.5, 0.5)
 outerRing.Position = UDim2.fromScale(0.5, 0.5)
-outerRing.Size = UDim2.fromScale(0.88, 0.88)
+outerRing.Size = UDim2.fromScale(0.86, 0.86)
 outerRing.BackgroundTransparency = 1
 outerRing.BorderSizePixel = 0
 outerRing.Parent = rootFrame
 Instance.new("UICorner", outerRing).CornerRadius = UDim.new(0.5, 0)
 
 local outerStroke = Instance.new("UIStroke")
-outerStroke.Color = Color3.fromRGB(246, 250, 255)
-outerStroke.Thickness = 7
-outerStroke.Transparency = 0.12
+outerStroke.Color = Color3.fromRGB(255, 250, 238)
+outerStroke.Thickness = 5
+outerStroke.Transparency = 0.24
 outerStroke.Parent = outerRing
-
-local tickSpecs = {
-	{ pos = UDim2.fromScale(0.5, 0.08), size = UDim2.fromScale(0.035, 0.11) },
-	{ pos = UDim2.fromScale(0.5, 0.92), size = UDim2.fromScale(0.035, 0.11) },
-	{ pos = UDim2.fromScale(0.08, 0.5), size = UDim2.fromScale(0.11, 0.035) },
-	{ pos = UDim2.fromScale(0.92, 0.5), size = UDim2.fromScale(0.11, 0.035) },
-}
-for idx, spec in tickSpecs do
-	local tick = Instance.new("Frame")
-	tick.Name = "Tick_" .. tostring(idx)
-	tick.AnchorPoint = Vector2.new(0.5, 0.5)
-	tick.Position = spec.pos
-	tick.Size = spec.size
-	tick.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	tick.BackgroundTransparency = 0.18
-	tick.BorderSizePixel = 0
-	tick.Parent = rootFrame
-	Instance.new("UICorner", tick).CornerRadius = UDim.new(0.5, 0)
-end
 
 local innerRing = Instance.new("Frame")
 innerRing.Name = "InnerTimingRing"
 innerRing.AnchorPoint = Vector2.new(0.5, 0.5)
 innerRing.Position = UDim2.fromScale(0.5, 0.5)
-innerRing.Size = UDim2.fromScale(0.82, 0.82)
+innerRing.Size = UDim2.fromScale(0.80, 0.80)
 innerRing.BackgroundTransparency = 1
 innerRing.BorderSizePixel = 0
 innerRing.Parent = rootFrame
@@ -118,17 +100,17 @@ Instance.new("UICorner", innerRing).CornerRadius = UDim.new(0.5, 0)
 
 local innerStroke = Instance.new("UIStroke")
 innerStroke.Color = COLOR_HIGH
-innerStroke.Thickness = 6
-innerStroke.Transparency = 0.08
+innerStroke.Thickness = 4
+innerStroke.Transparency = 0.20
 innerStroke.Parent = innerRing
 
 local centerDot = Instance.new("Frame")
 centerDot.Name = "CenterDot"
 centerDot.AnchorPoint = Vector2.new(0.5, 0.5)
 centerDot.Position = UDim2.fromScale(0.5, 0.5)
-centerDot.Size = UDim2.fromScale(0.14, 0.14)
+centerDot.Size = UDim2.fromScale(0.11, 0.11)
 centerDot.BackgroundColor3 = COLOR_HIGH
-centerDot.BackgroundTransparency = 0.05
+centerDot.BackgroundTransparency = 0.22
 centerDot.BorderSizePixel = 0
 centerDot.Parent = rootFrame
 Instance.new("UICorner", centerDot).CornerRadius = UDim.new(0.5, 0)
@@ -294,7 +276,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	markerPart.CFrame = CFrame.new(finalPos)
 
 	local timeAlpha = math.clamp(timeToLand / RING_MAX_TIME, 0, 1)
-	local innerScale = 0.16 + 0.68 * timeAlpha
+	local innerScale = 0.14 + 0.68 * timeAlpha
 	innerRing.Size = UDim2.fromScale(innerScale, innerScale)
 
 	local accentColor: Color3
@@ -310,13 +292,12 @@ RunService.RenderStepped:Connect(function(dt: number)
 
 	innerStroke.Color = accentColor
 	centerDot.BackgroundColor3 = accentColor
-	discFill.BackgroundColor3 = accentColor
 
 	local fadeAlpha = math.clamp((heightAboveTurf - 0.85) / 1.15, 0.25, 1)
-	outerStroke.Transparency = 1 - (0.88 * fadeAlpha)
-	innerStroke.Transparency = 1 - (0.92 * fadeAlpha)
-	centerDot.BackgroundTransparency = 1 - (0.95 * fadeAlpha)
-	discFill.BackgroundTransparency = 1 - (0.15 * fadeAlpha)
+	outerStroke.Transparency = 1 - (0.76 * fadeAlpha)
+	innerStroke.Transparency = 1 - (0.80 * fadeAlpha)
+	centerDot.BackgroundTransparency = 1 - (0.78 * fadeAlpha)
+	discFill.BackgroundTransparency = 1 - (0.08 * fadeAlpha)
 
 	if not isVisible then
 		isVisible = true

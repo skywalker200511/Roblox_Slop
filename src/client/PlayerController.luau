@@ -1,17 +1,12 @@
 --!strict
--- Section 3 & 4: Grounded Bipedal Active-Ragdoll Physics Locomotion +
--- Ragdoll-Foot-Driven Ball Dribbling:
+-- Section 3, 4 & 6: Grounded Bipedal Active-Ragdoll Physics Locomotion +
+-- Ragdoll-Foot-Driven Ball Dribbling + Minimal Cozy Effects:
 -- - Real gravity, velocity, and dual-foot raycasted leg suspension springs
 --   (`BipedalDriveForce`) hold the character standing physically on two feet.
--- - Springy `BipedalUprightAlign` adds physical forward lean on sprint, braking
---   tilt-back, banking into turns, subtle footstep rock, landing knee squash,
---   and seamless limp knockdown -> physical stand-up push-off recovery.
--- - Ragdoll-foot-driven dribbling: reads live physical world positions and swing
---   velocities of `LeftFoot` and `RightFoot` so each stride physically taps,
---   rolls, and nudges the ball ahead with real turf rolling momentum—and guides
---   the ball directly off the live working cleat during Ball Roll (X) & Elastico (C).
--- - Shots launch from the ball's live foot-driven position so strikes right out
---   of dribbles and skill moves connect cleanly without magnetic snapping.
+-- - Ragdoll-foot-driven dribbling reads live physical `LeftFoot` and `RightFoot`
+--   positions & swing velocities so each stride physically taps and rolls the ball.
+-- - Minimal cozy visuals: matte cream/pastel ground rings (zero neon strobes),
+--   soft pastel shot tracer, light footstep dust puffs, and subtle camera nudges.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -62,15 +57,16 @@ local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: nu
 	return Vector3.new(math.sin(nextYaw), 0, math.cos(nextYaw))
 end
 
+-- Section 6: Cozy pastel shot tracer progression (Soft Sky -> Butter -> Coral)
 local function computeChargeTrajectoryColor(chargeAlpha: number, isPowerShot: boolean): Color3
 	local t = math.clamp(chargeAlpha, 0, 1)
 	if isPowerShot then
 		t = math.clamp(t * 0.65 + 0.35, 0, 1)
 	end
 
-	local lowCol = Color3.fromRGB(72, 224, 255)
-	local midCol = Color3.fromRGB(255, 208, 56)
-	local highCol = Color3.fromRGB(255, 68, 48)
+	local lowCol = Color3.fromRGB(118, 188, 236)
+	local midCol = Color3.fromRGB(242, 206, 108)
+	local highCol = Color3.fromRGB(234, 124, 114)
 
 	if t < 0.5 then
 		return lowCol:Lerp(midCol, t * 2)
@@ -121,28 +117,28 @@ local function createClientVisuals(): (Part, Part, { Part })
 	local shadow = Instance.new("Part")
 	shadow.Name = "BallGroundRing"
 	shadow.Shape = Enum.PartType.Cylinder
-	shadow.Size = Vector3.new(0.05, 1.9, 1.9)
+	shadow.Size = Vector3.new(0.04, 1.85, 1.85)
 	shadow.Anchored = true
 	shadow.CanCollide = false
 	shadow.CanQuery = false
 	shadow.CanTouch = false
 	shadow.CastShadow = false
 	shadow.Material = Enum.Material.SmoothPlastic
-	shadow.Color = Color3.fromRGB(24, 34, 44)
-	shadow.Transparency = 0.62
+	shadow.Color = Color3.fromRGB(48, 46, 40)
+	shadow.Transparency = 0.68
 	shadow.Parent = container
 
 	local possRing = Instance.new("Part")
 	possRing.Name = "PossessionRing"
 	possRing.Shape = Enum.PartType.Cylinder
-	possRing.Size = Vector3.new(0.04, 2.5, 2.5)
+	possRing.Size = Vector3.new(0.035, 2.35, 2.35)
 	possRing.Anchored = true
 	possRing.CanCollide = false
 	possRing.CanQuery = false
 	possRing.CanTouch = false
 	possRing.CastShadow = false
 	possRing.Material = Enum.Material.SmoothPlastic
-	possRing.Color = Color3.fromRGB(238, 244, 250)
+	possRing.Color = Color3.fromRGB(248, 244, 232)
 	possRing.Transparency = 1
 	possRing.Parent = container
 
@@ -151,9 +147,9 @@ local function createClientVisuals(): (Part, Part, { Part })
 	tracerFolder.Parent = container
 
 	local segCount = Config.Tracer.SegmentCount
-	local thick = Config.Tracer.Thickness
-	local startTrans = Config.Tracer.StartTransparency
-	local endTrans = Config.Tracer.EndTransparency
+	local thick = math.min(Config.Tracer.Thickness, 0.18)
+	local startTrans = math.max(Config.Tracer.StartTransparency, 0.18)
+	local endTrans = math.max(Config.Tracer.EndTransparency, 0.88)
 	local segments: { Part } = table.create(segCount)
 	local hiddenCF = CFrame.new(0, -100, 0)
 
@@ -169,7 +165,7 @@ local function createClientVisuals(): (Part, Part, { Part })
 		seg.CanTouch = false
 		seg.CastShadow = false
 		seg.Material = Enum.Material.SmoothPlastic
-		seg.Color = Color3.fromRGB(255, 255, 255)
+		seg.Color = Color3.fromRGB(252, 248, 238)
 		local fadeT = math.clamp((frac - 0.35) / 0.65, 0, 1)
 		seg.Transparency = startTrans + (endTrans - startTrans) * (fadeT * fadeT)
 		seg.CFrame = hiddenCF
@@ -193,7 +189,6 @@ function PlayerController.new(remotes: {
 	self.Humanoid = nil :: Humanoid?
 	self.Root = nil :: BasePart?
 
-	-- Grounded bipedal physics actuators attached to HumanoidRootPart
 	self.BipedalAtt = nil :: Attachment?
 	self.DriveForce = nil :: VectorForce?
 	self.UprightAlign = nil :: AlignOrientation?
@@ -204,7 +199,6 @@ function PlayerController.new(remotes: {
 	self.FootRayParams.IgnoreWater = true
 	self.LastRayFilterSync = 0
 
-	-- Live physical ragdoll foot tracking for foot-driven ball dribbling
 	self.LeftFootPart = nil :: BasePart?
 	self.RightFootPart = nil :: BasePart?
 	self.PrevLeftFootPos = nil :: Vector3?
@@ -610,6 +604,7 @@ function PlayerController:_setCurveMode(mode: string)
 	self.HUD:updateCurveMode(mode)
 end
 
+-- Section 6: Keep foot dust puffs & grass flecks light and cozy
 function PlayerController:_emitFootVFX(emitterName: string, count: number)
 	if not self.Root then
 		return
@@ -618,7 +613,7 @@ function PlayerController:_emitFootVFX(emitterName: string, count: number)
 	if att then
 		local emitter = att:FindFirstChild(emitterName) :: ParticleEmitter?
 		if emitter then
-			emitter:Emit(count)
+			emitter:Emit(math.min(count, 6))
 		end
 	end
 end
@@ -668,9 +663,9 @@ function PlayerController:_updateTracer(
 	)
 
 	local segCount = #segs
-	local thick = Config.Tracer.Thickness
-	local startTrans = Config.Tracer.StartTransparency
-	local endTrans = Config.Tracer.EndTransparency
+	local thick = math.min(Config.Tracer.Thickness, 0.18)
+	local startTrans = math.max(Config.Tracer.StartTransparency, 0.22)
+	local endTrans = math.max(Config.Tracer.EndTransparency, 0.90)
 	local vis = math.clamp(if visibilityAlpha ~= nil then visibilityAlpha else 1.0, 0.05, 1.0)
 	local lineColor = computeChargeTrajectoryColor(chargeAlpha, isPowerShot)
 
@@ -687,7 +682,7 @@ function PlayerController:_updateTracer(
 			local mid = (p0 + p1) * 0.5
 			seg.Color = lineColor
 			seg.Transparency = 1 - (1 - baseTrans) * vis
-			seg.Size = Vector3.new(len + 0.14, thick, thick)
+			seg.Size = Vector3.new(len + 0.12, thick, thick)
 			seg.CFrame = CFrame.lookAt(mid, p1) * CFrame.Angles(0, math.rad(90), 0)
 		else
 			seg.CFrame = CFrame.new(0, -100, 0)
@@ -950,9 +945,9 @@ function PlayerController:triggerLaunch(impulseDir: Vector3, launchKind: string?
 	local tumbleSpin = rightAxis * (if isTackleLaunch then 13.5 else 15.0) + Vector3.new(0, yawSpin, 0)
 
 	self:_setAnim("Launched", 0)
-	self:_emitFootVFX("DustPuff", 12)
+	self:_emitFootVFX("DustPuff", 5)
 	self.CameraController:setShotPresentation(false, 0, false)
-	self.CameraController:triggerShake(if isTackleLaunch then 0.36 else 0.42, 0.24)
+	self.CameraController:triggerShake(if isTackleLaunch then 0.20 else 0.24, 0.18)
 	RagdollUtil.setRagdoll(self.Character, true, launchVel, tumbleSpin)
 end
 
@@ -984,7 +979,7 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self.CurrentVel = lungeVel
 	ActiveRagdollRig.applyVelocityKick(self.Character, Vector3.new(lungeVel.X, self.Root.AssemblyLinearVelocity.Y, lungeVel.Z), 0.55)
 	self:_setAnim("StandingTackle", 0)
-	self:_emitFootVFX("GrassFlecks", 8)
+	self:_emitFootVFX("GrassFlecks", 3)
 	self.Remotes.Action:FireServer("StandingTackle", { aimDir = tackleDir })
 end
 
@@ -1020,7 +1015,7 @@ function PlayerController:_triggerSlideTackle(now: number)
 	self.CurrentVel = slideLaunch
 	ActiveRagdollRig.applyVelocityKick(self.Character, Vector3.new(slideLaunch.X, -2.5, slideLaunch.Z), 0.65)
 	self:_setAnim("SlideTackle", 0)
-	self:_emitFootVFX("GrassFlecks", 14)
+	self:_emitFootVFX("GrassFlecks", 5)
 	self.Remotes.Action:FireServer("SlideTackle", { aimDir = slideDir })
 end
 
@@ -1088,7 +1083,7 @@ function PlayerController:_trySkillMove(skillName: string, now: number, ball: Ba
 	}
 
 	self:_setAnim(skillName, side)
-	self:_emitFootVFX("GrassFlecks", if skillName == "Elastico" then 10 else 7)
+	self:_emitFootVFX("DustPuff", 3)
 	self.Remotes.Action:FireServer("SkillMove", {
 		skill = skillName,
 		side = side,
@@ -1165,7 +1160,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		ActiveRagdollRig.applyVelocityKick(self.Character, Vector3.new(curV.X * 0.4, math.max(curV.Y, 17), curV.Z * 0.4), 0.75)
 		self:_setAnim("BicycleKick", 0)
 		self.CameraController:pulseShotLinger(0, true)
-		self.CameraController:triggerShake(0.30, 0.22)
+		self.CameraController:triggerShake(0.16, 0.16)
 		self.Remotes.Action:FireServer("Shoot", {
 			aimDir = camAimDir,
 			charge = math.max(chargeAlpha, 0.72),
@@ -1215,8 +1210,6 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 	local knockOnMax = Config.Actions.KnockOnMaxCharge or 0.16
 	local isKnockOn = hasBall and (not isPower) and (chargeAlpha <= knockOnMax)
 
-	-- Launch directly from the ball's live foot-driven position when nearby so
-	-- strikes out of dribbles, Ball Rolls, and Elasticos never snap sideways!
 	local launchOrigin: Vector3
 	if isKnockOn then
 		local leadForward = Config.Ball.FootLeadForward + 0.55 + math.min(playerSpeed * 0.08, 1.25)
@@ -1250,7 +1243,7 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		self.FreeAnimName = animName
 		self.FreeAnimEndTime = now + 0.22
 		self:_setAnim(animName, curveSign)
-		self:_emitFootVFX("GrassFlecks", 4)
+		self:_emitFootVFX("DustPuff", 2)
 		self:_applyLocalKickPrediction(ball, launchOrigin, predVel, predSpin)
 
 		self.Remotes.Action:FireServer("Shoot", {
@@ -1293,9 +1286,9 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		local lungeV = flatAim * 12
 		self.CurrentVel = lungeV
 		ActiveRagdollRig.applyVelocityKick(self.Character, Vector3.new(lungeV.X, self.Root.AssemblyLinearVelocity.Y + 2.5, lungeV.Z), 0.50)
-		self.CameraController:triggerShake(0.42, 0.28)
+		self.CameraController:triggerShake(0.22, 0.20)
 		self:_setAnim("PowerShot", 0)
-		self:_emitFootVFX("GrassFlecks", 14)
+		self:_emitFootVFX("GrassFlecks", 5)
 	elseif curveSign ~= 0 then
 		self.State = "Action"
 		self.StateEndTime = now + 0.34
@@ -1407,7 +1400,7 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	self.FreeAnimName = "FlickUp"
 	self.FreeAnimEndTime = now + 0.34
 	self:_setAnim("FlickUp", 0)
-	self:_emitFootVFX("GrassFlecks", 6)
+	self:_emitFootVFX("DustPuff", 3)
 
 	if ball then
 		self:_applyLocalKickPrediction(ball, launchOrigin, flickVel, flickSpin)
@@ -1442,7 +1435,7 @@ function PlayerController:_tryJump(now: number)
 	self.LandingCompression = 0
 	self.FreeAnimName = nil
 	self.FreeAnimEndTime = 0
-	self:_emitFootVFX("DustPuff", 6)
+	self:_emitFootVFX("DustPuff", 4)
 
 	local launchVel: Vector3
 	if isMovingJump then
@@ -1642,12 +1635,6 @@ function PlayerController:_bindInputs()
 	end)
 end
 
--- Section 4: Ragdoll-Foot-Driven Ball Dribbling
--- Reads live world positions & swing velocities of the physical LeftFoot & RightFoot:
--- - During normal running/walking, each physical foot tap nudges the ball ahead with
---   real turf rolling inertia instead of locking the ball to a fixed air offset.
--- - During Ball Roll (X) & Elastico (C), guides the ball directly off the live
---   working ragdoll cleat so sole drags and outside/inside snaps track your actual foot.
 function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root: BasePart, now: number)
 	local glideF = ball:FindFirstChild("GlideGravityLift")
 	if glideF and glideF:IsA("VectorForce") and glideF.Enabled then
@@ -1674,7 +1661,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		return cx, cz
 	end
 
-	-- Sample live physical LeftFoot & RightFoot world positions and velocities
 	local leftFoot, rightFoot = self:_resolveFootParts()
 	local safeDt = math.max(dt, 1 / 240)
 	local leadDir = ShotPhysics.flatUnit(self.FacingDir)
@@ -1702,14 +1688,12 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	self.PrevLeftFootPos = leftToePos
 	self.PrevRightFootPos = rightToePos
 
-	-- Initialize dribble velocity softly on the first frame of possession (first-touch cushion)
 	if not self.WasPossessingBall then
 		local incoming = ball.AssemblyLinearVelocity
 		local cushion = fdCfg.FirstTouchCushion or 0.52
 		self.DribbleBallVel = Vector3.new(incoming.X, 0, incoming.Z) * cushion + self.CurrentVel * (1 - cushion)
 	end
 
-	-- 1. Aerial Trap Cushion Drop (ChestControl / KneeControl)
 	local trapKind = (ball:GetAttribute("TrapKind") :: string?) or ""
 	local trapTime = (ball:GetAttribute("TrapTime") :: number?) or 0
 	local trapElapsed = math.max(0, workspace:GetServerTimeNow() - trapTime)
@@ -1766,13 +1750,11 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		return
 	end
 
-	-- 2. Skill Move Foot-Coupled Ball Control (Ball Roll & Elastico follow the live working cleat!)
 	local skill = self.ActiveSkill
 	if self.State == "Skill" and skill then
 		local u = math.clamp((now - skill.StartTime) / math.max(skill.Duration, 0.05), 0, 1)
 		local sFwd = skill.ForwardDir
 		local sRight = skill.RightDir
-		-- Rolling/cutting RIGHT (+1) uses LeftFoot; rolling/cutting LEFT (-1) uses RightFoot
 		local workFootPos = if skill.Side >= 0 then leftToePos else rightToePos
 
 		local targetX: number
@@ -1800,7 +1782,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 			end
 
 			local arcPos = root.Position + sFwd * arcFwd + sRight * arcSide
-			-- Anchor ball directly under the sweeping physical cleat sole!
 			local footAnchored = workFootPos + sFwd * 0.52 + sRight * (skill.Side * 0.42)
 			local footWeight = if u < 0.78 then 0.62 else 0.35
 			local blended = arcPos:Lerp(footAnchored, footWeight)
@@ -1818,14 +1799,12 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 				local pEase = 1 - (1 - p) * (1 - p)
 				arcSide = feintPeak * pEase
 				arcFwd = 2.05 + 0.38 * pEase
-				-- Outside edge of working boot pushes the fake
 				footSideOff = -skill.Side * 0.68
 			elseif u < 0.78 then
 				local p = (u - feintFrac) / math.max(0.78 - feintFrac, 0.05)
 				local whip = 1 - math.pow(1 - p, 3)
 				arcSide = feintPeak + (snapPeak - feintPeak) * whip
 				arcFwd = (cfg.BallForwardOffset or 2.55) + 0.45 * whip
-				-- Inside edge of working boot whips the ball across
 				footSideOff = skill.Side * 0.82
 			else
 				local p = (u - 0.78) / 0.22
@@ -1866,12 +1845,10 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		return
 	end
 
-	-- 3. Physical Ragdoll-Foot-Driven Ground Dribbling
 	local playerVelFlat = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
 	local pSpeed = playerVelFlat.Magnitude
 	local moveDir = if pSpeed > 0.8 then (playerVelFlat / pSpeed) else leadDir
 
-	-- Natural turf rolling deceleration between foot touches
 	local rollDrag = fdCfg.TurfRollDrag or 2.65
 	self.DribbleBallVel *= math.exp(-rollDrag * dt)
 
@@ -1879,12 +1856,10 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	local tapDebounce = fdCfg.FootTapDebounce or 0.13
 	local ballFlatPos = Vector3.new(prevPos.X, 0, prevPos.Z)
 
-	-- Check physical contact with BOTH ragdoll feet (LeftFoot = -1, RightFoot = +1)
 	local function tryFootContact(footPos: Vector3, footVel: Vector3, sideSign: number, lastTapAt: number): number
 		if (now - lastTapAt) < tapDebounce then
 			return lastTapAt
 		end
-		-- Only kick/tap when the physical foot is near ground level
 		if footPos.Y > (self.LastGroundY + 2.3) then
 			return lastTapAt
 		end
@@ -1901,7 +1876,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		local movingForward = (pSpeed > 1.2) and (footVel:Dot(moveDir) > pSpeed * 0.45)
 
 		if (approaching and footSpeed > 1.8) or movingForward then
-			-- Blend actual physical foot swing direction with intended running direction
 			local swingDir = if footSpeed > 2.0 then (footVel / footSpeed) else moveDir
 			local pushDir = ShotPhysics.flatUnit(moveDir * 0.72 + swingDir * 0.28)
 			local pushRight = Vector3.new(-pushDir.Z, 0, pushDir.X)
@@ -1911,13 +1885,12 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 			local footBonus = math.min(footSpeed, 28) * (fdCfg.TapFootVelWeight or 0.26)
 			local tapSpeed = math.clamp(pSpeed * leadMult + basePush + footBonus * 0.35, basePush, 24.5)
 
-			-- Subtle alternating inward angle off the left vs right boot
 			local weave = -sideSign * (fdCfg.TapSideWeave or 1.45) * math.clamp(pSpeed / 14, 0.25, 1.0)
 			self.DribbleBallVel = pushDir * tapSpeed + pushRight * weave
 			self.LastDribbleFootSide = sideSign
 
-			if pSpeed > 11.5 then
-				self:_emitFootVFX("GrassFlecks", 2)
+			if pSpeed > 13.0 then
+				self:_emitFootVFX("DustPuff", 1)
 			end
 			return now
 		end
@@ -1927,14 +1900,12 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	self.LastLeftFootTapAt = tryFootContact(leftToePos, leftFootVel, -1, self.LastLeftFootTapAt)
 	self.LastRightFootTapAt = tryFootContact(rightToePos, rightFootVel, 1, self.LastRightFootTapAt)
 
-	-- Compute the active physical foot pocket so sharp turns & stops stay responsive
 	local leftFwdProj = Vector3.new(leftToePos.X - root.Position.X, 0, leftToePos.Z - root.Position.Z):Dot(moveDir)
 	local rightFwdProj = Vector3.new(rightToePos.X - root.Position.X, 0, rightToePos.Z - root.Position.Z):Dot(moveDir)
 	local leadingFootPos = if leftFwdProj >= rightFwdProj then leftToePos else rightToePos
 
 	local pocketTarget: Vector3
 	if pSpeed < 1.2 then
-		-- Standing still: ball rests snugly right beside the dominant physical foot
 		local restFoot = if self.LastDribbleFootSide < 0 then leftToePos else rightToePos
 		local footPocket = Vector3.new(restFoot.X, 0, restFoot.Z) + leadDir * 1.15 + rightDir * (self.LastDribbleFootSide * 0.22)
 		local rootPocket = Vector3.new(root.Position.X, 0, root.Position.Z) + leadDir * 1.85 + rightDir * (self.LastDribbleFootSide * 0.42)
@@ -1944,7 +1915,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		local idleStiff = fdCfg.IdlePocketStiffness or 24.0
 		self.DribbleBallVel += (err * idleStiff - self.DribbleBallVel * 9.0) * dt
 	else
-		-- Moving: pocket sits ahead of the leading physical foot along your stride direction
 		local strideLead = 1.25 + math.min(pSpeed * 0.065, 1.05)
 		local footPocket = Vector3.new(leadingFootPos.X, 0, leadingFootPos.Z) + moveDir * strideLead
 		local rootPocket = Vector3.new(root.Position.X, 0, root.Position.Z) + moveDir * (Config.Ball.FootLeadForward + math.min(pSpeed * 0.045, 0.85))
@@ -1954,8 +1924,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		local errDist = err.Magnitude
 		local behindPlayer = (ballFlatPos - Vector3.new(root.Position.X, 0, root.Position.Z)):Dot(moveDir) < 0.35
 
-		-- Only hook the ball back softly when it drifts out of the natural foot stride zone
-		-- or falls behind you on a sharp direction cut (preserving free rolling between taps!)
 		if errDist > 1.35 or behindPlayer then
 			local hookGain = fdCfg.HookStiffness or 38.0
 			if behindPlayer then
@@ -1970,11 +1938,9 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		end
 	end
 
-	-- Integrate real rolling motion
 	local nextFlatX = prevPos.X + self.DribbleBallVel.X * dt
 	local nextFlatZ = prevPos.Z + self.DribbleBallVel.Z * dt
 
-	-- Soft control leash: guarantees the ball never drifts out of dribbling reach on extreme cuts
 	local maxLeash = fdCfg.MaxPocketRadius or 3.45
 	local rootFlatX, rootFlatZ = root.Position.X, root.Position.Z
 	local dxRoot = nextFlatX - rootFlatX
@@ -1984,7 +1950,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		local scale = maxLeash / rootDist
 		nextFlatX = rootFlatX + dxRoot * scale
 		nextFlatZ = rootFlatZ + dzRoot * scale
-		-- Redirect outward radial velocity gently back along player velocity
 		local outDir = Vector3.new(dxRoot / rootDist, 0, dzRoot / rootDist)
 		local radialOut = self.DribbleBallVel:Dot(outDir) - playerVelFlat:Dot(outDir)
 		if radialOut > 0 then
@@ -1992,7 +1957,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 		end
 	end
 
-	-- Prevent the ball from overlapping inside the player's torso/root center
 	local minClear = 1.18
 	local dxClear = nextFlatX - rootFlatX
 	local dzClear = nextFlatZ - rootFlatZ
@@ -2027,7 +1991,6 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	end
 end
 
--- Soft physical boundary containment: only intervenes if actually outside the arena bounds
 function PlayerController:_enforceSoftArenaBounds(root: BasePart, inLobby: boolean, arenaCenterZ: number)
 	local pos = root.Position
 	local cx, cz = if inLobby
@@ -2044,8 +2007,6 @@ function PlayerController:_enforceSoftArenaBounds(root: BasePart, inLobby: boole
 	end
 end
 
--- Core physical bipedal driver: applies dual-foot leg suspension spring force,
--- physical horizontal locomotion force, and springy upright/lean/bob alignment.
 function PlayerController:_stepBipedalPhysics(
 	dt: number,
 	now: number,
@@ -2113,7 +2074,7 @@ function PlayerController:_stepBipedalPhysics(
 		if impact > 5.5 then
 			local maxSquash = bpCfg.LandingSquashMax or 0.58
 			self.LandingCompression = math.max(self.LandingCompression, math.clamp(impact / 28, 0.16, maxSquash))
-			self:_emitFootVFX("DustPuff", 5)
+			self:_emitFootVFX("DustPuff", 4)
 		end
 		self.LastAirVelY = 0
 		if self.ActiveJumpAnim ~= nil then
@@ -2399,7 +2360,7 @@ function PlayerController:update(dt: number)
 			self.StandUpDuration = self.LaunchStandUpDuration
 			self.StateEndTime = now + self.LaunchStandUpDuration
 			self:_setAnim("StandUp", 0)
-			self:_emitFootVFX("DustPuff", 10)
+			self:_emitFootVFX("DustPuff", 4)
 		end
 	elseif self.State == "StandUp" then
 		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
@@ -2433,16 +2394,16 @@ function PlayerController:update(dt: number)
 			arenaCenterZ
 		)
 
-		if (now - self.LastSlideFleckTime) >= 0.08 then
+		if (now - self.LastSlideFleckTime) >= 0.12 then
 			self.LastSlideFleckTime = now
-			self:_emitFootVFX("GrassFlecks", 5)
+			self:_emitFootVFX("DustPuff", 2)
 		end
 
 		if now >= self.StateEndTime then
 			self.State = "SlideFall"
 			self.StateEndTime = now + Config.Actions.SlideTackle.FallDuration
 			self:_setAnim("Fall", 0)
-			self:_emitFootVFX("DustPuff", 8)
+			self:_emitFootVFX("DustPuff", 3)
 		end
 	elseif self.State == "SlideFall" then
 		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
@@ -2500,7 +2461,7 @@ function PlayerController:update(dt: number)
 				else
 					if not skill.SnapEmitted then
 						skill.SnapEmitted = true
-						self:_emitFootVFX("GrassFlecks", 12)
+						self:_emitFootVFX("DustPuff", 4)
 					end
 					local p = (u - feintFrac) / math.max(1 - feintFrac, 0.05)
 					local burstEnv = 0.45 + 0.75 * math.sin(p * math.pi)
@@ -2587,9 +2548,9 @@ function PlayerController:update(dt: number)
 				if curSpeed > 1.2 and turnDot < 0.45 then
 					local cutSeverity = (0.45 - turnDot) / 1.45
 					gain *= (1.0 + cutSeverity * 0.45)
-					if cutSeverity > 0.60 and curSpeed > 10.0 and (now - self.LastCutFleckTime) >= 0.16 then
+					if cutSeverity > 0.60 and curSpeed > 10.0 and (now - self.LastCutFleckTime) >= 0.22 then
 						self.LastCutFleckTime = now
-						self:_emitFootVFX("GrassFlecks", 3)
+						self:_emitFootVFX("DustPuff", 2)
 					end
 				end
 			else
@@ -2698,30 +2659,31 @@ function PlayerController:update(dt: number)
 
 	if ball and not inLobby then
 		local h = math.max(0, ball.Position.Y - Config.Ball.Radius)
-		local ringScale = math.clamp(1.9 + h * 0.15, 1.7, 4.4)
-		self.BallShadow.Size = Vector3.new(0.05, ringScale, ringScale)
+		local ringScale = math.clamp(1.85 + h * 0.14, 1.65, 4.1)
+		self.BallShadow.Size = Vector3.new(0.04, ringScale, ringScale)
 		self.BallShadow.CFrame = CFrame.new(ball.Position.X, 0.04, ball.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
 		self.BallShadow.Color = if aerialOption == "BicycleKick"
-			then Color3.fromRGB(224, 114, 42)
-			elseif aerialOption == "Volley" then Color3.fromRGB(228, 184, 52)
-			else Color3.fromRGB(24, 34, 44)
-		self.BallShadow.Transparency = if hasBall then 1 elseif aerialOption then 0.30 else math.clamp(0.54 + h * 0.03, 0.54, 0.85)
+			then Color3.fromRGB(234, 134, 118)
+			elseif aerialOption == "Volley" then Color3.fromRGB(242, 206, 112)
+			else Color3.fromRGB(48, 46, 40)
+		self.BallShadow.Transparency = if hasBall then 1 elseif aerialOption then 0.50 else math.clamp(0.64 + h * 0.03, 0.64, 0.88)
 
+		-- Section 6: Soft matte pastel ground rings (no harsh Neon pulsing)
 		if skillImmuneRemain > 0.02 then
-			local pulse = 0.5 + 0.5 * math.sin(now * 16)
-			local shieldSize = 3.25 + 0.45 * pulse
+			local pulse = 0.5 + 0.5 * math.sin(now * 8)
+			local shieldSize = 2.75 + 0.18 * pulse
 			local isElastico = self.LastSkillName == "Elastico" or (char:GetAttribute("ActiveSkillName") == "Elastico")
-			self.PossessionRing.Material = Enum.Material.Neon
-			self.PossessionRing.Color = if isElastico then Color3.fromRGB(255, 206, 68) else Color3.fromRGB(72, 232, 255)
-			self.PossessionRing.Size = Vector3.new(0.06, shieldSize, shieldSize)
-			self.PossessionRing.CFrame = CFrame.new(root.Position.X, 0.06, root.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
-			self.PossessionRing.Transparency = 0.22 + 0.14 * (1 - pulse)
+			self.PossessionRing.Material = Enum.Material.SmoothPlastic
+			self.PossessionRing.Color = if isElastico then Color3.fromRGB(244, 212, 124) else Color3.fromRGB(142, 204, 240)
+			self.PossessionRing.Size = Vector3.new(0.04, shieldSize, shieldSize)
+			self.PossessionRing.CFrame = CFrame.new(root.Position.X, 0.05, root.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
+			self.PossessionRing.Transparency = 0.54 + 0.10 * (1 - pulse)
 		elseif hasBall then
 			self.PossessionRing.Material = Enum.Material.SmoothPlastic
-			self.PossessionRing.Color = Color3.fromRGB(238, 244, 250)
-			self.PossessionRing.Size = Vector3.new(0.04, 2.5, 2.5)
+			self.PossessionRing.Color = Color3.fromRGB(248, 244, 232)
+			self.PossessionRing.Size = Vector3.new(0.035, 2.35, 2.35)
 			self.PossessionRing.CFrame = CFrame.new(ball.Position.X, 0.05, ball.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
-			self.PossessionRing.Transparency = 0.55
+			self.PossessionRing.Transparency = 0.72
 		else
 			self.PossessionRing.Transparency = 1
 		end
