@@ -2,21 +2,15 @@
 -- Client bootstrap:
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
 -- - Initializes CameraController, HUDController (wired to ExitToLobby),
---   LockerRoomController (Lobby Locker Room / Shop UI + 3D Orbit Preview Camera),
---   ShowpieceController (Lobby Showpiece walk-up bundle inspect & buy modal),
---   GoalCelebrationController (Post-goal scorer camera focus, G tap & Hold-G Emote Wheel),
---   CelebrationVFXController (Knee Slide turf spray + Legendary celebration VFX),
---   LobbyAtmosphereController (hovering Showpiece mannequins), MatchSummaryController,
---   ReplayController, PlayerController, NetSimulator, LobbyTVController, LobbyDoorController,
---   and SkillMoveAnimator (exclusive Ball Roll & Elastico footwork animations)
--- - Resolves solid kinematic collision against the lobby CenterInfoTable so
---   players glide smoothly around it and cannot walk through it (Lobby Polish Task 6)
--- - Provides balanced matte indoor lighting in the lobby (preventing player glow)
---   and restores full stadium daylight on the pitch & practice field
--- - Toggles Legendary Boot Trails/Particles cleanly while sprinting (and previews
---   Legendary boot particles in the Locker Room Boots tab & on Legendary Showpieces)
--- - Drives 60 FPS procedural Motor6D/IK animations for ALL players (local + remote),
---   BOTH Goalkeepers (GoalkeeperNorth & GoalkeeperSouth), and the Practice Defender.
+--   LockerRoomController, ShowpieceController, GoalCelebrationController,
+--   CelebrationVFXController, LobbyAtmosphereController, MatchSummaryController,
+--   ReplayController, PlayerController, NetSimulator, LobbyTVController,
+--   LobbyDoorController, SkillMoveAnimator, and ActiveRagdollRig
+-- - Resolves solid kinematic collision against the lobby CenterInfoTable
+-- - Provides balanced matte indoor lighting in the lobby and full daylight on pitch/practice
+-- - Drives 60 FPS Active-Ragdoll loose-limb physics muscles for the local player
+--   (letting Roblox physics replicate remote active-ragdoll players natively) and
+--   procedural Motor6D animations for Goalkeepers & the Practice Defender.
 
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
@@ -25,6 +19,7 @@ local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local Workspace = game:GetService("Workspace")
 
+local ActiveRagdollRig = require(ReplicatedStorage.Shared.ActiveRagdollRig)
 local CameraController = require(script.CameraController)
 local CelebrationVFXController = require(script.CelebrationVFXController)
 local Config = require(ReplicatedStorage.Shared.Config)
@@ -246,9 +241,15 @@ local function ensureAnimator(model: Model?): any
 	end
 	local existing = rigAnimators[model]
 	if existing then
+		if model == localPlayer.Character and model:GetAttribute("ActiveRagdollEnabled") == true then
+			ActiveRagdollRig.attachToAnimator(model, existing)
+		end
 		return existing
 	end
 	local animator = ProceduralAnimator.new(model)
+	if model == localPlayer.Character and model:GetAttribute("ActiveRagdollEnabled") == true then
+		ActiveRagdollRig.attachToAnimator(model, animator)
+	end
 	rigAnimators[model] = animator
 	return animator
 end
@@ -256,6 +257,7 @@ end
 local function unbindCharacter(character: Model?)
 	if character then
 		rigAnimators[character] = nil
+		ActiveRagdollRig.unbindClientRig(character)
 	end
 end
 
@@ -296,6 +298,7 @@ local function syncTrackedRigs()
 	for model in rigAnimators do
 		if not model.Parent then
 			rigAnimators[model] = nil
+			ActiveRagdollRig.unbindClientRig(model)
 		end
 	end
 
@@ -368,8 +371,11 @@ end)
 remotes.ResetCamera.OnClientEvent:Connect(function(targetYaw: number?)
 	playerController:resetLocalState(targetYaw)
 	local char = localPlayer.Character
-	if char and rigAnimators[char] then
-		rigAnimators[char].FeetNeedReset = true
+	if char then
+		ActiveRagdollRig.resetVelocities(char)
+		if rigAnimators[char] then
+			rigAnimators[char].FeetNeedReset = true
+		end
 	end
 	cameraController:resetView(targetYaw)
 end)
@@ -408,17 +414,31 @@ RunService.RenderStepped:Connect(function(dt: number)
 	lobbyTVController:update(clampedDt)
 	lobbyDoorController:update(clampedDt)
 
+	local localChar = localPlayer.Character
 	for model, animator in rigAnimators do
 		if model.Parent then
-			-- Yield joint ownership exclusively to SkillMoveAnimator during BallRoll / Elastico
-			-- so ProceduralAnimator's leg IK never overrides or dampens the skill footwork!
-			if skillMoveAnimator:isActive(model, timeNow) then
-				skillMoveAnimator:apply(model, animator, clampedDt, timeNow)
+			local isActiveRagdoll = (model:GetAttribute("ActiveRagdollEnabled") == true)
+			if isActiveRagdoll then
+				-- Local client drives its own active-ragdoll physics muscles;
+				-- remote players' physical limbs replicate directly via Roblox physics.
+				if model == localChar then
+					if skillMoveAnimator:isActive(model, timeNow) then
+						skillMoveAnimator:apply(model, animator, clampedDt, timeNow)
+					else
+						animator:update(clampedDt, timeNow)
+					end
+					ActiveRagdollRig.driveMuscles(model, animator, clampedDt, timeNow)
+				end
 			else
-				animator:update(clampedDt, timeNow)
+				if skillMoveAnimator:isActive(model, timeNow) then
+					skillMoveAnimator:apply(model, animator, clampedDt, timeNow)
+				else
+					animator:update(clampedDt, timeNow)
+				end
 			end
 		else
 			rigAnimators[model] = nil
+			ActiveRagdollRig.unbindClientRig(model)
 		end
 	end
 end)

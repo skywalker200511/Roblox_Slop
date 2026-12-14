@@ -1,9 +1,18 @@
 --!strict
--- Shared authoritative ragdoll utility for both client-owned player rigs and
--- server-owned NPC rigs (Practice Defender). Disables Humanoid standing/upright
--- states completely, releases limb Motor6Ds (including wrists & ankles), enables
--- BallSocketConstraints + low-friction bouncy limb physics, lifts clear of the
--- turf on launch, and restores full standing rig control cleanly on recovery.
+-- Shared authoritative ragdoll utility for both Active-Ragdoll player rigs and
+-- standard Motor6D NPC rigs (Practice Defender).
+-- - For Active-Ragdoll player rigs (`ActiveRagdollEnabled == true`):
+--   * Knockdown (`enabled = true`): drops all AlignOrientation muscle torque to 0,
+--     switches limbs to low-friction bouncy collisions, disables upright Humanoid
+--     states, lifts clear of turf, and launches the entire body cleanly with zero
+--     joint-swap pop!
+--   * Recovery (`enabled = false`): sets `RagdollRecoverStart` and restores soft
+--     active-ragdoll limb muscles so the body physically scrambles back upright.
+-- - For standard Motor6D NPC rigs: toggles Motor6D <-> BallSocketConstraint cleanly.
+
+local Workspace = game:GetService("Workspace")
+
+local ActiveRagdollRig = require(script.Parent.ActiveRagdollRig)
 
 local RagdollUtil = {}
 
@@ -35,7 +44,7 @@ local SUPPRESSED_STATES = {
 	Enum.HumanoidStateType.Landed,
 }
 
-local RAGDOLL_PHYS = PhysicalProperties.new(0.85, 0.14, 0.28, 0.8, 0.8)
+local RAGDOLL_PHYS = PhysicalProperties.new(0.78, 0.14, 0.28, 0.8, 0.8)
 local NORMAL_PHYS = PhysicalProperties.new(0.85, 0.42, 0.10, 1.0, 1.0)
 
 function RagdollUtil.setRagdoll(
@@ -50,6 +59,7 @@ function RagdollUtil.setRagdoll(
 
 	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local hum = character:FindFirstChildOfClass("Humanoid")
+	local isActiveRagdoll = (character:GetAttribute("ActiveRagdollEnabled") == true)
 
 	character:SetAttribute("IsRagdolled", enabled)
 
@@ -79,13 +89,20 @@ function RagdollUtil.setRagdoll(
 		end
 	end
 
-	-- Keep RootJoint active so HumanoidRootPart stays bonded to LowerTorso (pelvis)
-	-- while all other limbs/torso/head/hands/feet swing freely on their BallSocketConstraints.
-	for _, desc in character:GetDescendants() do
-		if desc:IsA("BallSocketConstraint") and desc.Name:match("^Ragdoll_") then
-			desc.Enabled = enabled
-		elseif desc:IsA("Motor6D") and desc.Name ~= "RootJoint" then
-			desc.Enabled = not enabled
+	if isActiveRagdoll then
+		if enabled then
+			ActiveRagdollRig.dropMusclesForRagdoll(character)
+		else
+			character:SetAttribute("RagdollRecoverStart", Workspace:GetServerTimeNow())
+			ActiveRagdollRig.applyActiveLimbPhysics(character)
+		end
+	else
+		for _, desc in character:GetDescendants() do
+			if desc:IsA("BallSocketConstraint") and desc.Name:match("^Ragdoll_") then
+				desc.Enabled = enabled
+			elseif desc:IsA("Motor6D") and desc.Name ~= "RootJoint" then
+				desc.Enabled = not enabled
+			end
 		end
 	end
 
@@ -107,10 +124,10 @@ function RagdollUtil.setRagdoll(
 
 	for _, desc in character:GetDescendants() do
 		if desc:IsA("BasePart") and LIMB_NAMES[desc.Name] then
-			desc.Massless = not enabled
-			desc.CanCollide = enabled
-			desc.CustomPhysicalProperties = if enabled then RAGDOLL_PHYS else NORMAL_PHYS
 			if enabled then
+				desc.Massless = false
+				desc.CanCollide = true
+				desc.CustomPhysicalProperties = RAGDOLL_PHYS
 				if linearVelocity then
 					desc.AssemblyLinearVelocity = linearVelocity
 				end
@@ -123,6 +140,11 @@ function RagdollUtil.setRagdoll(
 					desc.AssemblyAngularVelocity = angularVelocity + jitter
 				end
 			else
+				desc.CanCollide = false
+				if not isActiveRagdoll then
+					desc.Massless = true
+					desc.CustomPhysicalProperties = NORMAL_PHYS
+				end
 				desc.AssemblyLinearVelocity = Vector3.zero
 				desc.AssemblyAngularVelocity = Vector3.zero
 			end

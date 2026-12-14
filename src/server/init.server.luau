@@ -7,8 +7,8 @@
 --    each synced to its defending team and launching catches to the farthest
 --    teammate strictly capped at the halfway line (Z = 0)
 -- 3. Loads/saves per-player Coins, Owned cosmetics, and Equipped Loadout via
---    PlayerDataManager (including Showpiece Bundle purchases & equipping),
---    applying live zero-respawn 3D cosmetics via CharacterBuilder
+--    PlayerDataManager, applying live zero-respawn 3D cosmetics via CharacterBuilder
+--    and wiring ActiveRagdollRig loose-limb physics muscles on every player rig
 -- 4. Runs the 4-minute 2-half MatchManager (2:00 halves running 00:00->45:00->90:00,
 --    side swap at halftime, 5s halftime stats/ratings screen, fulltime stats + Coins)
 -- 5. Drives the Post-Goal Scorer Celebration focus window followed by the 20Hz
@@ -21,6 +21,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local ActiveRagdollRig = require(ReplicatedStorage.Shared.ActiveRagdollRig)
 local BallController = require(script.BallController)
 local CharacterBuilder = require(script.CharacterBuilder)
 local Config = require(ReplicatedStorage.Shared.Config)
@@ -381,11 +382,7 @@ local function pivotRigTo(rig: Model, targetCF: CFrame, teamSide: string)
 		RagdollUtil.setRagdoll(rig, false)
 	end
 	rig:PivotTo(targetCF)
-	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if root then
-		root.AssemblyLinearVelocity = Vector3.zero
-		root.AssemblyAngularVelocity = Vector3.zero
-	end
+	ActiveRagdollRig.resetVelocities(rig)
 	rig:SetAttribute("AnimState", "Idle")
 	rig:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
 	rig:SetAttribute("PreviewCelebration", "")
@@ -579,6 +576,10 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 	local rig = CharacterBuilder.createRig(player.Name, false, spawnCF, "Player", profile.Loadout, if inPractice then "Blue" else st.Team)
 	rig:SetAttribute("SkillImmuneUntil", 0)
 	rig:SetAttribute("ActiveSkillName", "")
+
+	-- Wire Active-Ragdoll loose-limb physics muscles BEFORE parenting so everything replicates cleanly
+	ActiveRagdollRig.setup(rig)
+
 	rig.Parent = workspace
 	player.Character = rig
 
