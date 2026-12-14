@@ -1,11 +1,11 @@
 --!strict
 -- Server-authoritative football physics, textured Leather 32-panel ball design,
 -- smooth live-server replication via continuous VectorForce aerodynamics &
--- Magnus curve (eliminating 60Hz AssemblyLinearVelocity network stutter),
--- latency-compensated possessed & loose-ball shots, aerial kicks, knock-ons,
--- flick-ups, fast client-assisted ball claims, height-aware Foot/Knee/Chest
+-- Magnus curve, latency-compensated possessed & loose-ball shots, aerial kicks,
+-- knock-ons, flick-ups, fast client-assisted ball claims, height-aware Foot/Knee/Chest
 -- trapping, 1-second skill-move tackle immunity enforcement, dual-GK possession,
--- anti-tunneling pitch-line rebounds, and soft goal-net twine damping.
+-- anti-tunneling pitch-line rebounds, soft goal-net twine damping, and Section 6
+-- minimal cozy kick puffs & whisper-light matte trails.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -271,45 +271,50 @@ function BallController.new(
 	aeroForce.Enabled = true
 	aeroForce.Parent = ball
 
+	-- Section 6: Soft cozy dust puff on kicks instead of loud bright bursts
 	local kickBurst = Instance.new("ParticleEmitter")
 	kickBurst.Name = "KickBurst"
 	kickBurst.Enabled = false
-	kickBurst.Color = ColorSequence.new(Color3.fromRGB(245, 247, 250))
+	kickBurst.Color = ColorSequence.new(Color3.fromRGB(248, 244, 232))
 	kickBurst.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.25),
+		NumberSequenceKeypoint.new(0, 0.48),
 		NumberSequenceKeypoint.new(1, 1),
 	})
 	kickBurst.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.35),
-		NumberSequenceKeypoint.new(1, 0.05),
+		NumberSequenceKeypoint.new(0, 0.22),
+		NumberSequenceKeypoint.new(1, 0.04),
 	})
-	kickBurst.Lifetime = NumberRange.new(0.16, 0.30)
-	kickBurst.Speed = NumberRange.new(8, 18)
+	kickBurst.Lifetime = NumberRange.new(0.14, 0.24)
+	kickBurst.Speed = NumberRange.new(4, 10)
 	kickBurst.SpreadAngle = Vector2.new(180, 180)
-	kickBurst.Drag = 4.0
+	kickBurst.Drag = 4.5
+	kickBurst.LightEmission = 0
 	kickBurst.Parent = ball
 
 	local att0 = Instance.new("Attachment")
-	att0.Position = Vector3.new(0, r * 0.42, 0)
+	att0.Position = Vector3.new(0, r * 0.30, 0)
 	att0.Parent = ball
 	local att1 = Instance.new("Attachment")
-	att1.Position = Vector3.new(0, -r * 0.42, 0)
+	att1.Position = Vector3.new(0, -r * 0.30, 0)
 	att1.Parent = ball
 
+	-- Section 6: Whisper-light matte cream/pastel trail (no heavy glowing ribbons)
 	local trail = Instance.new("Trail")
 	trail.Name = "ShotTrail"
 	trail.Attachment0 = att0
 	trail.Attachment1 = att1
-	trail.Lifetime = 0.28
-	trail.MinLength = 0.2
+	trail.Lifetime = 0.18
+	trail.MinLength = 0.25
 	trail.FaceCamera = true
+	trail.LightEmission = 0
+	trail.LightInfluence = 0.65
 	trail.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.42),
+		NumberSequenceKeypoint.new(0, 0.68),
 		NumberSequenceKeypoint.new(1, 1),
 	})
 	trail.WidthScale = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.75),
-		NumberSequenceKeypoint.new(1, 0.10),
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(1, 0.06),
 	})
 	trail.Enabled = false
 	trail.Parent = ball
@@ -447,7 +452,7 @@ function BallController:setOwner(player: Player?, trapKind: string?)
 				char:SetAttribute("AnimStartTime", nowServer)
 				char:SetAttribute("AnimDir", 0)
 			end
-			self.KickBurst:Emit(5)
+			self.KickBurst:Emit(3)
 		end
 	end
 end
@@ -568,7 +573,7 @@ function BallController:reset(position: Vector3?)
 	self.FlickStartedAt = 0
 	self.FlickSelfLockUntil = 0
 	table.clear(self.PlayerPickupLockUntil)
-	self:setTrailColor(Color3.fromRGB(255, 255, 255), false)
+	self:setTrailColor(Color3.fromRGB(252, 248, 238), false)
 end
 
 function BallController:_validateLaunchOrigin(
@@ -632,8 +637,9 @@ function BallController:applyKick(
 	self.PostHitReported = false
 	self.LastKickWasGK = if isGK then true else false
 	self.LastShotType = shotType
-	self:setTrailColor(trailColor, if showTrail ~= nil then showTrail else true)
-	self.KickBurst:Emit(burstCount or 9)
+	local fastEnoughForTrail = velocity.Magnitude >= 36
+	self:setTrailColor(trailColor, if showTrail ~= nil then (showTrail and fastEnoughForTrail) else fastEnoughForTrail)
+	self.KickBurst:Emit(math.min(burstCount or 4, 7))
 end
 
 function BallController:dispossess(knockDir: Vector3, power: number, lift: number, feedbackText: string?, feedbackStyle: string?)
@@ -648,8 +654,8 @@ function BallController:dispossess(knockDir: Vector3, power: number, lift: numbe
 	self.SpinVec = Vector3.zero
 	self.ActiveShot = false
 	self.ShotReported = true
-	self:setTrailColor(Color3.fromRGB(240, 224, 96), power >= 22)
-	self.KickBurst:Emit(7)
+	self:setTrailColor(Color3.fromRGB(246, 238, 214), false)
+	self.KickBurst:Emit(4)
 	if feedbackText and self.OnShotFeedback then
 		self.OnShotFeedback(feedbackText, feedbackStyle or "Info")
 	end
@@ -720,10 +726,11 @@ function BallController:performShot(
 		end
 	end
 
+	-- Soft cozy pastel trail tints (warm peach, soft sky, cream white)
 	local trailCol = if isPowerShot
-		then Color3.fromRGB(245, 162, 52)
-		elseif isCurve then Color3.fromRGB(92, 192, 245)
-		else Color3.fromRGB(246, 248, 252)
+		then Color3.fromRGB(244, 198, 146)
+		elseif isCurve then Color3.fromRGB(168, 212, 240)
+		else Color3.fromRGB(248, 244, 234)
 
 	local kickType = if isKnockOn then "KnockOn" else shotKind
 	self:recordPlayerTouch(player)
@@ -733,7 +740,7 @@ function BallController:performShot(
 		trailCol,
 		kickType,
 		false,
-		if isPowerShot then 16 elseif isKnockOn then 5 else 9,
+		if isPowerShot then 7 elseif isKnockOn then 2 else 4,
 		launchPos,
 		not isKnockOn
 	)
@@ -796,7 +803,7 @@ function BallController:performFlickUp(
 
 	local now = os.clock()
 	self:recordPlayerTouch(player)
-	self:applyKick(velocity, spin, Color3.fromRGB(142, 224, 255), "FlickUp", false, 8, launchPos)
+	self:applyKick(velocity, spin, Color3.fromRGB(246, 242, 232), "FlickUp", false, 3, launchPos, false)
 	self.LastFlicker = player
 	self.FlickStartedAt = now - netLag
 	self.FlickSelfLockUntil = now + 2.2
@@ -818,7 +825,7 @@ function BallController:performDribbleMoveTouch(player: Player, root: BasePart, 
 		Config.Ball.Radius + 0.04,
 		math.clamp(snapPos.Z, -limitZ, limitZ)
 	) * self.Ball.CFrame.Rotation
-	self.KickBurst:Emit(5)
+	self.KickBurst:Emit(2)
 end
 
 function BallController:evaluateAerialKick(player: Player, root: BasePart): (string?, boolean)
@@ -893,12 +900,12 @@ function BallController:performAerialKick(
 	self:recordPlayerTouch(player)
 
 	if kickKind == "BicycleKick" then
-		self:applyKick(vel, spin, Color3.fromRGB(240, 128, 56), "BicycleKick", false, 14, launchPos)
+		self:applyKick(vel, spin, Color3.fromRGB(244, 198, 146), "BicycleKick", false, 6, launchPos)
 		if self.OnShotFeedback then
 			self.OnShotFeedback("BICYCLE KICK!", "Accent")
 		end
 	else
-		self:applyKick(vel, spin, Color3.fromRGB(242, 196, 72), "Volley", false, 11, launchPos)
+		self:applyKick(vel, spin, Color3.fromRGB(248, 224, 152), "Volley", false, 5, launchPos)
 		if self.OnShotFeedback then
 			self.OnShotFeedback("VOLLEY!", "Accent")
 		end
@@ -911,7 +918,6 @@ function BallController:performStandingTackle(player: Player, root: BasePart, ai
 		return false
 	end
 
-	-- 1-second timed skill immunity: cannot poke-steal the ball from an immune skill mover
 	if self.Owner ~= nil and isPlayerSkillImmune(self.Owner) then
 		return false
 	end
@@ -929,7 +935,7 @@ function BallController:performStandingTackle(player: Player, root: BasePart, ai
 		self:dispossess(dir, cfg.PokePower, cfg.Lift, "TACKLE WON!", "Info")
 	else
 		local vel = (dir + Vector3.new(0, cfg.Lift, 0)).Unit * cfg.PokePower
-		self:applyKick(vel, Vector3.zero, Color3.fromRGB(120, 210, 240), "Poke", false, 6)
+		self:applyKick(vel, Vector3.zero, Color3.fromRGB(246, 242, 232), "Poke", false, 3, nil, false)
 	end
 	return true
 end
@@ -939,7 +945,6 @@ function BallController:performSlideTackleTouch(player: Player, root: BasePart, 
 		return false
 	end
 
-	-- 1-second timed skill immunity: cannot slide-steal the ball from an immune skill mover
 	if self.Owner ~= nil and isPlayerSkillImmune(self.Owner) then
 		return false
 	end
@@ -957,7 +962,7 @@ function BallController:performSlideTackleTouch(player: Player, root: BasePart, 
 		self:dispossess(dir, cfg.DeflectPower, cfg.Lift, "SLIDE TACKLE!", "Info")
 	else
 		local vel = (dir + Vector3.new(0, cfg.Lift, 0)).Unit * cfg.DeflectPower
-		self:applyKick(vel, Vector3.zero, Color3.fromRGB(240, 148, 86), "SlideTackle", false, 10)
+		self:applyKick(vel, Vector3.zero, Color3.fromRGB(246, 242, 232), "SlideTackle", false, 4, nil, false)
 	end
 	return true
 end
@@ -966,14 +971,14 @@ function BallController:launchFromGoalkeeper(originPos: Vector3, clearDir: Vecto
 	local dir = ShotPhysics.flatUnit(clearDir)
 	local vel = dir * Config.Goalkeeper.ClearPower + Vector3.new(0, Config.Goalkeeper.ClearUpward, 0)
 	local rightAxis = dir:Cross(Vector3.yAxis)
-	self:applyKick(vel, -rightAxis * 10, Color3.fromRGB(168, 224, 96), "GKClear", true, 9, originPos)
+	self:applyKick(vel, -rightAxis * 10, Color3.fromRGB(196, 230, 198), "GKClear", true, 4, originPos)
 	self.PickupLockUntil = math.max(self.PickupLockUntil, os.clock() + 0.45)
 end
 
 function BallController:launchFromGoalkeeperVelocity(originPos: Vector3, velocity: Vector3, spin: Vector3?)
 	local flatDir = ShotPhysics.flatUnit(velocity)
 	local rightAxis = flatDir:Cross(Vector3.yAxis)
-	self:applyKick(velocity, spin or (-rightAxis * 8), Color3.fromRGB(168, 224, 96), "GKClear", true, 9, originPos)
+	self:applyKick(velocity, spin or (-rightAxis * 8), Color3.fromRGB(196, 230, 198), "GKClear", true, 4, originPos)
 	self.PickupLockUntil = math.max(self.PickupLockUntil, os.clock() + 0.45)
 end
 
@@ -1105,7 +1110,7 @@ function BallController:step(dt: number, players: { Player }, onDribbleTouch: (P
 		self.AeroForce.Force = computeAeroAndNetForce(pos, vel, self.SpinVec, isGrounded, ball.AssemblyMass)
 	end
 
-	if self.Trail.Enabled and vel.Magnitude < 24 then
+	if self.Trail.Enabled and vel.Magnitude < 32 then
 		self.Trail.Enabled = false
 	end
 

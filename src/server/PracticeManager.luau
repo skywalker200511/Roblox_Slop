@@ -1,8 +1,8 @@
 --!strict
--- Section 6 / Active-Ragdoll compatible Practice Field:
--- Fan-free open Practice Field inside the daylight city environment at Z = -1400,
--- smooth PracticeFootball physics, [T] drill reset (with ActiveRagdollRig limb
--- velocity reset), toggleable chasing/tackling Practice Defender, and 1.0s timed
+-- Section 6: Minimal Cozy Practice Field Inside the City Environment:
+-- Fan-free open Practice Field at Z = -1400, smooth PracticeFootball physics
+-- with whisper-light matte trail (only on fast strikes), [T] drill reset,
+-- toggleable Practice Defender with gentle cozy dust puffs, and 1.0s timed
 -- skill tackle immunity (0.5s post-skill cooldown).
 
 local Players = game:GetService("Players")
@@ -49,6 +49,7 @@ type PracticeSlide = {
 
 local arenaFolder: Folder? = nil
 local practiceBall: Part? = nil
+local practiceTrail: Trail? = nil
 local glideForce: VectorForce? = nil
 local aeroForce: VectorForce? = nil
 local ballOwner: Player? = nil
@@ -305,8 +306,8 @@ local function buildPracticeCityEnvironment(parent: Instance, halfW: number, hal
 				Name = "TrainingLightLamp",
 				Size = Vector3.new(6.8, 1.7, 0.35),
 				CFrame = headCF * CFrame.new(0, 0, -0.65),
-				Color = Color3.fromRGB(252, 250, 240),
-				Material = Enum.Material.Neon,
+				Color = Color3.fromRGB(252, 248, 236),
+				Material = Enum.Material.SmoothPlastic,
 				CanCollide = false,
 				CanQuery = false,
 				CastShadow = false,
@@ -764,7 +765,7 @@ local function build32PanelSurface(ball: Part)
 	end
 end
 
-local function createPracticeBall(parent: Instance): (Part, VectorForce, VectorForce)
+local function createPracticeBall(parent: Instance): (Part, VectorForce, VectorForce, Trail)
 	local ball = Instance.new("Part")
 	ball.Name = "PracticeFootball"
 	ball.Shape = Enum.PartType.Ball
@@ -811,25 +812,37 @@ local function createPracticeBall(parent: Instance): (Part, VectorForce, VectorF
 	af.Parent = ball
 
 	local att0 = Instance.new("Attachment")
-	att0.Position = Vector3.new(0, BALL_RADIUS * 0.45, 0)
+	att0.Position = Vector3.new(0, BALL_RADIUS * 0.28, 0)
 	att0.Parent = ball
 
 	local att1 = Instance.new("Attachment")
-	att1.Position = Vector3.new(0, -BALL_RADIUS * 0.45, 0)
+	att1.Position = Vector3.new(0, -BALL_RADIUS * 0.28, 0)
 	att1.Parent = ball
 
+	-- Section 6: Whisper-light matte cream/sage trail, enabled only on fast shots
 	local trail = Instance.new("Trail")
 	trail.Name = "PracticeTrail"
 	trail.Attachment0 = att0
 	trail.Attachment1 = att1
-	trail.Lifetime = 0.24
-	trail.MinLength = 0.15
-	trail.Enabled = true
-	trail.Color = ColorSequence.new(Color3.fromRGB(88, 236, 168), Color3.fromRGB(246, 250, 255))
+	trail.Lifetime = 0.16
+	trail.MinLength = 0.25
+	trail.FaceCamera = true
+	trail.LightEmission = 0
+	trail.LightInfluence = 0.65
+	trail.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.72),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	trail.WidthScale = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.40),
+		NumberSequenceKeypoint.new(1, 0.06),
+	})
+	trail.Enabled = false
+	trail.Color = ColorSequence.new(Color3.fromRGB(246, 244, 232), Color3.fromRGB(196, 228, 204))
 	trail.Parent = ball
 
 	vf.Force = Vector3.new(0, ball.AssemblyMass * Workspace.Gravity * (1 - (Config.Ball.GravityScale or 0.08)), 0)
-	return ball, vf, af
+	return ball, vf, af, trail
 end
 
 local function computePracticeAeroForce(pos: Vector3, vel: Vector3, spin: Vector3, isGrounded: boolean, mass: number): Vector3
@@ -878,6 +891,9 @@ local function setPracticeOwner(player: Player?, trapKind: string?)
 		practiceBall:SetAttribute("TrapKind", trapKind or "Foot")
 		practiceBall:SetAttribute("TrapTime", Workspace:GetServerTimeNow())
 		ballSpin = Vector3.zero
+		if practiceTrail then
+			practiceTrail.Enabled = false
+		end
 		syncPracticeGlide(false)
 		pcall(function()
 			practiceBall:SetNetworkOwner(player)
@@ -1112,11 +1128,11 @@ local function ensureArenaBuilt()
 	})
 	roof.CustomPhysicalProperties = wallProps
 
-	practiceBall, glideForce, aeroForce = createPracticeBall(folder)
+	practiceBall, glideForce, aeroForce, practiceTrail = createPracticeBall(folder)
 end
 
 -- =============================================================================
--- PRACTICE DEFENDER MANAGEMENT (Toggleable chasing + tackling AI defender)
+-- PRACTICE DEFENDER MANAGEMENT
 -- =============================================================================
 local function getActivePracticePlayers(): { Player }
 	local list: { Player } = {}
@@ -1149,7 +1165,7 @@ local function emitDefenderVFX(def: DefenderState, emitterName: string, count: n
 	if att then
 		local pe = att:FindFirstChild(emitterName) :: ParticleEmitter?
 		if pe then
-			pe:Emit(count)
+			pe:Emit(math.min(count, 6))
 		end
 	end
 end
@@ -1280,7 +1296,7 @@ local function launchDefenderRagdoll(def: DefenderState, launchDir: Vector3, now
 		def.Root:SetNetworkOwner(nil)
 	end)
 	setDefenderAnim(def, "Launched", 0)
-	emitDefenderVFX(def, "DustPuff", 12)
+	emitDefenderVFX(def, "DustPuff", 5)
 	RagdollUtil.setRagdoll(def.Model, true, launchVel, tumbleSpin)
 end
 
@@ -1321,7 +1337,7 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 			def.State = "StandUp"
 			def.StateEndTime = now + (Config.Actions.Launch.TackleStandUpDuration or 0.55)
 			setDefenderAnim(def, "StandUp", 0)
-			emitDefenderVFX(def, "DustPuff", 8)
+			emitDefenderVFX(def, "DustPuff", 4)
 		end
 		return
 	end
@@ -1381,7 +1397,7 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 			def.State = "SlideFall"
 			def.StateEndTime = now + (slideCfg.FallDuration or 0.30)
 			setDefenderAnim(def, "Fall", 0)
-			emitDefenderVFX(def, "DustPuff", 7)
+			emitDefenderVFX(def, "DustPuff", 4)
 		end
 	elseif def.State == "SlideFall" then
 		def.Vel *= math.exp(-6 * dt)
@@ -1437,7 +1453,7 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 						def.SlideHitTarget = false
 						def.TackleReadyAt = now + 3.2
 						setDefenderAnim(def, "SlideTackle", 0)
-						emitDefenderVFX(def, "GrassFlecks", 12)
+						emitDefenderVFX(def, "GrassFlecks", 5)
 					elseif targetDist <= 6.2 then
 						def.State = "Poke"
 						def.StateEndTime = now + 0.45
@@ -1445,7 +1461,7 @@ local function stepPracticeDefender(dt: number, now: number, practicePlayers: { 
 						def.Vel = flatDir * 17
 						def.TackleReadyAt = now + 2.2
 						setDefenderAnim(def, "StandingTackle", 0)
-						emitDefenderVFX(def, "GrassFlecks", 8)
+						emitDefenderVFX(def, "GrassFlecks", 4)
 
 						if ballOwner == targetPlayer and not isPlayerSkillImmune(targetPlayer) and practiceBall and practiceBall.Parent then
 							setPracticeOwner(nil)
@@ -1526,6 +1542,9 @@ function PracticeManager.resetDrill(player: Player)
 		practiceBall.AssemblyAngularVelocity = Vector3.zero
 		if aeroForce then
 			aeroForce.Force = Vector3.zero
+		end
+		if practiceTrail then
+			practiceTrail.Enabled = false
 		end
 	end
 
@@ -1712,6 +1731,9 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 		ball.CFrame = CFrame.new(origin) * ball.CFrame.Rotation
 		ball.AssemblyLinearVelocity = vel
 		ballSpin = spin
+		if practiceTrail then
+			practiceTrail.Enabled = vel.Magnitude >= 36
+		end
 		local flatVel = Vector3.new(vel.X, 0, vel.Z)
 		local fSpd = flatVel.Magnitude
 		local rollAng = if fSpd > 0.5
@@ -1746,6 +1768,9 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 		ball.CFrame = CFrame.new(origin) * ball.CFrame.Rotation
 		ball.AssemblyLinearVelocity = vel
 		ballSpin = spin
+		if practiceTrail then
+			practiceTrail.Enabled = false
+		end
 		ball.AssemblyAngularVelocity = spin * 0.75
 		if aeroForce then
 			aeroForce.Force = computePracticeAeroForce(origin, vel, spin, false, ball.AssemblyMass)
@@ -1821,6 +1846,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 	local pos = ball.Position
 	local vel = ball.AssemblyLinearVelocity
+	if practiceTrail and practiceTrail.Enabled and vel.Magnitude < 32 then
+		practiceTrail.Enabled = false
+	end
+
 	local isGrounded = (pos.Y <= (BALL_RADIUS + 0.16)) and (math.abs(vel.Y) < 2.2)
 	local spinDecay = if isGrounded then Config.Ball.SpinDecayGround else Config.Ball.SpinDecayAir
 	ballSpin *= math.exp(-spinDecay * clampedDt)

@@ -1,7 +1,9 @@
 --!strict
+-- Section 6: Minimal Cozy GoalManager:
 -- Authoritative goal detection (swept goal-line check so fast Power Shots never
--- tunnel), single-score lock, stadium scoreboard & floodlight/confetti goal VFX,
--- and clean handoff to MatchManager for side-aware Red/Blue scoring & replays.
+-- tunnel), single-score lock, stadium scoreboard updates, and gentle cozy goal
+-- celebration effects (soft pastel confetti pop + warm gentle goal light glow,
+-- no harsh neon floodlight strobes).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -38,12 +40,11 @@ function GoalManager:triggerGoalVFX(goalEndSign: number, bannerText: string)
 	local isAwayGoal = (goalEndSign < 0)
 	local goalLights = if isAwayGoal then self.PitchRefs.AwayGoalLights else self.PitchRefs.HomeGoalLights
 	local emitters = if isAwayGoal then self.PitchRefs.AwayGoalEmitters else self.PitchRefs.HomeGoalEmitters
-	local floodlightLamps = self.PitchRefs.StadiumFloodlightLamps or {}
-	local floodlightLights = self.PitchRefs.StadiumFloodlightLights or {}
 
+	-- Gentle single cozy confetti pop (no multi-cannon barrage)
 	if emitters then
 		for _, emitter in emitters do
-			emitter:Emit(55)
+			emitter:Emit(14)
 		end
 	end
 
@@ -52,44 +53,28 @@ function GoalManager:triggerGoalVFX(goalEndSign: number, bannerText: string)
 		self.PitchRefs.BannerTextLabel.Visible = true
 	end
 
-	task.delay(0.38, function()
-		if emitters then
-			for _, emitter in emitters do
-				emitter:Emit(35)
-			end
-		end
-	end)
-
-	local goldFlash = Color3.fromRGB(255, 224, 86)
-	local whiteFlash = Color3.fromRGB(255, 255, 255)
-	local restLampColor = Color3.fromRGB(252, 250, 240)
-
+	-- Soft warm goal-light glow that fades out gently (no neon floodlight strobes)
 	task.spawn(function()
-		for pulse = 1, 10 do
-			local bright = (pulse % 2 == 1)
-			for _, light in goalLights do
-				light.Brightness = if bright then 12 else 2.0
+		local steps = 16
+		local totalDur = 2.0
+		for i = 0, steps do
+			local frac = i / steps
+			local glow = math.sin(frac * math.pi) * 2.8
+			if goalLights then
+				for _, light in goalLights do
+					light.Color = Color3.fromRGB(252, 232, 168)
+					light.Brightness = glow
+				end
 			end
-			for _, lamp in floodlightLamps do
-				lamp.Material = if bright then Enum.Material.Neon else Enum.Material.SmoothPlastic
-				lamp.Color = if bright then (if pulse % 4 == 1 then goldFlash else whiteFlash) else restLampColor
-			end
-			for _, tLight in floodlightLights do
-				tLight.Brightness = if bright then 8 else 1.5
-			end
-			task.wait(0.24)
+			task.wait(totalDur / steps)
 		end
 
-		for _, light in goalLights do
-			light.Brightness = 0
+		if goalLights then
+			for _, light in goalLights do
+				light.Brightness = 0
+			end
 		end
-		for _, lamp in floodlightLamps do
-			lamp.Material = Enum.Material.SmoothPlastic
-			lamp.Color = restLampColor
-		end
-		for _, tLight in floodlightLights do
-			tLight.Brightness = 0
-		end
+		task.wait(0.4)
 		if self.PitchRefs.BannerTextLabel then
 			self.PitchRefs.BannerTextLabel.Visible = false
 		end
