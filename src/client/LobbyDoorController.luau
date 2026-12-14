@@ -1,8 +1,9 @@
 --!strict
--- Section 5: Minimal Cozy "Animal Crossing" Walk-On ENTER Mode Picker Pop-Up:
--- Watches the local player's position relative to LobbyDressingRoom.EnterDoor.EnterDoorTrigger.
--- Stepping onto the pad opens a warm cream/pastel rounded pop-up with three
--- clean upright cards (Red Squad, Blue Squad, and Practice Field with [T] reset).
+-- Minimal Cozy "Animal Crossing" Walk-On ENTER Mode Picker Pop-Up:
+-- Watches the local player's position relative to LobbyDressingRoom.EnterDoor.EnterDoorTrigger
+-- using exact pad bounds + planar XZ distance (tolerant of jumps/bounces) so stepping
+-- onto the pad reliably opens the cream/pastel Red / Blue / Practice modal and keeps
+-- it open until the player picks a mode, presses ESC, or walks away.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,7 +17,6 @@ local LobbyDoorController = {}
 LobbyDoorController.__index = LobbyDoorController
 
 local C = UIStyle.Cozy
-local TRIGGER_RADIUS = 8.5
 
 function LobbyDoorController.new(lobbyActionRemote: RemoteEvent, cameraController: any)
 	local self = setmetatable({}, LobbyDoorController)
@@ -90,7 +90,6 @@ function LobbyDoorController:_buildUI()
 	backdrop.Visible = false
 	backdrop.Parent = gui
 
-	-- Cozy rounded cream pop-up modal
 	local card = Instance.new("Frame")
 	card.Name = "SidePickerCard"
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -382,7 +381,7 @@ function LobbyDoorController:close(applyStepBackCooldown: boolean?)
 	self.Backdrop.Visible = false
 	self.LocalPlayer:SetAttribute("SidePickerOpen", false)
 	if applyStepBackCooldown then
-		self.CooldownUntil = os.clock() + 1.0
+		self.CooldownUntil = os.clock() + 1.25
 	end
 
 	local cam = Workspace.CurrentCamera
@@ -427,18 +426,26 @@ function LobbyDoorController:update(_dt: number)
 		return
 	end
 
+	-- Planar pad bounds check (generous Y window so jumping onto the pad never misses/flickers)
+	local localPos = trigger.CFrame:PointToObjectSpace(root.Position)
+	local halfX = trigger.Size.X * 0.5
+	local halfZ = trigger.Size.Z * 0.5
+	local flatDist = Vector3.new(root.Position.X - trigger.Position.X, 0, root.Position.Z - trigger.Position.Z).Magnitude
+
 	if self.IsOpen then
 		self:_refreshCounts()
-		local dist = (root.Position - trigger.Position).Magnitude
-		if dist > (TRIGGER_RADIUS + 3.0) then
+		if flatDist > (math.max(halfX, halfZ) + 9.0) then
 			self:close(false)
 		end
 		return
 	end
 
 	if os.clock() >= self.CooldownUntil then
-		local dist = (root.Position - trigger.Position).Magnitude
-		if dist <= TRIGGER_RADIUS then
+		local onPad = math.abs(localPos.X) <= (halfX + 2.2)
+			and math.abs(localPos.Z) <= (halfZ + 2.4)
+			and localPos.Y >= -4.0
+			and localPos.Y <= 14.0
+		if onPad then
 			self:open()
 		end
 	end

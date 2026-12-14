@@ -1,14 +1,16 @@
 --!strict
--- Section 2 & 3: Active-Ragdoll Physics Rig & Loose-Limb Muscle Driver (Shared):
+-- Active-Ragdoll Physics Rig & Loose-Limb Muscle Driver (Shared):
 -- Replaces rigid Motor6D limb welds on player characters with physical
 -- BallSocketConstraints + two-attachment AlignOrientation muscle motors across
 -- all 14 articulated joints (Waist, Neck, Shoulders, Elbows, Wrists, Hips,
 -- Knees, Ankles), keeping RootJoint as the pelvis link to HumanoidRootPart.
--- - Provides exact total physical assembly mass calculation (summing all unique
---   AssemblyRootParts across the articulated limbs) so bipedal leg suspension
---   springs support the full ragdoll weight accurately without sagging.
--- - Suppresses Roblox's stiff default Humanoid hover controller so the player
---   stands genuinely on two feet via raycasted suspension springs & real gravity.
+-- - Snaps every articulated limb AND its welded cosmetics (hair, jersey trims,
+--   boots, studs, fingers) into exact anatomical rest CFrames relative to
+--   HumanoidRootPart BEFORE disabling Motor6Ds and after every teleport so limbs
+--   never spawn at world origin (0, 0, 0) or explode through BallSocketConstraints.
+-- - Uses a dominant pelvis mass (Density 2.6) + light loose limbs (0.22–0.32) so
+--   bipedal leg suspension stays rock-solid with zero oscillation/bouncing while
+--   the torso, head, arms, and legs still feel loose and physical.
 
 local ActiveRagdollRig = {}
 
@@ -22,136 +24,137 @@ export type JointMuscleSpec = {
 	Group: string, -- "Core" | "Arm" | "Leg"
 }
 
--- Tuned for a loose, lively, physical body that stands/runs cleanly without jitter
+-- Balanced loose-limb specs with lightweight limbs so suspension stays bounce-free
 local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 	Waist = {
-		Responsiveness = 15,
-		MaxTorque = 2400,
+		Responsiveness = 16,
+		MaxTorque = 2200,
 		UpperAngle = 58,
 		TwistAngle = 42,
-		FrictionTorque = 2.6,
-		Density = 0.48,
+		FrictionTorque = 2.4,
+		Density = 0.28,
 		Group = "Core",
 	},
 	Neck = {
-		Responsiveness = 13,
-		MaxTorque = 480,
+		Responsiveness = 14,
+		MaxTorque = 420,
 		UpperAngle = 55,
 		TwistAngle = 45,
-		FrictionTorque = 1.1,
-		Density = 0.42,
+		FrictionTorque = 1.0,
+		Density = 0.24,
 		Group = "Core",
 	},
 	LeftShoulder = {
-		Responsiveness = 11,
-		MaxTorque = 380,
+		Responsiveness = 12,
+		MaxTorque = 320,
 		UpperAngle = 148,
 		TwistAngle = 68,
-		FrictionTorque = 0.9,
-		Density = 0.38,
+		FrictionTorque = 0.85,
+		Density = 0.22,
 		Group = "Arm",
 	},
 	RightShoulder = {
-		Responsiveness = 11,
-		MaxTorque = 380,
+		Responsiveness = 12,
+		MaxTorque = 320,
 		UpperAngle = 148,
 		TwistAngle = 68,
-		FrictionTorque = 0.9,
-		Density = 0.38,
+		FrictionTorque = 0.85,
+		Density = 0.22,
 		Group = "Arm",
 	},
 	LeftElbow = {
-		Responsiveness = 12.5,
-		MaxTorque = 220,
+		Responsiveness = 13,
+		MaxTorque = 190,
 		UpperAngle = 128,
 		TwistAngle = 26,
-		FrictionTorque = 0.7,
-		Density = 0.34,
+		FrictionTorque = 0.65,
+		Density = 0.20,
 		Group = "Arm",
 	},
 	RightElbow = {
-		Responsiveness = 12.5,
-		MaxTorque = 220,
+		Responsiveness = 13,
+		MaxTorque = 190,
 		UpperAngle = 128,
 		TwistAngle = 26,
-		FrictionTorque = 0.7,
-		Density = 0.34,
+		FrictionTorque = 0.65,
+		Density = 0.20,
 		Group = "Arm",
 	},
 	LeftWrist = {
 		Responsiveness = 22,
-		MaxTorque = 85,
+		MaxTorque = 70,
 		UpperAngle = 48,
 		TwistAngle = 26,
-		FrictionTorque = 0.4,
-		Density = 0.65,
+		FrictionTorque = 0.35,
+		Density = 0.32,
 		Group = "Arm",
 	},
 	RightWrist = {
 		Responsiveness = 22,
-		MaxTorque = 85,
+		MaxTorque = 70,
 		UpperAngle = 48,
 		TwistAngle = 26,
-		FrictionTorque = 0.4,
-		Density = 0.65,
+		FrictionTorque = 0.35,
+		Density = 0.32,
 		Group = "Arm",
 	},
 	LeftHip = {
-		Responsiveness = 23,
-		MaxTorque = 1900,
+		Responsiveness = 24,
+		MaxTorque = 1750,
 		UpperAngle = 112,
 		TwistAngle = 45,
-		FrictionTorque = 2.4,
-		Density = 0.42,
+		FrictionTorque = 2.2,
+		Density = 0.26,
 		Group = "Leg",
 	},
 	RightHip = {
-		Responsiveness = 23,
-		MaxTorque = 1900,
+		Responsiveness = 24,
+		MaxTorque = 1750,
 		UpperAngle = 112,
 		TwistAngle = 45,
-		FrictionTorque = 2.4,
-		Density = 0.42,
+		FrictionTorque = 2.2,
+		Density = 0.26,
 		Group = "Leg",
 	},
 	LeftKnee = {
-		Responsiveness = 25,
-		MaxTorque = 1150,
+		Responsiveness = 26,
+		MaxTorque = 1050,
 		UpperAngle = 122,
 		TwistAngle = 18,
-		FrictionTorque = 1.8,
-		Density = 0.36,
+		FrictionTorque = 1.6,
+		Density = 0.24,
 		Group = "Leg",
 	},
 	RightKnee = {
-		Responsiveness = 25,
-		MaxTorque = 1150,
+		Responsiveness = 26,
+		MaxTorque = 1050,
 		UpperAngle = 122,
 		TwistAngle = 18,
-		FrictionTorque = 1.8,
-		Density = 0.36,
+		FrictionTorque = 1.6,
+		Density = 0.24,
 		Group = "Leg",
 	},
 	LeftAnkle = {
 		Responsiveness = 28,
-		MaxTorque = 340,
+		MaxTorque = 280,
 		UpperAngle = 50,
 		TwistAngle = 24,
-		FrictionTorque = 0.8,
-		Density = 0.68,
+		FrictionTorque = 0.7,
+		Density = 0.36,
 		Group = "Leg",
 	},
 	RightAnkle = {
 		Responsiveness = 28,
-		MaxTorque = 340,
+		MaxTorque = 280,
 		UpperAngle = 50,
 		TwistAngle = 24,
-		FrictionTorque = 0.8,
-		Density = 0.68,
+		FrictionTorque = 0.7,
+		Density = 0.36,
 		Group = "Leg",
 	},
 }
 
+-- Strict topological parent -> child order (CRITICAL for snapLimbsToRoot!)
 local JOINT_LIST = {
 	"Waist",
 	"Neck",
@@ -170,6 +173,25 @@ local JOINT_LIST = {
 }
 
 local ACTIVE_LIMB_NAMES: { [string]: boolean } = {
+	UpperTorso = true,
+	Head = true,
+	LeftUpperArm = true,
+	LeftLowerArm = true,
+	LeftHand = true,
+	RightUpperArm = true,
+	RightLowerArm = true,
+	RightHand = true,
+	LeftUpperLeg = true,
+	LeftLowerLeg = true,
+	LeftFoot = true,
+	RightUpperLeg = true,
+	RightLowerLeg = true,
+	RightFoot = true,
+}
+
+local ALL_SKELETON_PARTS: { [string]: boolean } = {
+	HumanoidRootPart = true,
+	LowerTorso = true,
 	UpperTorso = true,
 	Head = true,
 	LeftUpperArm = true,
@@ -214,8 +236,8 @@ local BIPEDAL_SUPPRESSED_STATES = {
 local ZERO_CF = CFrame.new()
 local RECOVER_RAMP_DURATION = 0.55
 
--- Low friction so low slides glide smoothly over turf without catching
-local ROOT_ACTIVE_PHYS = PhysicalProperties.new(1.85, 0.10, 0.05, 0.8, 0.8)
+-- Heavier pelvis root so totalBodyMass / rootMass stays ~1.25 (eliminates spring overshoot)
+local ROOT_ACTIVE_PHYS = PhysicalProperties.new(2.60, 0.12, 0.04, 0.8, 0.8)
 
 type RigMuscleEntry = {
 	Name: string,
@@ -248,8 +270,65 @@ local function makeLimbPhys(density: number): PhysicalProperties
 	return PhysicalProperties.new(density, 0.35, 0.08, 0.85, 0.85)
 end
 
--- Suppresses Roblox's stiff default Humanoid hover controller so bipedal
--- raycasted suspension springs & real gravity drive the entire body smoothly.
+-- Recursively transforms all welded cosmetic children of a limb by `delta`,
+-- skipping any nested articulated skeleton limb (e.g. LeftFoot inside LeftLowerLeg,
+-- LeftHand inside LeftLowerArm) which gets positioned by its own joint next.
+local function transformCosmeticChildren(parentInst: Instance, delta: CFrame)
+	for _, child in parentInst:GetChildren() do
+		if child:IsA("BasePart") then
+			if not ALL_SKELETON_PARTS[child.Name] then
+				child.CFrame = delta * child.CFrame
+				child.AssemblyLinearVelocity = Vector3.zero
+				child.AssemblyAngularVelocity = Vector3.zero
+				transformCosmeticChildren(child, delta)
+			end
+		elseif child:IsA("Model") or child:IsA("Folder") then
+			transformCosmeticChildren(child, delta)
+		end
+	end
+end
+
+local function moveLimbWithCosmetics(limb: BasePart, targetCF: CFrame)
+	local oldCF = limb.CFrame
+	local delta = targetCF * oldCF:Inverse()
+	limb.CFrame = targetCF
+	limb.AssemblyLinearVelocity = Vector3.zero
+	limb.AssemblyAngularVelocity = Vector3.zero
+	transformCosmeticChildren(limb, delta)
+end
+
+-- Snaps LowerTorso and all 14 articulated limbs (+ all welded cosmetics) into
+-- their exact anatomical rest CFrames relative to HumanoidRootPart.
+-- Must run BEFORE disabling Motor6Ds in setup() and after any teleport/PivotTo!
+function ActiveRagdollRig.snapLimbsToRoot(rig: Model?)
+	if not rig then
+		return
+	end
+
+	local motors: { [string]: Motor6D } = {}
+	for _, desc in rig:GetDescendants() do
+		if desc:IsA("Motor6D") then
+			motors[desc.Name] = desc
+		end
+	end
+
+	local rootJoint = motors["RootJoint"]
+	if rootJoint and rootJoint.Part0 and rootJoint.Part1 then
+		local restRootC0 = CFrame.new(0, -0.22, 0)
+		rootJoint.C0 = restRootC0
+		local targetLowerCF = rootJoint.Part0.CFrame * restRootC0 * rootJoint.C1:Inverse()
+		moveLimbWithCosmetics(rootJoint.Part1, targetLowerCF)
+	end
+
+	for _, name in JOINT_LIST do
+		local m = motors[name]
+		if m and m.Part0 and m.Part1 then
+			local targetCF = m.Part0.CFrame * m.C0 * m.C1:Inverse()
+			moveLimbWithCosmetics(m.Part1, targetCF)
+		end
+	end
+end
+
 function ActiveRagdollRig.configureHumanoidForBipedal(rig: Model?)
 	if not rig or not rig.Parent then
 		return
@@ -273,8 +352,6 @@ function ActiveRagdollRig.configureHumanoidForBipedal(rig: Model?)
 	end)
 end
 
--- Computes exact combined physical mass of HumanoidRootPart + all articulated
--- ragdoll limbs (counting each unique AssemblyRootPart once).
 function ActiveRagdollRig.computeTotalBodyMass(rig: Model?): number
 	if not rig or not rig.Parent then
 		return 10
@@ -282,7 +359,7 @@ function ActiveRagdollRig.computeTotalBodyMass(rig: Model?): number
 	local seenRoots: { [BasePart]: boolean } = {}
 	local total = 0
 	for _, desc in rig:GetDescendants() do
-		if desc:IsA("BasePart") then
+		if desc:IsA("BasePart") and not desc.Massless then
 			local arp = desc.AssemblyRootPart
 			if arp and not seenRoots[arp] then
 				seenRoots[arp] = true
@@ -293,8 +370,6 @@ function ActiveRagdollRig.computeTotalBodyMass(rig: Model?): number
 	return math.max(total, 1.0)
 end
 
--- Applies a shared velocity impulse across the pelvis and loose limbs (used for
--- crisp athletic jump takeoffs so legs/torso don't lag behind on frame 0).
 function ActiveRagdollRig.applyVelocityKick(rig: Model?, targetVel: Vector3, limbBlend: number?)
 	if not rig or not rig.Parent then
 		return
@@ -311,12 +386,17 @@ function ActiveRagdollRig.applyVelocityKick(rig: Model?, targetVel: Vector3, lim
 	end
 end
 
--- Server-side setup: converts a freshly built player rig into an Active-Ragdoll
--- with BallSocketConstraints + two-attachment AlignOrientation muscle motors.
+-- Server-side setup: snaps all limbs + cosmetics cleanly onto HumanoidRootPart,
+-- then converts the 14 articulated joints into Active-Ragdoll BallSocket +
+-- AlignOrientation muscle motors.
 function ActiveRagdollRig.setup(rig: Model)
 	if not rig or rig:GetAttribute("ActiveRagdollEnabled") == true then
 		return
 	end
+
+	-- CRITICAL: Position every limb & welded cosmetic at its exact anatomical CFrame
+	-- relative to HumanoidRootPart BEFORE disabling Motor6Ds!
+	ActiveRagdollRig.snapLimbsToRoot(rig)
 
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if root then
@@ -415,7 +495,6 @@ function ActiveRagdollRig.setup(rig: Model)
 	rig:SetAttribute("RagdollRecoverStart", 0)
 end
 
--- Restores active-ragdoll physical properties on limbs after a knockdown ragdoll
 function ActiveRagdollRig.applyActiveLimbPhysics(rig: Model)
 	if not rig or not rig.Parent then
 		return
@@ -460,7 +539,6 @@ function ActiveRagdollRig.applyActiveLimbPhysics(rig: Model)
 	ActiveRagdollRig.configureHumanoidForBipedal(rig)
 end
 
--- Drops all muscle torque to 0 for an instant, seamless full limp knockdown ragdoll
 function ActiveRagdollRig.dropMusclesForRagdoll(rig: Model)
 	if not rig or not rig.Parent then
 		return
@@ -477,7 +555,6 @@ function ActiveRagdollRig.dropMusclesForRagdoll(rig: Model)
 	end
 end
 
--- Zeroes linear and angular velocity on every limb cleanly after teleports / kickoff resets
 function ActiveRagdollRig.resetVelocities(rig: Model?)
 	if not rig or not rig.Parent then
 		return

@@ -3,20 +3,20 @@
 -- Includes pitch/stadium geometry, grey-textured circular domed dressing room
 -- lobby with vibrant Red & Blue team palette, 4-minute 2-half FIFA-clock match
 -- (2:00 halves running 00:00 -> 45:00 -> 90:00 at 22.5x), post-goal celebration
--- focus window, skippable goal replay rules, grounded bipedal active-ragdoll
--- physics locomotion, ragdoll-foot-driven ball dribbling, time-scaled ball physics,
--- faster curve shots, speed-scaled flick-ups, Ball Roll (X) & Elastico (C) skill
--- moves (0.5s post-skill cooldown + 1.0s tackle immunity), quick-tap knock-on
--- push touches, loose-ball shot/volley pre-loading with W ball-homing, multi-target
--- slide tackle ragdoll launches (5s slide / 2.5s poke cooldowns), and dual GK AI.
+-- focus window, skippable goal replay rules, critically damped grounded bipedal
+-- active-ragdoll physics locomotion, ragdoll-foot-driven ball dribbling, time-scaled
+-- ball physics, faster curve shots, speed-scaled flick-ups, Ball Roll (X) &
+-- Elastico (C) skill moves (0.5s post-skill cooldown + 1.0s tackle immunity),
+-- quick-tap knock-on push touches, loose-ball shot/volley pre-loading with W
+-- ball-homing, multi-target slide tackle ragdoll launches, and dual GK AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
 
 	Pitch = {
-		Length = 380, -- Z runs from -190 (North/Away Goal) to +190 (South/Home Goal)
-		LengthYards = 120, -- Standard 120-yard pitch (380/120 ≈ 3.167 studs/yd)
-		Width = 248, -- X runs from -124 to +124
+		Length = 380,
+		LengthYards = 120,
+		Width = 248,
 		ApronPadding = 42,
 		LineWidth = 1.1,
 		CenterCircleRadius = 34,
@@ -29,10 +29,9 @@ local Config = {
 		CornerArcRadius = 7.0,
 	},
 
-	-- Grey-textured circular domed dressing room lobby + distinct vibrant Red & Blue palette
 	Lobby = {
-		Center = Vector3.new(0, 120, 700), -- Floor top sits at Y = 120.0
-		Radius = 56, -- 112-stud diameter circular room
+		Center = Vector3.new(0, 120, 700),
+		Radius = 56,
 		WallHeight = 26,
 		DomeHeight = 20,
 		Segments = 32,
@@ -55,7 +54,6 @@ local Config = {
 		HomeGoalZ = 190,
 	},
 
-	-- Close third-person & first-person camera framed for ~6.8-stud footballers
 	Camera = {
 		DefaultDistance = 12.6,
 		MinThirdPersonDistance = 7.5,
@@ -83,7 +81,6 @@ local Config = {
 		CurveShootRollDeg = 5.0,
 	},
 
-	-- Calmer, weightier overall pace: lower walk/sprint, gentler turning, slightly slower on-ball dribble
 	Movement = {
 		WalkSpeed = 12.2,
 		SprintSpeed = 17.2,
@@ -105,31 +102,28 @@ local Config = {
 		JumpAirControlAccel = 14,
 	},
 
-	-- Section 3: Grounded Bipedal Active-Ragdoll Physics Locomotion tuning
-	-- Dual-foot raycasted leg suspension spring + physical drive force + loose upright tilt
+	-- Critically damped grounded bipedal physics (smooth, weighty, zero bouncing)
 	BipedalPhysics = {
 		StandHeight = 3.60,
 		SlideHeight = 1.95,
-		MaxLegSupportHeight = 4.35,
-		FootRaycastLength = 5.6,
-		SuspensionStiffness = 195,
-		SuspensionDamping = 21,
-		MoveForceGain = 11.5,
-		SkillForceGain = 16.5,
+		MaxLegSupportHeight = 5.20,
+		FootRaycastLength = 6.2,
+		SuspensionStiffness = 55,
+		SuspensionDamping = 15.0,
+		MoveForceGain = 11.0,
+		SkillForceGain = 15.5,
 		AirForceGain = 3.6,
-		MaxHorizontalAccel = 95,
-		UprightResponsiveness = 17,
-		UprightTorquePerMass = 460,
-		StrideBobAmplitude = 0.16,
-		StrideRollDeg = 4.2,
-		ForwardLeanMaxDeg = 12.5,
-		TurnBankMaxDeg = 10.0,
-		LandingSquashMax = 0.58,
+		MaxHorizontalAccel = 88,
+		UprightResponsiveness = 18,
+		UprightTorquePerMass = 360,
+		StrideBobAmplitude = 0.14,
+		StrideRollDeg = 4.0,
+		ForwardLeanMaxDeg = 11.5,
+		TurnBankMaxDeg = 9.5,
+		LandingSquashMax = 0.50,
 		LandingDecayRate = 6.5,
 	},
 
-	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay)
-	-- + height-aware Foot / Knee / Chest control + ragdoll-foot-driven dribbling.
 	Ball = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
@@ -153,24 +147,22 @@ local Config = {
 		PossessionDribbleTapInterval = 0.22,
 		BodyDeflectRadius = 2.3,
 
-		-- Section 4: Ragdoll-foot-driven ball dribbling parameters
 		FootDribble = {
-			ContactRadius = 1.72, -- Live physical cleat-to-ball touch reach
-			FootTapDebounce = 0.13, -- Prevents buzzing while keeping crisp per-stride taps
-			TapSpeedLeadMult = 1.24, -- Foot touch pushes ball ahead of stride so you run onto it
-			TapBasePush = 2.4, -- Minimum gentle forward touch when starting to walk
-			TapFootVelWeight = 0.26, -- How much physical foot swing speed adds to touch punch
-			TapSideWeave = 1.45, -- Natural slight inward angle off left vs right cleat
-			TurfRollDrag = 2.65, -- Natural grass rolling slowdown between footsteps
-			IdlePocketStiffness = 24.0, -- Gentle rest tuck beside dominant foot when standing
-			HookStiffness = 38.0, -- Foot-hook recovery spring when cutting sharply
+			ContactRadius = 1.72,
+			FootTapDebounce = 0.13,
+			TapSpeedLeadMult = 1.24,
+			TapBasePush = 2.4,
+			TapFootVelWeight = 0.26,
+			TapSideWeave = 1.45,
+			TurfRollDrag = 2.65,
+			IdlePocketStiffness = 24.0,
+			HookStiffness = 38.0,
 			HookDamping = 6.8,
-			MaxPocketRadius = 3.45, -- Soft control leash so ball stays playable on sharp cuts
-			FirstTouchCushion = 0.52, -- Retains half the incoming velocity on first touch
+			MaxPocketRadius = 3.45,
+			FirstTouchCushion = 0.52,
 		},
 	},
 
-	-- Power-scaled shot accuracy error settings (degrees of max half-angle spread).
 	ShotError = {
 		Enabled = true,
 		NormalMinDeg = 0.4,
@@ -186,9 +178,6 @@ local Config = {
 		ChargeExponent = 1.25,
 	},
 
-	-- Shooting, quick-tap knock-on push touches, loose-ball pre-loading,
-	-- speed-scaled flick-up (Space in possession), Ball Roll (X), Elastico (C),
-	-- volley, and tackle tuning.
 	Actions = {
 		ChargeFillTime = 1.15,
 		GroundAimPitchDeg = -6,
@@ -214,7 +203,6 @@ local Config = {
 			Cooldown = 0.36,
 		},
 
-		-- Faster, zippier curve shots & curling passes
 		CurveShot = {
 			Range = 8.6,
 			MinPower = 30,
@@ -250,7 +238,6 @@ local Config = {
 			Cooldown = 0.50,
 		},
 
-		-- On-ball Skill Moves: Ball Roll (X) & Elastico (C)
 		Skills = {
 			Cooldown = 0.5,
 			ImmunityDuration = 1.0,
@@ -355,7 +342,6 @@ local Config = {
 		ReturnSpeed = 12,
 	},
 
-	-- Dual Goalkeeper AI (one guarding each goal):
 	Goalkeeper = {
 		HomePosition = Vector3.new(0, 3.65, -183.0),
 		HomeOffsetFromGoal = 7.0,
