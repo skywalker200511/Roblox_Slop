@@ -1,12 +1,10 @@
 --!strict
--- Responsive Roblox close third-person + first-person action camera.
--- Locks cursor cleanly onto the viewport on click/focus when MouseLocked is
--- enabled, supports right-click drag look when unlocked with Alt (Task 18),
--- directional yaw resets (for side swaps & team spawns), deterministic cursor
--- lock control for UI modals, camera override yield during cinematic Goal
--- Replays & Locker Room preview, impact shake on Power Shots, dual-GK raycast
--- filter, and dynamic full-body hiding (including hair, eyebrows, shoulders,
--- accessories, SurfaceGuis, decals, and Legendary VFX) in first-person view.
+-- Smooth centered 3rd-person / 1st-person mouse-look camera with cushioned
+-- vertical focus tracking (so grounded bipedal physics bob & landings feel
+-- weighty and comfortable without jitter), directional yaw resets, cursor lock
+-- control for UI modals, camera override yield during Replays/Locker/Celebration,
+-- impact shake on Power Shots & tackles, dual-GK raycast filter, and full-body
+-- hiding in first-person view.
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -20,33 +18,37 @@ CameraController.__index = CameraController
 
 function CameraController.new()
 	local self = setmetatable({}, CameraController)
-	local cfg = Config.Camera
-
 	self.Yaw = 0
-	self.Pitch = math.rad(cfg.DefaultPitchDeg)
-	self.TargetDistance = cfg.DefaultDistance
-	self.CurrentDistance = cfg.DefaultDistance
+	self.Pitch = math.rad(Config.Camera.DefaultPitchDeg)
+	self.TargetDistance = Config.Camera.DefaultDistance
+	self.CurrentDistance = Config.Camera.DefaultDistance
+	self.SavedThirdPersonDistance = Config.Camera.DefaultDistance
 	self.IsFirstPerson = false
-	self.LastThirdPersonDistance = cfg.DefaultDistance
+	self.MouseLocked = false
+	self.RightClickLooking = false
+	self.ExternalCursorUnlock = false
+	self.OverrideActive = false
+	self.Initialized = false
+	self.CurrentCamPos = Vector3.zero
+	self.SmoothedFocusPos = Vector3.zero
+	self.FocusInitialized = false
 
-	self.ShotCharging = false
-	self.ShotCurveSign = 0
-	self.ShotIsPower = false
-	self.LingerUntil = 0
+	self.ShotZoomOffset = 0
+	self.TargetShotZoomOffset = 0
+	self.ShotFovOffset = 0
+	self.TargetShotFovOffset = 0
+	self.CurveShiftX = 0
+	self.TargetCurveShiftX = 0
+	self.CurrentRollRad = 0
+	self.TargetRollRad = 0
+	self.ShotLingerUntil = 0
 	self.LingerCurveSign = 0
 	self.LingerIsPower = false
-
-	self.CurrentZoomOffset = 0
-	self.CurrentFov = cfg.FieldOfView
-	self.CurrentLateralShift = 0
-	self.CurrentRollRad = 0
 	self.ExternalTransparency = 0
 
-	self.ShakeTimeLeft = 0
-	self.ShakeDuration = 0.25
-	self.ShakeIntensity = 0
-
-	self.OverrideActive = false
+	self.ShakeAmp = 0
+	self.ShakeDuration = 0
+	self.ShakeStart = 0
 
 	self.CachedCharacter = nil :: Model?
 	self.CachedParts = {} :: { BasePart }
@@ -59,238 +61,204 @@ function CameraController.new()
 	self.LastRayFilterUpdate = 0
 	self.RayParams = RaycastParams.new()
 	self.RayParams.FilterType = Enum.RaycastFilterType.Exclude
-	self.RayParams.IgnoreWater = true
 
-	self.SmoothedFocus = Vector3.new(0, 6, 24)
-	self.Initialized = false
-	self.MouseLocked = true
-	self.MenuOpen = false
-	self.RightClickLooking = false
-	self.LastRightDragPos = nil :: Vector2?
-
-	self:_bindInputs()
+	self:_bindInput()
 	return self
 end
 
-function CameraController:_stopRightClickLook(restoreDefaultBehavior: boolean?)
-	if not self.RightClickLooking then
+function CameraController:_applyMouseLockState()
+	if self.ExternalCursorUnlock then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		UserInputService.MouseIconEnabled = true
 		return
 	end
-	self.RightClickLooking = false
-	self.LastRightDragPos = nil
-	if restoreDefaultBehavior and not self.MouseLocked then
+	if self.MouseLocked or self.RightClickLooking then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+		UserInputService.MouseIconEnabled = false
+	else
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = true
 	end
 end
 
-function CameraController:_enforceCursorLock()
-	if self.MenuOpen or self.OverrideActive then
+function CameraController:_startRightClickLook()
+	if self.MouseLocked or self.ExternalCursorUnlock or self.OverrideActive then
 		return
 	end
+	self.RightClickLooking = true
+	self:_applyMouseLockState()
+end
 
-	if self.MouseLocked then
-		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
-			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-		end
-		if UserInputService.MouseIconEnabled then
-			UserInputService.MouseIconEnabled = false
-		end
-	elseif self.RightClickLooking then
-		if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
-			if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCurrentPosition then
-				UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
-			end
-		else
-			self:_stopRightClickLook(true)
-		end
+function CameraController:_stopRightClickLook(forceUnlock: boolean?)
+	if forceUnlock or self.RightClickLooking then
+		self.RightClickLooking = false
+		self:_applyMouseLockState()
 	end
 end
 
-function CameraController:_applyLookDelta(dx: number, dy: number)
-	if dx == 0 and dy == 0 then
-		return
-	end
-	local sens = math.rad(Config.Camera.MouseSensitivity)
-	self.Yaw -= dx * sens
-	self.Pitch = math.clamp(
-		self.Pitch - dy * sens,
-		math.rad(Config.Camera.MinPitchDeg),
-		math.rad(Config.Camera.MaxPitchDeg)
-	)
-end
-
-function CameraController:_bindInputs()
-	GuiService.MenuOpened:Connect(function()
-		self.MenuOpen = true
-		self:_stopRightClickLook(false)
-		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-		UserInputService.MouseIconEnabled = true
-	end)
-
-	GuiService.MenuClosed:Connect(function()
-		self.MenuOpen = false
-		self:_enforceCursorLock()
-	end)
-
-	UserInputService.WindowFocused:Connect(function()
-		self:_enforceCursorLock()
-	end)
-
-	UserInputService.WindowFocusReleased:Connect(function()
-		self:_stopRightClickLook(true)
-	end)
-
-	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		if gameProcessed or self.MenuOpen or self.OverrideActive then
+function CameraController:_bindInput()
+	UserInputService.InputChanged:Connect(function(input: InputObject, gameProcessed: boolean)
+		if self.OverrideActive or self.ExternalCursorUnlock then
 			return
 		end
 
-		if self.MouseLocked then
-			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.MouseButton2 then
-				self:_enforceCursorLock()
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			if self.MouseLocked or self.RightClickLooking then
+				local sens = Config.Camera.MouseSensitivity * 0.01
+				self.Yaw -= input.Delta.X * sens
+				self.Pitch = math.clamp(
+					self.Pitch - input.Delta.Y * sens,
+					math.rad(Config.Camera.MinPitchDeg),
+					math.rad(Config.Camera.MaxPitchDeg)
+				)
 			end
-		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
-			-- Alt-unlocked right-click drag look: anchor cursor at current position so
-			-- MouseMovement delivers smooth infinite look deltas just like native Roblox
-			self.RightClickLooking = true
-			self.LastRightDragPos = Vector2.new(input.Position.X, input.Position.Y)
-			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+		elseif input.UserInputType == Enum.UserInputType.MouseWheel and not gameProcessed then
+			local delta = input.Position.Z
+			local nextDist = self.TargetDistance - delta * 2.2
+			if nextDist <= Config.Camera.FirstPersonThreshold then
+				self.TargetDistance = 0
+			elseif self.TargetDistance <= Config.Camera.FirstPersonThreshold and delta < 0 then
+				self.TargetDistance = math.max(Config.Camera.MinThirdPersonDistance, self.SavedThirdPersonDistance)
+			else
+				self.TargetDistance = math.clamp(
+					nextDist,
+					Config.Camera.MinThirdPersonDistance,
+					Config.Camera.MaxThirdPersonDistance
+				)
+				self.SavedThirdPersonDistance = self.TargetDistance
+			end
+		end
+	end)
+
+	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+		if gameProcessed or self.OverrideActive or self.ExternalCursorUnlock then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			self:_startRightClickLook()
 		end
 	end)
 
 	UserInputService.InputEnded:Connect(function(input: InputObject)
 		if input.UserInputType == Enum.UserInputType.MouseButton2 then
-			self:_stopRightClickLook(not self.OverrideActive)
+			self:_stopRightClickLook(false)
 		end
 	end)
 
-	UserInputService.InputChanged:Connect(function(input: InputObject, gameProcessed: boolean)
-		if self.MenuOpen or self.OverrideActive then
-			return
-		end
+	UserInputService.WindowFocusReleased:Connect(function()
+		self.MouseLocked = false
+		self:_stopRightClickLook(true)
+	end)
 
-		if input.UserInputType == Enum.UserInputType.MouseMovement then
-			if self.MouseLocked then
-				if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
-					UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-				end
-				self:_applyLookDelta(input.Delta.X, input.Delta.Y)
-			elseif self.RightClickLooking then
-				if not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
-					self:_stopRightClickLook(true)
-					return
-				end
-				if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCurrentPosition then
-					UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
-				end
-				local dx = input.Delta.X
-				local dy = input.Delta.Y
-				local curPos = Vector2.new(input.Position.X, input.Position.Y)
-				if dx == 0 and dy == 0 and self.LastRightDragPos then
-					dx = curPos.X - self.LastRightDragPos.X
-					dy = curPos.Y - self.LastRightDragPos.Y
-				end
-				self.LastRightDragPos = curPos
-				self:_applyLookDelta(dx, dy)
-			end
-		elseif input.UserInputType == Enum.UserInputType.MouseWheel and not gameProcessed then
-			local cfg = Config.Camera
-			local nextDist = self.TargetDistance - input.Position.Z * 1.6
-			if nextDist < cfg.MinThirdPersonDistance then
-				self.TargetDistance = 0
-			else
-				self.TargetDistance = math.clamp(nextDist, cfg.MinThirdPersonDistance, cfg.MaxThirdPersonDistance)
-				self.LastThirdPersonDistance = self.TargetDistance
-			end
-		end
+	GuiService.MenuOpened:Connect(function()
+		self.MouseLocked = false
+		self:_stopRightClickLook(true)
 	end)
 end
 
-function CameraController:setShotPresentation(isCharging: boolean, curveSign: number, isPowerShot: boolean)
-	self.ShotCharging = isCharging
-	self.ShotCurveSign = curveSign
-	self.ShotIsPower = isPowerShot
-end
-
-function CameraController:setExternalTransparency(alpha: number)
-	self.ExternalTransparency = math.clamp(alpha, 0, 1)
+function CameraController:setCursorUnlocked(unlocked: boolean)
+	self.ExternalCursorUnlock = unlocked
+	if unlocked then
+		self.MouseLocked = false
+		self.RightClickLooking = false
+	end
+	self:_applyMouseLockState()
 end
 
 function CameraController:setOverrideActive(active: boolean)
 	self.OverrideActive = active
 	if active then
 		self:_stopRightClickLook(false)
-		-- Ensure character is fully visible whenever an external camera takes over (Locker Room / Replay / Celebration)
 		if self.CachedCharacter and self.CachedCharacter.Parent then
 			self:_applyTransparencyValue(self.CachedCharacter, 0, false)
 		end
 	else
 		self.LastAppliedTransparency = -1
 		self.Initialized = false
+		self.FocusInitialized = false
+	end
+end
+
+function CameraController:setMouseLock(locked: boolean)
+	if self.ExternalCursorUnlock then
+		self.MouseLocked = false
+		self:_applyMouseLockState()
+		return
+	end
+	self.MouseLocked = locked
+	if locked then
+		self.RightClickLooking = false
+	end
+	self:_applyMouseLockState()
+end
+
+function CameraController:toggleMouseLock()
+	if self.ExternalCursorUnlock then
+		return
+	end
+	self:setMouseLock(not self.MouseLocked)
+end
+
+function CameraController:toggleViewMode()
+	if self.TargetDistance <= Config.Camera.FirstPersonThreshold then
+		self.TargetDistance = math.max(Config.Camera.MinThirdPersonDistance, self.SavedThirdPersonDistance)
+	else
+		self.SavedThirdPersonDistance = self.TargetDistance
+		self.TargetDistance = 0
+	end
+end
+
+function CameraController:resetView(targetYaw: number?)
+	self.Yaw = if typeof(targetYaw) == "number" then targetYaw else 0
+	self.Pitch = math.rad(Config.Camera.DefaultPitchDeg)
+	self.Initialized = false
+	self.FocusInitialized = false
+	self.ShotLingerUntil = 0
+	self.TargetShotZoomOffset = 0
+	self.TargetShotFovOffset = 0
+	self.TargetCurveShiftX = 0
+	self.TargetRollRad = 0
+	self.ExternalTransparency = 0
+end
+
+function CameraController:setExternalTransparency(alpha: number)
+	self.ExternalTransparency = math.clamp(alpha, 0, 0.92)
+end
+
+function CameraController:setShotPresentation(isCharging: boolean, curveSign: number, isPowerShot: boolean)
+	local cfg = Config.Camera
+	local now = os.clock()
+	local lingering = now < self.ShotLingerUntil
+
+	local activeCurve = if isCharging
+		then curveSign
+		elseif lingering then self.LingerCurveSign
+		else curveSign
+	local activePower = if isCharging then isPowerShot elseif lingering then self.LingerIsPower else false
+
+	if isCharging or lingering then
+		self.TargetShotZoomOffset = if activePower then cfg.PowerShotZoomIn else cfg.ShotZoomIn
+		self.TargetShotFovOffset = if activePower then cfg.PowerShotFovDelta else cfg.ShotFovDelta
+		self.TargetCurveShiftX = activeCurve * cfg.CurveShootShift
+		self.TargetRollRad = math.rad(-activeCurve * cfg.CurveShootRollDeg)
+	else
+		self.TargetShotZoomOffset = 0
+		self.TargetShotFovOffset = 0
+		self.TargetCurveShiftX = activeCurve * cfg.CurveIdleShift
+		self.TargetRollRad = math.rad(-activeCurve * cfg.CurveIdleRollDeg)
 	end
 end
 
 function CameraController:pulseShotLinger(curveSign: number, isPowerShot: boolean)
-	self.LingerUntil = os.clock() + (if isPowerShot then 0.30 else 0.22)
 	self.LingerCurveSign = curveSign
 	self.LingerIsPower = isPowerShot
+	self.ShotLingerUntil = os.clock() + (if isPowerShot then 0.34 else 0.22)
 end
 
-function CameraController:triggerShake(intensity: number, duration: number)
-	self.ShakeIntensity = math.max(self.ShakeIntensity, intensity)
+function CameraController:triggerShake(amplitude: number, duration: number)
+	self.ShakeAmp = math.max(self.ShakeAmp, amplitude)
 	self.ShakeDuration = math.max(duration, 0.05)
-	self.ShakeTimeLeft = self.ShakeDuration
-end
-
-function CameraController:toggleViewMode(): string
-	if self.TargetDistance <= Config.Camera.FirstPersonThreshold then
-		self.TargetDistance = math.clamp(
-			self.LastThirdPersonDistance,
-			Config.Camera.MinThirdPersonDistance,
-			Config.Camera.MaxThirdPersonDistance
-		)
-		return "3rd Person"
-	else
-		self.LastThirdPersonDistance = self.TargetDistance
-		self.TargetDistance = 0
-		return "1st Person"
-	end
-end
-
-function CameraController:setMouseLocked(locked: boolean)
-	self.MouseLocked = locked
-	self:_stopRightClickLook(false)
-	if locked then
-		self:_enforceCursorLock()
-	else
-		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-		UserInputService.MouseIconEnabled = true
-	end
-end
-
-function CameraController:toggleMouseLock(): boolean
-	self:setMouseLocked(not self.MouseLocked)
-	return self.MouseLocked
-end
-
-function CameraController:resetView(targetYaw: number?)
-	local cfg = Config.Camera
-	self.Yaw = if typeof(targetYaw) == "number" then targetYaw else 0
-	self.Pitch = math.rad(cfg.DefaultPitchDeg)
-	self.ShotCharging = false
-	self.ShotCurveSign = 0
-	self.ShotIsPower = false
-	self.LingerUntil = 0
-	self.CurrentLateralShift = 0
-	self.CurrentRollRad = 0
-	self.ExternalTransparency = 0
-	self.ShakeTimeLeft = 0
-	self.ShakeIntensity = 0
-	self.LastAppliedTransparency = -1
-	self.Initialized = false
-	self:_stopRightClickLook(false)
-	self:_enforceCursorLock()
+	self.ShakeStart = os.clock()
 end
 
 function CameraController:getAimDirection(): Vector3
@@ -354,7 +322,6 @@ function CameraController:_cacheCharacterParts(character: Model)
 	self.CachedCharacter = character
 	self:_rebuildCharacterCache(character)
 
-	-- Track dynamically welded cosmetics (hair, eyebrows, accessories, boots, VFX)
 	self.DescendantAddedConn = character.DescendantAdded:Connect(function(desc: Instance)
 		if (desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart") or isExtraHideableVisual(desc) then
 			self.CacheDirty = true
@@ -429,23 +396,42 @@ function CameraController:_applyCharacterTransparency(character: Model, hideFull
 end
 
 function CameraController:_refreshRayFilter(character: Model, now: number)
-	if (now - self.LastRayFilterUpdate) < 1.0 and self.CachedCharacter == character then
+	if (now - self.LastRayFilterUpdate) < 0.75 and self.CachedCharacter == character then
 		return
 	end
 	self.LastRayFilterUpdate = now
+
 	local ignoreList: { Instance } = { character }
-	local namesToIgnore = {
+	for _, name in {
 		"Football",
+		"PracticeFootball",
+		"ClientIndicators",
 		"Goalkeeper",
 		"GoalkeeperNorth",
 		"GoalkeeperSouth",
 		"OpponentDummy",
-		"ClientIndicators",
-	}
-	for _, name in namesToIgnore do
-		local inst = Workspace:FindFirstChild(name)
-		if inst then
-			table.insert(ignoreList, inst)
+	} do
+		local obj = Workspace:FindFirstChild(name)
+		if obj then
+			table.insert(ignoreList, obj)
+		end
+	end
+	local practiceArena = Workspace:FindFirstChild("PracticeArena")
+	if practiceArena then
+		local pBall = practiceArena:FindFirstChild("PracticeFootball")
+		if pBall then
+			table.insert(ignoreList, pBall)
+		end
+		local pDef = practiceArena:FindFirstChild("PracticeDefender")
+		if pDef then
+			table.insert(ignoreList, pDef)
+		end
+	end
+	local stadium = Workspace:FindFirstChild("Stadium")
+	if stadium then
+		local walls = stadium:FindFirstChild("PitchBorderWalls")
+		if walls then
+			table.insert(ignoreList, walls)
 		end
 	end
 	self.RayParams.FilterDescendantsInstances = ignoreList
@@ -456,53 +442,32 @@ function CameraController:update(dt: number, character: Model?)
 		return
 	end
 
-	local cam = Workspace.CurrentCamera
-	if not cam then
+	local camera = Workspace.CurrentCamera
+	if not camera or not character then
 		return
 	end
 
-	cam.CameraType = Enum.CameraType.Scriptable
-	self:_enforceCursorLock()
-
-	local root = if character then (character:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-	if not root or not character then
+	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
 		return
+	end
+
+	if camera.CameraType ~= Enum.CameraType.Scriptable then
+		camera.CameraType = Enum.CameraType.Scriptable
 	end
 
 	local cfg = Config.Camera
 	local now = os.clock()
-	local lingering = now < self.LingerUntil
 
-	local activeShot = self.ShotCharging or lingering
-	local activePower = if self.ShotCharging then self.ShotIsPower else (lingering and self.LingerIsPower)
-	local activeCurve = if self.ShotCharging
-		then self.ShotCurveSign
-		elseif lingering then self.LingerCurveSign
-		else self.ShotCurveSign
-
-	local targetZoom = 0
-	local targetFov = cfg.FieldOfView
-	local targetShift = 0
-	local targetRollDeg = 0
-
-	if activeShot then
-		targetZoom = if activePower then cfg.PowerShotZoomIn else cfg.ShotZoomIn
-		targetFov = cfg.FieldOfView + (if activePower then cfg.PowerShotFovDelta else cfg.ShotFovDelta)
-		if activeCurve ~= 0 then
-			targetShift = activeCurve * cfg.CurveShootShift
-			targetRollDeg = -activeCurve * cfg.CurveShootRollDeg
-		end
-	elseif activeCurve ~= 0 then
-		targetShift = activeCurve * cfg.CurveIdleShift
-		targetRollDeg = -activeCurve * cfg.CurveIdleRollDeg
+	if self.RightClickLooking and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+		self:_stopRightClickLook(true)
 	end
 
-	local presAlpha = 1 - math.exp(-10 * dt)
-	self.CurrentZoomOffset += (targetZoom - self.CurrentZoomOffset) * presAlpha
-	self.CurrentFov += (targetFov - self.CurrentFov) * presAlpha
-	self.CurrentLateralShift += (targetShift - self.CurrentLateralShift) * presAlpha
-	self.CurrentRollRad += (math.rad(targetRollDeg) - self.CurrentRollRad) * presAlpha
-	cam.FieldOfView = self.CurrentFov
+	local presAlpha = 1 - math.exp(-12 * dt)
+	self.ShotZoomOffset += (self.TargetShotZoomOffset - self.ShotZoomOffset) * presAlpha
+	self.ShotFovOffset += (self.TargetShotFovOffset - self.ShotFovOffset) * presAlpha
+	self.CurveShiftX += (self.TargetCurveShiftX - self.CurveShiftX) * presAlpha
+	self.CurrentRollRad += (self.TargetRollRad - self.CurrentRollRad) * presAlpha
 
 	self.CurrentDistance += (self.TargetDistance - self.CurrentDistance) * (1 - math.exp(-16 * dt))
 	local inFirstPerson = self.CurrentDistance <= cfg.FirstPersonThreshold
@@ -514,54 +479,82 @@ function CameraController:update(dt: number, character: Model?)
 	local angledRot = baseRot * CFrame.Angles(0, 0, self.CurrentRollRad)
 
 	local shakeOffset = Vector3.zero
-	local shakeRoll = 0
-	if self.ShakeTimeLeft > 0 then
-		self.ShakeTimeLeft = math.max(0, self.ShakeTimeLeft - dt)
-		local decay = (self.ShakeTimeLeft / self.ShakeDuration) ^ 2
-		local t = now * 52
-		local amp = self.ShakeIntensity * decay
-		shakeOffset = baseRot.RightVector * (math.sin(t) * amp)
-			+ baseRot.UpVector * (math.cos(t * 1.37) * amp * 0.75)
-		shakeRoll = math.sin(t * 1.15) * math.rad(1.8) * decay
-	else
-		self.ShakeIntensity = 0
+	if self.ShakeAmp > 0.001 then
+		local elapsed = now - self.ShakeStart
+		if elapsed >= self.ShakeDuration then
+			self.ShakeAmp = 0
+		else
+			local decay = (1 - elapsed / self.ShakeDuration) ^ 2
+			local freq = 42
+			shakeOffset = Vector3.new(
+				math.sin(elapsed * freq * 1.13) * self.ShakeAmp * decay,
+				math.cos(elapsed * freq * 0.91) * self.ShakeAmp * decay * 0.7,
+				0
+			)
+		end
 	end
-	local finalRot = angledRot * CFrame.Angles(0, 0, shakeRoll)
 
-	local targetFocus = root.Position + Vector3.new(0, if inFirstPerson then cfg.FirstPersonEyeHeight else cfg.FocusHeight, 0)
-	if not self.Initialized then
-		self.SmoothedFocus = targetFocus
-		self.Initialized = true
+	-- Split horizontal / vertical focus smoothing so bipedal physics stride bob &
+	-- landing compression read smoothly without camera micro-jitter.
+	local rawTargetY = if inFirstPerson
+		then (root.Position.Y + cfg.FirstPersonEyeHeight)
+		else (root.Position.Y + cfg.FocusHeight)
+	local rawFocus = Vector3.new(root.Position.X, rawTargetY, root.Position.Z)
+
+	if not self.FocusInitialized or (rawFocus - self.SmoothedFocusPos).Magnitude > 14 then
+		self.SmoothedFocusPos = rawFocus
+		self.FocusInitialized = true
 	else
-		local followAlpha = 1 - math.exp(-cfg.FollowSmoothness * dt)
-		self.SmoothedFocus = self.SmoothedFocus:Lerp(targetFocus, followAlpha)
+		local horizRate = cfg.FocusHorizontalSmoothness or 28
+		local vertRate = if inFirstPerson then 18 else (cfg.FocusVerticalSmoothness or 12)
+		local hAlpha = 1 - math.exp(-horizRate * dt)
+		local vAlpha = 1 - math.exp(-vertRate * dt)
+		self.SmoothedFocusPos = Vector3.new(
+			self.SmoothedFocusPos.X + (rawFocus.X - self.SmoothedFocusPos.X) * hAlpha,
+			self.SmoothedFocusPos.Y + (rawFocus.Y - self.SmoothedFocusPos.Y) * vAlpha,
+			self.SmoothedFocusPos.Z + (rawFocus.Z - self.SmoothedFocusPos.Z) * hAlpha
+		)
 	end
 
 	if inFirstPerson then
-		cam.CFrame = CFrame.new(self.SmoothedFocus + shakeOffset) * finalRot
+		local eyePos = self.SmoothedFocusPos + angledRot:VectorToWorldSpace(shakeOffset)
+		camera.CFrame = CFrame.new(eyePos) * angledRot
+		camera.FieldOfView = cfg.FieldOfView + 6 + self.ShotFovOffset * 0.45
+		self.CurrentCamPos = eyePos
+		self.Initialized = true
 		return
 	end
 
-	local effectiveDist = math.max(5.8, self.CurrentDistance - self.CurrentZoomOffset)
-	local totalRightOffset = cfg.ShoulderOffset + self.CurrentLateralShift
-	local pivot = self.SmoothedFocus + baseRot.RightVector * totalRightOffset
-	local desiredCamPos = pivot - baseRot.LookVector * effectiveDist
+	local focusPos = self.SmoothedFocusPos
+	local lookVec = baseRot.LookVector
+	local rightVec = baseRot.RightVector
+
+	local effectiveDist = math.max(cfg.MinThirdPersonDistance - 2.6, self.CurrentDistance - self.ShotZoomOffset)
+	local desiredPos = focusPos - lookVec * effectiveDist + rightVec * (cfg.ShoulderOffset + self.CurveShiftX)
 
 	self:_refreshRayFilter(character, now)
-	local offsetVec = desiredCamPos - pivot
-	local rayResult = Workspace:Raycast(pivot, offsetVec, self.RayParams)
-	local finalCamPos = desiredCamPos
+	local rayResult = Workspace:Raycast(focusPos, desiredPos - focusPos, self.RayParams)
 	if rayResult then
-		local safeDist = math.max(1.5, rayResult.Distance - 0.7)
-		finalCamPos = pivot + offsetVec.Unit * safeDist
+		desiredPos = rayResult.Position - (desiredPos - focusPos).Unit * 0.45
 	end
 
-	local minCamY = if root.Position.Y >= 60 then (Config.Lobby.Center.Y + 1.35) else 1.35
-	if finalCamPos.Y < minCamY then
-		finalCamPos = Vector3.new(finalCamPos.X, minCamY, finalCamPos.Z)
+	local minCamY = if root.Position.Y >= 60 then ((Config.Lobby.Center.Y or 120) + 1.2) else 1.2
+	if desiredPos.Y < minCamY then
+		desiredPos = Vector3.new(desiredPos.X, minCamY, desiredPos.Z)
 	end
 
-	cam.CFrame = CFrame.new(finalCamPos + shakeOffset) * finalRot
+	if not self.Initialized or (desiredPos - self.CurrentCamPos).Magnitude > 18 then
+		self.CurrentCamPos = desiredPos
+		self.Initialized = true
+	else
+		local followAlpha = 1 - math.exp(-cfg.FollowSmoothness * dt)
+		self.CurrentCamPos = self.CurrentCamPos:Lerp(desiredPos, followAlpha)
+	end
+
+	local finalPos = self.CurrentCamPos + angledRot:VectorToWorldSpace(shakeOffset)
+	local lookTarget = focusPos + lookVec * 38 + rightVec * (self.CurveShiftX * 0.42)
+	camera.CFrame = CFrame.lookAt(finalPos, lookTarget) * CFrame.Angles(0, 0, self.CurrentRollRad)
+	camera.FieldOfView = cfg.FieldOfView + self.ShotFovOffset
 end
 
 return CameraController

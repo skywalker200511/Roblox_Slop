@@ -1,21 +1,23 @@
 --!strict
--- Weighty arcade football player movement with calmer walk/sprint pace,
--- deliberate turning & acceleration, subtle clumsiness on sharp direction cuts,
--- stamina/sprint, zero-lag leading-foot ball possession with fast client-assisted
--- loose-ball claims, 0ms local prediction with matching AeroMagnusForce on ALL
--- possessed shots & flick-ups, pressTime latency compensation on loose-ball
--- shots/volleys/bicycle kicks, directional Ball Roll (X) & Elastico (C) skill
--- moves (0.5s post-skill cooldown, exclusive footwork animations, 1.0s timed
--- tackle immunity), Chest & Knee cushion drops, Q/E curve toggles, LMB+RMB
--- Power Shot (20s reuse cooldown), loose-ball shot/volley pre-loading with W
--- ball-homing, Space off-ball Slide Tackle / on-ball Flick-Up, LMB off-ball Poke,
--- F off-ball Jump, full Practice Mode support ([T] reset & ragdolls), and clean freezes.
+-- Section 3: Grounded Bipedal Active-Ragdoll Physics Locomotion (No Air-Point Lock):
+-- - Removes kinematic `root.CFrame` height-locking completely: real gravity,
+--   velocity, and dual-foot raycasted leg suspension springs (`BipedalDriveForce`)
+--   hold the character standing physically on its two feet!
+-- - Springy `BipedalUprightAlign` adds physical forward lean on sprint, braking
+--   tilt-back, banking into turns, subtle footstep rock, landing knee squash,
+--   and seamless limp knockdown -> physical stand-up push-off recovery.
+-- - Keeps zero-lag leading-foot ball possession, fast client-assisted claims,
+--   0ms local prediction on possessed shots & flick-ups, directional Ball Roll (X)
+--   & Elastico (C) with 0.5s cooldown & 1.0s tackle immunity, loose-ball shot/volley
+--   pre-loading with W ball-homing, Space off-ball Slide Tackle / on-ball Flick-Up,
+--   LMB off-ball Poke, F off-ball Jump, and Practice Mode support.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
+local ActiveRagdollRig = require(ReplicatedStorage.Shared.ActiveRagdollRig)
 local Config = require(ReplicatedStorage.Shared.Config)
 local InputConfig = require(ReplicatedStorage.Shared.InputConfig)
 local RagdollUtil = require(ReplicatedStorage.Shared.RagdollUtil)
@@ -24,7 +26,7 @@ local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 local PlayerController = {}
 PlayerController.__index = PlayerController
 
-local STANDING_GROUND_Y = 3.625
+local STANDING_GROUND_Y = 3.60
 local PRACTICE_ARENA_Z = -1400
 
 type PendingFirstTimeShot = {
@@ -190,12 +192,33 @@ function PlayerController.new(remotes: {
 	self.Humanoid = nil :: Humanoid?
 	self.Root = nil :: BasePart?
 
+	-- Grounded bipedal physics actuators attached to HumanoidRootPart
+	self.BipedalAtt = nil :: Attachment?
+	self.DriveForce = nil :: VectorForce?
+	self.UprightAlign = nil :: AlignOrientation?
+	self.TotalBodyMass = 12
+	self.LastMassCheck = 0
+	self.FootRayParams = RaycastParams.new()
+	self.FootRayParams.FilterType = Enum.RaycastFilterType.Exclude
+	self.FootRayParams.IgnoreWater = true
+	self.LastRayFilterSync = 0
+
 	self.CurrentVel = Vector3.zero
-	self.VerticalVel = 0
-	self.JumpHeightOffset = 0
+	self.PrevPhysVel = Vector3.zero
+	self.IsGrounded = true
+	self.LastGroundY = 0
+	self.JumpTakeoffGraceUntil = 0
+	self.LastAirVelY = 0
+	self.LandingCompression = 0
+	self.StridePhase = 0
+	self.SmoothedPitchRad = 0
+	self.SmoothedRollRad = 0
+	self.StandUpStartTime = 0
+	self.StandUpDuration = 0.55
+
 	self.LastJumpTime = 0
 	self.LastJumpFoot = 1
-	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 9.8
+	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 10.6
 	self.ActiveJumpAnim = nil :: string?
 	self.FreeAnimName = nil :: string?
 	self.FreeAnimEndTime = 0
@@ -307,6 +330,144 @@ function PlayerController:_getActiveBall(): BasePart?
 	return if ball and ball:IsA("BasePart") then ball else nil
 end
 
+function PlayerController:_ensureBipedalActuators()
+	local char = self.Character
+	local root = self.Root
+	if not char or not root or not root.Parent then
+		return
+	end
+
+	if self.DriveForce and self.DriveForce.Parent == root and self.UprightAlign and self.UprightAlign.Parent == root then
+		return
+	end
+
+	for _, oldName in { "BipedalRootAtt", "BipedalDriveForce", "BipedalUprightAlign" } do
+		local old = root:FindFirstChild(oldName)
+		if old then
+			old:Destroy()
+		end
+	end
+
+	local att = Instance.new("Attachment")
+	att.Name = "BipedalRootAtt"
+	att.Position = Vector3.zero
+	att.Parent = root
+
+	local vf = Instance.new("VectorForce")
+	vf.Name = "BipedalDriveForce"
+	vf.Attachment0 = att
+	vf.RelativeTo = Enum.ActuatorRelativeTo.World
+	vf.ApplyAtCenterOfMass = true
+	vf.Force = Vector3.zero
+	vf.Enabled = true
+	vf.Parent = root
+
+	local bpCfg = Config.BipedalPhysics
+	local ao = Instance.new("AlignOrientation")
+	ao.Name = "BipedalUprightAlign"
+	ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	ao.Attachment0 = att
+	ao.RigidityEnabled = false
+	ao.MaxAngularVelocity = 24
+	ao.Responsiveness = bpCfg.UprightResponsiveness or 17
+	ao.MaxTorque = 6000
+	ao.CFrame = CFrame.lookAt(Vector3.zero, self.FacingDir)
+	ao.Enabled = true
+	ao.Parent = root
+
+	self.BipedalAtt = att
+	self.DriveForce = vf
+	self.UprightAlign = ao
+	self.TotalBodyMass = ActiveRagdollRig.computeTotalBodyMass(char)
+	self.LastMassCheck = os.clock()
+	ActiveRagdollRig.configureHumanoidForBipedal(char)
+end
+
+function PlayerController:_refreshFootRayFilter(now: number)
+	local char = self.Character
+	if not char then
+		return
+	end
+	if (now - self.LastRayFilterSync) < 0.8 and #self.FootRayParams.FilterDescendantsInstances > 0 then
+		return
+	end
+	self.LastRayFilterSync = now
+
+	local exclude: { Instance } = { char }
+	for _, name in {
+		"Football",
+		"ClientIndicators",
+		"GoalkeeperNorth",
+		"GoalkeeperSouth",
+		"Goalkeeper",
+		"OpponentDummy",
+	} do
+		local obj = Workspace:FindFirstChild(name)
+		if obj then
+			table.insert(exclude, obj)
+		end
+	end
+	for _, otherPlayer in Players:GetPlayers() do
+		if otherPlayer ~= Players.LocalPlayer and otherPlayer.Character then
+			table.insert(exclude, otherPlayer.Character)
+		end
+	end
+	local practiceArena = Workspace:FindFirstChild("PracticeArena")
+	if practiceArena then
+		local pBall = practiceArena:FindFirstChild("PracticeFootball")
+		if pBall then
+			table.insert(exclude, pBall)
+		end
+		local pDef = practiceArena:FindFirstChild("PracticeDefender")
+		if pDef then
+			table.insert(exclude, pDef)
+		end
+	end
+	self.FootRayParams.FilterDescendantsInstances = exclude
+end
+
+-- Casts dual foot rays down to sample exact walkable floor elevation under both legs
+function PlayerController:_sampleDualFootGround(root: BasePart, baseFloorY: number): (boolean, number)
+	local bpCfg = Config.BipedalPhysics
+	local rayLen = bpCfg.FootRaycastLength or 5.6
+	local rayVec = Vector3.new(0, -rayLen, 0)
+
+	local flatRight = Vector3.new(-self.FacingDir.Z, 0, self.FacingDir.X)
+	if flatRight.Magnitude > 0.01 then
+		flatRight = flatRight.Unit
+	else
+		flatRight = Vector3.new(1, 0, 0)
+	end
+
+	local leftOrigin = root.Position - flatRight * 0.44 + Vector3.new(0, 0.25, 0)
+	local rightOrigin = root.Position + flatRight * 0.44 + Vector3.new(0, 0.25, 0)
+
+	local hitL = Workspace:Raycast(leftOrigin, rayVec, self.FootRayParams)
+	local hitR = Workspace:Raycast(rightOrigin, rayVec, self.FootRayParams)
+
+	local bestY: number? = nil
+	if hitL and hitL.Normal.Y >= 0.55 then
+		bestY = hitL.Position.Y
+	end
+	if hitR and hitR.Normal.Y >= 0.55 then
+		if bestY == nil or hitR.Position.Y > bestY then
+			bestY = hitR.Position.Y
+		end
+	end
+
+	-- Keep floor elevation strictly within valid walkable surface band (never climb walls)
+	if bestY ~= nil then
+		local clampedY = math.clamp(bestY, baseFloorY - 0.15, baseFloorY + 0.65)
+		return true, clampedY
+	end
+
+	-- Safety fallback if directly over a tiny turf seam while low to the floor
+	if (root.Position.Y - baseFloorY) <= (bpCfg.MaxLegSupportHeight or 4.35) then
+		return true, baseFloorY
+	end
+	return false, baseFloorY
+end
+
 function PlayerController:resetAbilityCooldowns()
 	self.PowerShotReadyAt = 0
 	self.StandingTackleReadyAt = 0
@@ -317,6 +478,10 @@ end
 
 function PlayerController:setCharacter(character: Model?)
 	self.Character = character
+	self.BipedalAtt = nil
+	self.DriveForce = nil
+	self.UprightAlign = nil
+
 	if not character then
 		self.Humanoid = nil
 		self.Root = nil
@@ -326,6 +491,7 @@ function PlayerController:setCharacter(character: Model?)
 
 	self.Humanoid = character:WaitForChild("Humanoid") :: Humanoid
 	self.Root = character:WaitForChild("HumanoidRootPart") :: BasePart
+	self:_ensureBipedalActuators()
 	self:resetAbilityCooldowns()
 	self:resetLocalState()
 end
@@ -333,21 +499,24 @@ end
 function PlayerController:resetLocalState(targetYaw: number?)
 	if self.Character then
 		RagdollUtil.setRagdoll(self.Character, false)
-	end
-	if self.Humanoid then
-		self.Humanoid.PlatformStand = false
-		self.Humanoid.AutoRotate = false
-		pcall(function()
-			self.Humanoid:ChangeState(Enum.HumanoidStateType.Running)
-		end)
+		ActiveRagdollRig.configureHumanoidForBipedal(self.Character)
+		ActiveRagdollRig.resetVelocities(self.Character)
 	end
 	if self.Root then
 		self.Root.Anchored = false
+		self.Root.CanCollide = true
 	end
 	self.CurrentVel = Vector3.zero
-	self.VerticalVel = 0
-	self.JumpHeightOffset = 0
-	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 9.8
+	self.PrevPhysVel = Vector3.zero
+	self.IsGrounded = true
+	self.JumpTakeoffGraceUntil = 0
+	self.LastAirVelY = 0
+	self.LandingCompression = 0
+	self.StridePhase = 0
+	self.SmoothedPitchRad = 0
+	self.SmoothedRollRad = 0
+	self.StandUpStartTime = 0
+	self.AirMaxSpeed = Config.Movement.JumpMaxHorizontalSpeed or 10.6
 	self.ActiveJumpAnim = nil
 	self.FreeAnimName = nil
 	self.FreeAnimEndTime = 0
@@ -357,6 +526,15 @@ function PlayerController:resetLocalState(targetYaw: number?)
 		self.FacingDir = ShotPhysics.flatUnit(self.Root.CFrame.LookVector)
 	else
 		self.FacingDir = Vector3.new(0, 0, -1)
+	end
+	self:_ensureBipedalActuators()
+	if self.DriveForce then
+		self.DriveForce.Force = Vector3.zero
+		self.DriveForce.Enabled = true
+	end
+	if self.UprightAlign then
+		self.UprightAlign.CFrame = CFrame.lookAt(Vector3.zero, self.FacingDir)
+		self.UprightAlign.Enabled = true
 	end
 	self.State = "Free"
 	self.ActiveSkill = nil
@@ -711,6 +889,15 @@ function PlayerController:triggerLaunch(impulseDir: Vector3, launchKind: string?
 	self.LaunchMinEndTime = now + minDuration
 	self.StateEndTime = now + duration
 
+	-- Release bipedal leg suspension & upright stabilizer immediately for full physical flight
+	if self.DriveForce then
+		self.DriveForce.Enabled = false
+		self.DriveForce.Force = Vector3.zero
+	end
+	if self.UprightAlign then
+		self.UprightAlign.Enabled = false
+	end
+
 	local dir = ShotPhysics.flatUnit(impulseDir)
 	local rightAxis = dir:Cross(Vector3.yAxis)
 	if rightAxis.Magnitude < 0.01 then
@@ -720,8 +907,7 @@ function PlayerController:triggerLaunch(impulseDir: Vector3, launchKind: string?
 	end
 
 	self.CurrentVel = Vector3.zero
-	self.VerticalVel = 0
-	self.JumpHeightOffset = 0
+	self.IsGrounded = false
 	self.Humanoid:Move(Vector3.zero, false)
 
 	local launchVel = dir * horizSpeed + Vector3.new(0, upSpeed, 0)
@@ -759,7 +945,9 @@ function PlayerController:_triggerStandingTackle(now: number)
 	self.StateEndTime = now + cfg.ActiveTime + cfg.RecoveryTime
 	self.ActionCooldownUntil = self.StateEndTime
 	self.StandingTackleReadyAt = now + (cfg.Cooldown or 2.5)
-	self.CurrentVel = tackleDir * cfg.LungeSpeed
+	local lungeVel = tackleDir * cfg.LungeSpeed
+	self.CurrentVel = lungeVel
+	ActiveRagdollRig.applyVelocityKick(self.Character, Vector3.new(lungeVel.X, self.Root.AssemblyLinearVelocity.Y, lungeVel.Z), 0.55)
 	self:_setAnim("StandingTackle", 0)
 	self:_emitFootVFX("GrassFlecks", 8)
 	self.Remotes.Action:FireServer("StandingTackle", { aimDir = tackleDir })
@@ -772,8 +960,7 @@ function PlayerController:_triggerSlideTackle(now: number)
 	if now < self.ActionCooldownUntil or now < self.SlideTackleReadyAt then
 		return
 	end
-	local onGround = (self.JumpHeightOffset <= 0.15) and (math.abs(self.VerticalVel) < 1.0)
-	if not onGround then
+	if not self.IsGrounded then
 		return
 	end
 	local cfg = Config.Actions.SlideTackle
@@ -794,14 +981,14 @@ function PlayerController:_triggerSlideTackle(now: number)
 	self.StateEndTime = now + cfg.SlideDuration
 	self.SlideTackleReadyAt = now + (cfg.Cooldown or 5.0)
 	self.LastSlideFleckTime = now
+	local slideLaunch = slideDir * cfg.SlideSpeed
+	self.CurrentVel = slideLaunch
+	ActiveRagdollRig.applyVelocityKick(self.Character, Vector3.new(slideLaunch.X, -2.5, slideLaunch.Z), 0.65)
 	self:_setAnim("SlideTackle", 0)
 	self:_emitFootVFX("GrassFlecks", 14)
 	self.Remotes.Action:FireServer("SlideTackle", { aimDir = slideDir })
 end
 
--- Executes directional Ball Roll (X) or Elastico (C) while in possession.
--- Plays exclusive full-body + footwork animation, grants 1.0s timed tackle immunity,
--- and enforces a crisp 0.5s cooldown after the skill finishes.
 function PlayerController:_trySkillMove(skillName: string, now: number, ball: BasePart?)
 	if not self.Root or not ball or self:_isInLobby() or self:_isPitchFrozen() then
 		return
@@ -809,8 +996,7 @@ function PlayerController:_trySkillMove(skillName: string, now: number, ball: Ba
 	if self.State ~= "Free" or now < self.ActionCooldownUntil or now < self.SkillReadyAt then
 		return
 	end
-	local onGround = (self.JumpHeightOffset <= 0.08) and (math.abs(self.VerticalVel) < 0.8)
-	if not onGround then
+	if not self.IsGrounded then
 		return
 	end
 
@@ -939,7 +1125,9 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		self.State = "Action"
 		self.StateEndTime = now + Config.Actions.BicycleKick.RecoveryTime
 		self.ActionCooldownUntil = self.StateEndTime
-		self.VerticalVel = math.max(self.VerticalVel, 14)
+		self.JumpTakeoffGraceUntil = now + 0.16
+		local curV = self.Root.AssemblyLinearVelocity
+		ActiveRagdollRig.applyVelocityKick(self.Character, Vector3.new(curV.X * 0.4, math.max(curV.Y, 17), curV.Z * 0.4), 0.75)
 		self:_setAnim("BicycleKick", 0)
 		self.CameraController:pulseShotLinger(0, true)
 		self.CameraController:triggerShake(0.30, 0.22)
@@ -959,8 +1147,9 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		self.State = "Action"
 		self.StateEndTime = now + Config.Actions.Volley.RecoveryTime
 		self.ActionCooldownUntil = self.StateEndTime
-		self.CurrentVel *= 0.45
-		self.VerticalVel = math.max(self.VerticalVel, 10)
+		self.JumpTakeoffGraceUntil = now + 0.14
+		local curV = self.Root.AssemblyLinearVelocity
+		ActiveRagdollRig.applyVelocityKick(self.Character, Vector3.new(curV.X * 0.5, math.max(curV.Y, 13), curV.Z * 0.5), 0.70)
 		self:_setAnim("Volley", 0)
 		self.CameraController:pulseShotLinger(0, false)
 		self.Remotes.Action:FireServer("Shoot", {
@@ -1059,7 +1248,10 @@ function PlayerController:_executeStrike(ball: BasePart, chargeAlpha: number, cu
 		if not self:_isPracticeMode() then
 			self.PowerShotReadyAt = now + (Config.Actions.PowerShot.ReuseCooldown or 20.0)
 		end
-		self.CurrentVel = flatAim * 11
+		-- Physical follow-through lunge on Power Shot
+		local lungeV = flatAim * 12
+		self.CurrentVel = lungeV
+		ActiveRagdollRig.applyVelocityKick(self.Character, Vector3.new(lungeV.X, self.Root.AssemblyLinearVelocity.Y + 2.5, lungeV.Z), 0.50)
 		self.CameraController:triggerShake(0.42, 0.28)
 		self:_setAnim("PowerShot", 0)
 		self:_emitFootVFX("GrassFlecks", 14)
@@ -1138,8 +1330,7 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	if not self.Root or now < self.ActionCooldownUntil or self:_isInLobby() or self:_isPitchFrozen() then
 		return
 	end
-	local onGround = (self.JumpHeightOffset <= 0.05) and (math.abs(self.VerticalVel) < 0.5)
-	if not onGround then
+	if not self.IsGrounded then
 		return
 	end
 
@@ -1184,45 +1375,53 @@ function PlayerController:_tryFlickUp(now: number, ball: BasePart?)
 	})
 end
 
+-- Physical jump takeoff: launches the entire active-ragdoll body upward under real gravity
 function PlayerController:_tryJump(now: number)
-	if not self.Root or self:_isPitchFrozen() or self:_isShowpieceOpen() then
+	if not self.Root or not self.Character or self:_isPitchFrozen() or self:_isShowpieceOpen() then
 		return
 	end
-	local onGround = (self.JumpHeightOffset <= 0.05) and (math.abs(self.VerticalVel) < 0.5)
 	local mCfg = Config.Movement
 	local jumpCd = mCfg.JumpCooldown or 0.42
-	if not onGround or (now - self.LastJumpTime) < jumpCd then
+	if not self.IsGrounded or (now - self.LastJumpTime) < jumpCd then
 		return
 	end
 
-	local preJumpVel = Vector3.new(self.CurrentVel.X, 0, self.CurrentVel.Z)
+	local rootVel = self.Root.AssemblyLinearVelocity
+	local preJumpVel = Vector3.new(rootVel.X, 0, rootVel.Z)
 	local preJumpSpeed = preJumpVel.Magnitude
 	local isMovingJump = preJumpSpeed > 2.8
 
 	self.LastJumpTime = now
+	self.JumpTakeoffGraceUntil = now + 0.16
+	self.IsGrounded = false
+	self.LandingCompression = 0
 	self.FreeAnimName = nil
 	self.FreeAnimEndTime = 0
 	self:_emitFootVFX("DustPuff", 6)
 
+	local launchVel: Vector3
 	if isMovingJump then
-		local carryFactor = mCfg.JumpHorizontalCarry or 0.56
-		local maxAirSpeed = mCfg.JumpMaxHorizontalSpeed or 9.8
+		local carryFactor = mCfg.JumpHorizontalCarry or 0.62
+		local maxAirSpeed = mCfg.JumpMaxHorizontalSpeed or 10.6
 		local launchHorizSpeed = math.min(preJumpSpeed * carryFactor, maxAirSpeed)
-		self.CurrentVel = preJumpVel.Unit * launchHorizSpeed
-		self.AirMaxSpeed = math.max(launchHorizSpeed, 4.8)
-		self.VerticalVel = mCfg.JumpVelocity or 19.0
+		local horiz = preJumpVel.Unit * launchHorizSpeed
+		self.AirMaxSpeed = math.max(launchHorizSpeed, 5.2)
+		launchVel = Vector3.new(horiz.X, mCfg.JumpVelocity or 23.5, horiz.Z)
 
 		self.LastJumpFoot = -self.LastJumpFoot
 		self.ActiveJumpAnim = "JumpRun"
 		self:_setAnim("JumpRun", self.LastJumpFoot)
 	else
-		self.CurrentVel = preJumpVel * 0.45
-		self.AirMaxSpeed = mCfg.JumpStandingMaxAirSpeed or 4.0
-		self.VerticalVel = mCfg.StandingJumpVelocity or 20.0
+		local horiz = preJumpVel * 0.45
+		self.AirMaxSpeed = mCfg.JumpStandingMaxAirSpeed or 4.2
+		launchVel = Vector3.new(horiz.X, mCfg.StandingJumpVelocity or 24.5, horiz.Z)
 
 		self.ActiveJumpAnim = "JumpStand"
 		self:_setAnim("JumpStand", 0)
 	end
+
+	self.CurrentVel = Vector3.new(launchVel.X, 0, launchVel.Z)
+	ActiveRagdollRig.applyVelocityKick(self.Character, launchVel, 0.78)
 end
 
 function PlayerController:_bindInputs()
@@ -1434,17 +1633,14 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 			local startSide = -skill.Side * 0.55
 			local peakSide = skill.Side * (cfg.BallLateralOffset or 2.55)
 			if u <= 0.16 then
-				-- Foot climbs onto ball at startSide
 				sideWeave = startSide
 				forwardDist = 2.05
 			elseif u <= 0.72 then
-				-- Sole sweeps ball across body into peakSide
 				local p = (u - 0.16) / 0.56
 				local pEase = p * p * (3 - 2 * p)
 				sideWeave = startSide + (peakSide - startSide) * pEase
 				forwardDist = (cfg.BallForwardOffset or 2.25) + math.sin(p * math.pi) * 0.30
 			else
-				-- Tucks smoothly ahead of exit stride
 				local p = (u - 0.72) / 0.28
 				sideWeave = peakSide + (skill.Side * 1.05 - peakSide) * p
 				forwardDist = (cfg.BallForwardOffset or 2.25) + 0.20 * p
@@ -1455,19 +1651,16 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 			local feintPeak = -skill.Side * (cfg.FeintBallOffset or 2.45)
 			local snapPeak = skill.Side * (cfg.SnapBallOffset or 2.75)
 			if u < feintFrac then
-				-- Phase 1: Outside-of-boot slaps ball outward toward -side
 				local p = u / feintFrac
 				local pEase = 1 - (1 - p) * (1 - p)
 				sideWeave = feintPeak * pEase
 				forwardDist = 2.05 + 0.38 * pEase
 			elseif u < 0.78 then
-				-- Phase 2: Inside-of-boot whips ball violently across body to +side
 				local p = (u - feintFrac) / math.max(0.78 - feintFrac, 0.05)
 				local whip = 1 - math.pow(1 - p, 3)
 				sideWeave = feintPeak + (snapPeak - feintPeak) * whip
 				forwardDist = (cfg.BallForwardOffset or 2.55) + 0.45 * whip
 			else
-				-- Phase 3: Ball glides ahead into sprint lane
 				local p = (u - 0.78) / 0.22
 				sideWeave = snapPeak + (skill.Side * 1.10 - snapPeak) * p
 				forwardDist = (cfg.BallForwardOffset or 2.55) + 0.45 - 0.25 * p
@@ -1557,33 +1750,193 @@ function PlayerController:_updatePossessedBall(dt: number, ball: BasePart, root:
 	end
 end
 
-function PlayerController:_stepVerticalMotion(dt: number, groundY: number): number
-	if self.JumpHeightOffset > 0 or self.VerticalVel ~= 0 then
-		local wasAirborne = self.JumpHeightOffset > 0.08
-		local jumpGrav = Config.Movement.JumpGravity or 58
-		self.JumpHeightOffset += self.VerticalVel * dt
-		self.VerticalVel -= jumpGrav * dt
+-- Soft physical boundary containment: only intervenes if actually outside the arena bounds
+function PlayerController:_enforceSoftArenaBounds(root: BasePart, inLobby: boolean, arenaCenterZ: number)
+	local pos = root.Position
+	local cx, cz = if inLobby
+		then clampRootXZToLobby(pos.X, pos.Z)
+		else clampRootXZToPitch(pos.X, pos.Z, arenaCenterZ)
+	local dx = cx - pos.X
+	local dz = cz - pos.Z
+	if (dx * dx + dz * dz) > 0.01 then
+		root.CFrame = CFrame.new(cx, pos.Y, cz) * root.CFrame.Rotation
+		local v = root.AssemblyLinearVelocity
+		local nx = if math.abs(dx) > 0.05 then 0 else v.X
+		local nz = if math.abs(dz) > 0.05 then 0 else v.Z
+		root.AssemblyLinearVelocity = Vector3.new(nx, v.Y, nz)
+	end
+end
 
-		if self.JumpHeightOffset <= 0 then
-			if wasAirborne then
-				self:_emitFootVFX("DustPuff", 5)
-			end
-			self.JumpHeightOffset = 0
-			self.VerticalVel = 0
+-- Core physical bipedal driver: applies dual-foot leg suspension spring force,
+-- physical horizontal locomotion force, and springy upright/lean/bob alignment.
+function PlayerController:_stepBipedalPhysics(
+	dt: number,
+	now: number,
+	root: BasePart,
+	baseFloorY: number,
+	desiredVelXZ: Vector3,
+	moveGain: number,
+	baseTargetHeight: number,
+	extraPitchRad: number,
+	extraRollRad: number,
+	supportScale: number,
+	inLobby: boolean,
+	arenaCenterZ: number
+)
+	self:_ensureBipedalActuators()
+	local vf = self.DriveForce
+	local ao = self.UprightAlign
+	if not vf or not ao then
+		return
+	end
 
-			if self.ActiveJumpAnim ~= nil then
-				self.ActiveJumpAnim = nil
-				local char = self.Character
-				if char then
-					local curAnim = char:GetAttribute("AnimState")
-					if curAnim == "JumpRun" or curAnim == "JumpStand" then
-						self:_setAnim("Idle", 0)
-					end
+	local bpCfg = Config.BipedalPhysics
+	if (now - self.LastMassCheck) >= 1.0 then
+		self.LastMassCheck = now
+		self.TotalBodyMass = ActiveRagdollRig.computeTotalBodyMass(self.Character)
+	end
+	local mass = self.TotalBodyMass
+
+	self:_refreshFootRayFilter(now)
+	local rootVel = root.AssemblyLinearVelocity
+	local flatVel = Vector3.new(rootVel.X, 0, rootVel.Z)
+	local flatSpeed = flatVel.Magnitude
+
+	-- Decay landing squash smoothly
+	if self.LandingCompression > 0.001 then
+		self.LandingCompression *= math.exp(-(bpCfg.LandingDecayRate or 6.5) * dt)
+		if self.LandingCompression < 0.004 then
+			self.LandingCompression = 0
+		end
+	end
+
+	-- Advance physical stride phase from actual ground velocity
+	if self.IsGrounded and flatSpeed > 0.8 and self.State == "Free" then
+		self.StridePhase += dt * (4.8 + flatSpeed * 0.42)
+	end
+
+	-- Sample dual-foot floor surface
+	local hasFloor, groundY = self:_sampleDualFootGround(root, baseFloorY)
+	self.LastGroundY = groundY
+	local heightAboveGround = root.Position.Y - groundY
+
+	local maxSupport = bpCfg.MaxLegSupportHeight or 4.35
+	local inTakeoffGrace = now < self.JumpTakeoffGraceUntil
+	local wasGrounded = self.IsGrounded
+
+	if inTakeoffGrace then
+		self.IsGrounded = false
+	elseif hasFloor and heightAboveGround <= maxSupport and rootVel.Y <= 9.0 then
+		self.IsGrounded = true
+	else
+		self.IsGrounded = false
+	end
+
+	-- Track downward air velocity so landings squash proportionally to fall speed
+	if not self.IsGrounded then
+		self.LastAirVelY = rootVel.Y
+	elseif not wasGrounded then
+		-- Just touched down!
+		local impact = math.clamp(-self.LastAirVelY, 0, 45)
+		if impact > 5.5 then
+			local maxSquash = bpCfg.LandingSquashMax or 0.58
+			self.LandingCompression = math.max(self.LandingCompression, math.clamp(impact / 28, 0.16, maxSquash))
+			self:_emitFootVFX("DustPuff", 5)
+		end
+		self.LastAirVelY = 0
+		if self.ActiveJumpAnim ~= nil then
+			self.ActiveJumpAnim = nil
+			local char = self.Character
+			if char then
+				local curAnim = char:GetAttribute("AnimState")
+				if curAnim == "JumpRun" or curAnim == "JumpStand" then
+					self:_setAnim("Idle", 0)
 				end
 			end
 		end
 	end
-	return groundY + self.JumpHeightOffset
+
+	-- 1. VERTICAL LEG SUSPENSION SPRING (holds player standing on two feet with stride bounce!)
+	local forceY = 0
+	local grav = Workspace.Gravity
+	if self.IsGrounded then
+		local speedNorm = math.clamp(flatSpeed / math.max(Config.Movement.SprintSpeed or 17.2, 1), 0, 1)
+		local bobAmp = (bpCfg.StrideBobAmplitude or 0.16) * speedNorm * (if self.State == "Free" then 1 else 0)
+		local strideBounce = (math.abs(math.sin(self.StridePhase)) - 0.45) * bobAmp
+		local targetY = groundY + baseTargetHeight + strideBounce - self.LandingCompression
+
+		local heightErr = targetY - root.Position.Y
+		local stiff = (bpCfg.SuspensionStiffness or 195) * supportScale
+		local damp = (bpCfg.SuspensionDamping or 21) * (0.65 + 0.35 * supportScale)
+		local springAccelY = stiff * heightErr - damp * rootVel.Y
+		local clampedAccelY = math.clamp(springAccelY, -52, 145)
+		forceY = mass * (grav + clampedAccelY)
+
+		-- Hard floor safety floor so the pelvis can never tunnel below the ground during high-speed impacts
+		local minSafeY = groundY + 1.15
+		if root.Position.Y < minSafeY then
+			root.CFrame = CFrame.new(root.Position.X, minSafeY, root.Position.Z) * root.CFrame.Rotation
+			if rootVel.Y < 0 then
+				root.AssemblyLinearVelocity = Vector3.new(rootVel.X, 0, rootVel.Z)
+			end
+		end
+	else
+		-- Airborne: apply clean athletic gravity (real gravity partially relieved to Config.Movement.JumpGravity)
+		local airGrav = Config.Movement.JumpGravity or 82
+		forceY = mass * (grav - airGrav)
+	end
+
+	-- 2. HORIZONTAL PHYSICAL LOCOMOTION FORCE
+	local effGain = if self.IsGrounded then moveGain else (bpCfg.AirForceGain or 3.6)
+	local velErrX = desiredVelXZ.X - rootVel.X
+	local velErrZ = desiredVelXZ.Z - rootVel.Z
+	local maxAcc = bpCfg.MaxHorizontalAccel or 95
+	local accelVec = Vector3.new(velErrX * effGain, 0, velErrZ * effGain)
+	if accelVec.Magnitude > maxAcc then
+		accelVec = accelVec.Unit * maxAcc
+	end
+	local forceX = mass * accelVec.X
+	local forceZ = mass * accelVec.Z
+
+	vf.Enabled = true
+	vf.Force = Vector3.new(forceX, forceY, forceZ)
+
+	-- 3. LOOSE SPRINGY UPRIGHT & LEAN ALIGNMENT (feels every step, cut, brake & landing!)
+	local rawAccel = (flatVel - self.PrevPhysVel) / math.max(dt, 1 / 240)
+	self.PrevPhysVel = flatVel
+
+	local fwd = ShotPhysics.flatUnit(self.FacingDir)
+	local right = Vector3.new(-fwd.Z, 0, fwd.X)
+	local fwdSpeed = flatVel:Dot(fwd)
+	local fwdAccel = math.clamp(rawAccel:Dot(fwd), -45, 45)
+	local latAccel = math.clamp(rawAccel:Dot(right), -45, 45)
+
+	local maxLean = math.rad(bpCfg.ForwardLeanMaxDeg or 12.5)
+	local maxBank = math.rad(bpCfg.TurnBankMaxDeg or 10.0)
+	local speedNorm = math.clamp(fwdSpeed / math.max(Config.Movement.SprintSpeed or 17.2, 1), -0.5, 1.2)
+
+	-- Negative pitch tilts nose forward in Roblox CFrame.lookAt coordinates
+	local targetPitch = -math.clamp(speedNorm * math.rad(7.5) + (fwdAccel / 45) * math.rad(6.0), -maxLean, maxLean)
+		- self.LandingCompression * math.rad(16)
+		+ extraPitchRad
+
+	local strideRock = if (self.IsGrounded and self.State == "Free" and flatSpeed > 1.2)
+		then math.sin(self.StridePhase) * math.rad(bpCfg.StrideRollDeg or 4.2) * math.min(1, flatSpeed / 12)
+		else 0
+	local targetRoll = math.clamp(-(latAccel / 45) * maxBank, -maxBank, maxBank) + strideRock + extraRollRad
+
+	local tiltAlpha = 1 - math.exp(-12 * dt)
+	self.SmoothedPitchRad += (targetPitch - self.SmoothedPitchRad) * tiltAlpha
+	self.SmoothedRollRad += (targetRoll - self.SmoothedRollRad) * tiltAlpha
+
+	local yawCF = CFrame.lookAt(Vector3.zero, fwd)
+	ao.CFrame = yawCF * CFrame.Angles(self.SmoothedPitchRad, 0, self.SmoothedRollRad)
+	ao.Responsiveness = (bpCfg.UprightResponsiveness or 17) * (0.55 + 0.45 * supportScale)
+	ao.MaxTorque = mass * (bpCfg.UprightTorquePerMass or 460) * supportScale
+	ao.Enabled = true
+
+	-- 4. Soft arena boundary safety check
+	self:_enforceSoftArenaBounds(root, inLobby, arenaCenterZ)
 end
 
 function PlayerController:update(dt: number)
@@ -1599,8 +1952,10 @@ function PlayerController:update(dt: number)
 	local inLobby = self:_isInLobby()
 	local pitchFrozen = self:_isPitchFrozen()
 	local matchPhase = (workspace:GetAttribute("MatchPhase") :: string?) or ""
-	local baseGroundY = if inLobby then ((Config.Lobby.Center.Y or 120) + STANDING_GROUND_Y) else STANDING_GROUND_Y
+	local baseFloorY = if inLobby then (Config.Lobby.Center.Y or 120) else 0
 	local arenaCenterZ = if isPractice then PRACTICE_ARENA_Z else 0
+	local bpCfg = Config.BipedalPhysics
+	local now = os.clock()
 
 	if inLobby or matchPhase == "Halftime" or matchPhase == "Fulltime" or matchPhase == "Waiting" then
 		self:resetAbilityCooldowns()
@@ -1620,20 +1975,20 @@ function PlayerController:update(dt: number)
 
 	if pitchFrozen then
 		self.CurrentVel = Vector3.zero
-		self.VerticalVel = 0
-		self.JumpHeightOffset = 0
-		if inLobby and self:_isLockerOpen() and root.Position.Y > (baseGroundY + 0.05) then
-			local groundedPos = Vector3.new(root.Position.X, baseGroundY, root.Position.Z)
-			root.CFrame = CFrame.lookAt(groundedPos, groundedPos + self.FacingDir)
-			if self.ActiveJumpAnim ~= nil then
-				self.ActiveJumpAnim = nil
-				local curAnim = char:GetAttribute("AnimState")
-				if curAnim == "JumpRun" or curAnim == "JumpStand" then
-					self:_setAnim("Idle", 0)
-				end
-			end
-		end
-		root.AssemblyLinearVelocity = Vector3.zero
+		self:_stepBipedalPhysics(
+			dt,
+			now,
+			root,
+			baseFloorY,
+			Vector3.zero,
+			16.0,
+			bpCfg.StandHeight or STANDING_GROUND_Y,
+			0,
+			0,
+			1.0,
+			inLobby,
+			arenaCenterZ
+		)
 		char:SetAttribute("MoveSpeed", 0)
 		char:SetAttribute("IsSprinting", false)
 		char:SetAttribute("ChargeAlpha", 0)
@@ -1642,20 +1997,21 @@ function PlayerController:update(dt: number)
 		return
 	end
 
-	local isCharRagdolled = (char:GetAttribute("IsRagdolled") == true)
-	if self.State ~= "Launched" and not isCharRagdolled then
-		if hum.PlatformStand then
-			hum.PlatformStand = false
-		end
-		if hum.AutoRotate then
-			hum.AutoRotate = false
+	-- Keep Humanoid in Physics/PlatformStand mode so default rigid hover never fights bipedal springs
+	if self.State ~= "Launched" and char:GetAttribute("ActiveRagdollEnabled") == true then
+		if not hum.PlatformStand then
+			ActiveRagdollRig.configureHumanoidForBipedal(char)
 		end
 	end
 
-	local now = os.clock()
 	local ball = self:_getActiveBall()
 	local hasBall = self:_hasPossession(ball)
 	local moveDir = if (self.State == "Launched" or self.State == "StandUp") then Vector3.zero else self:_getMoveInput()
+	local isCharRagdolled = (char:GetAttribute("IsRagdolled") == true)
+
+	-- Sync CurrentVel from actual physical root velocity so shooting/dribbling/skills use real momentum
+	local liveRootVel = root.AssemblyLinearVelocity
+	self.CurrentVel = Vector3.new(liveRootVel.X, 0, liveRootVel.Z)
 
 	if
 		not inLobby
@@ -1740,76 +2096,79 @@ function PlayerController:update(dt: number)
 		moveDir = self:_getBallHomingMoveDir(ball)
 	end
 
-	local function clampXZ(x: number, z: number): (number, number)
-		if inLobby then
-			return clampRootXZToLobby(x, z)
-		end
-		return clampRootXZToPitch(x, z, arenaCenterZ)
-	end
+	local isSprinting = false
+	local wantsSprint = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+		or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+	local isExhausted = now < self.ExhaustedUntil
 
-	if self.State == "Action" then
+	if self.State == "Launched" then
+		if self.DriveForce and self.DriveForce.Enabled then
+			self.DriveForce.Enabled = false
+			self.DriveForce.Force = Vector3.zero
+		end
+		if self.UprightAlign and self.UprightAlign.Enabled then
+			self.UprightAlign.Enabled = false
+		end
+		if not hum.PlatformStand then
+			hum.PlatformStand = true
+		end
+		hum:Move(Vector3.zero, false)
+
+		local pastMinLock = now >= self.LaunchMinEndTime
+		local settledOnTurf = pastMinLock
+			and (root.Position.Y <= (baseFloorY + 4.3))
+			and (root.AssemblyLinearVelocity.Magnitude < 3.8)
+		local fellOut = root.Position.Y < (baseFloorY - 8)
+
+		if settledOnTurf or now >= self.StateEndTime or fellOut then
+			local recoverX = math.clamp(root.Position.X, -(Config.Pitch.Width / 2) + 3, (Config.Pitch.Width / 2) - 3)
+			local recoverZ = arenaCenterZ + math.clamp(root.Position.Z - arenaCenterZ, -(Config.Pitch.Length / 2) + 3, (Config.Pitch.Length / 2) - 3)
+			RagdollUtil.setRagdoll(char, false)
+			-- Gently clear turf if buried, then let bipedal suspension & muscles physically lift the body upright!
+			local startY = math.max(root.Position.Y, baseFloorY + 2.05)
+			if fellOut then
+				startY = baseFloorY + 2.4
+			end
+			root.CFrame = CFrame.new(recoverX, startY, recoverZ) * root.CFrame.Rotation
+			ActiveRagdollRig.resetVelocities(char)
+			self.State = "StandUp"
+			self.StandUpStartTime = now
+			self.StandUpDuration = self.LaunchStandUpDuration
+			self.StateEndTime = now + self.LaunchStandUpDuration
+			self:_setAnim("StandUp", 0)
+			self:_emitFootVFX("DustPuff", 10)
+		end
+	elseif self.State == "StandUp" then
+		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
+		local u = math.clamp((now - self.StandUpStartTime) / math.max(self.StandUpDuration, 0.1), 0, 1)
+		local ramp = 0.22 + 0.78 * (u * u * (3 - 2 * u))
+		local standH = bpCfg.StandHeight or STANDING_GROUND_Y
+		local curTargetH = 2.15 + (standH - 2.15) * ramp
+		self:_stepBipedalPhysics(dt, now, root, baseFloorY, Vector3.zero, 9.0, curTargetH, 0, 0, ramp, inLobby, arenaCenterZ)
 		if now >= self.StateEndTime then
 			self.State = "Free"
+			self.ActionCooldownUntil = now + 0.12
 			self:_setAnim("Idle", 0)
-		end
-	elseif self.State == "Skill" then
-		local skill = self.ActiveSkill
-		if not skill or not hasBall or now >= self.StateEndTime then
-			self.ActiveSkill = nil
-			self.State = "Free"
-			self:_setAnim("Idle", 0)
-		else
-			local u = math.clamp((now - skill.StartTime) / math.max(skill.Duration, 0.05), 0, 1)
-			local skillVel: Vector3
-			local desiredFace = skill.ForwardDir
-
-			if skill.Name == "BallRoll" then
-				local cfg = Config.Actions.Skills.BallRoll
-				local latBell = math.sin(u * math.pi)
-				local latSpd = (cfg.LateralSpeed or 20.0) * (0.35 + 0.85 * latBell)
-				local fwdSpd = cfg.ForwardSpeed or 10.5
-				skillVel = skill.RightDir * (skill.Side * latSpd) + skill.ForwardDir * fwdSpd
-				desiredFace = ShotPhysics.flatUnit(skill.ForwardDir + skill.RightDir * (skill.Side * 0.22 * latBell))
-			else
-				local cfg = Config.Actions.Skills.Elastico
-				local feintFrac = cfg.FeintFraction or 0.40
-				if u < feintFrac then
-					local p = u / feintFrac
-					local feintLat = (cfg.FeintLateralSpeed or 11.5) * math.sin(p * math.pi)
-					skillVel = skill.RightDir * (-skill.Side * feintLat) + skill.ForwardDir * 9.5
-					desiredFace = ShotPhysics.flatUnit(skill.ForwardDir - skill.RightDir * (skill.Side * 0.28 * p))
-				else
-					if not skill.SnapEmitted then
-						skill.SnapEmitted = true
-						self:_emitFootVFX("GrassFlecks", 12)
-					end
-					local p = (u - feintFrac) / math.max(1 - feintFrac, 0.05)
-					local burstEnv = 0.45 + 0.75 * math.sin(p * math.pi)
-					local burstLat = (cfg.BurstLateralSpeed or 26.5) * burstEnv
-					local burstFwd = (cfg.BurstForwardSpeed or 18.0) * (0.70 + 0.30 * p)
-					skillVel = skill.RightDir * (skill.Side * burstLat) + skill.ForwardDir * burstFwd
-					desiredFace = ShotPhysics.flatUnit(skill.ForwardDir + skill.RightDir * (skill.Side * 0.42))
-				end
-			end
-
-			self.CurrentVel = skillVel
-			self.FacingDir = rotateYawToward(self.FacingDir, desiredFace, 24, dt)
-			local nextY = self:_stepVerticalMotion(dt, baseGroundY)
-			local nx, nz = clampXZ(root.Position.X + skillVel.X * dt, root.Position.Z + skillVel.Z * dt)
-			local finalPos = Vector3.new(nx, nextY, nz)
-			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
-			root.AssemblyLinearVelocity = Vector3.new(skillVel.X, self.VerticalVel, skillVel.Z)
 		end
 	elseif self.State == "Slide" then
+		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
 		local remain = math.max(0, self.StateEndTime - now)
-		local ratio = math.clamp(remain / Config.Actions.SlideTackle.SlideDuration, 0.25, 1)
-		local slideVel = self.SlideDir * (Config.Actions.SlideTackle.SlideSpeed * ratio)
-		self.CurrentVel = slideVel
-		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
-		local nx, nz = clampXZ(root.Position.X + slideVel.X * dt, root.Position.Z + slideVel.Z * dt)
-		local finalPos = Vector3.new(nx, nextY, nz)
-		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
-		root.AssemblyLinearVelocity = Vector3.new(slideVel.X, self.VerticalVel, slideVel.Z)
+		local ratio = math.clamp(remain / Config.Actions.SlideTackle.SlideDuration, 0.30, 1)
+		local slideTargetVel = self.SlideDir * (Config.Actions.SlideTackle.SlideSpeed * ratio)
+		self:_stepBipedalPhysics(
+			dt,
+			now,
+			root,
+			baseFloorY,
+			slideTargetVel,
+			10.5,
+			bpCfg.SlideHeight or 1.95,
+			math.rad(28), -- Lean back physically into the turf slide
+			math.rad(-10),
+			0.85,
+			inLobby,
+			arenaCenterZ
+		)
 
 		if (now - self.LastSlideFleckTime) >= 0.08 then
 			self.LastSlideFleckTime = now
@@ -1823,64 +2182,112 @@ function PlayerController:update(dt: number)
 			self:_emitFootVFX("DustPuff", 8)
 		end
 	elseif self.State == "SlideFall" then
-		self.CurrentVel *= math.exp(-6 * dt)
-		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
-		local nx, nz = clampXZ(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
-		local finalPos = Vector3.new(nx, nextY, nz)
-		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
-		root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
+		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
+		self:_stepBipedalPhysics(
+			dt,
+			now,
+			root,
+			baseFloorY,
+			Vector3.zero,
+			5.2,
+			2.10,
+			math.rad(16),
+			0,
+			0.65,
+			inLobby,
+			arenaCenterZ
+		)
 		if now >= self.StateEndTime then
 			self.State = "StandUp"
+			self.StandUpStartTime = now
+			self.StandUpDuration = Config.Actions.SlideTackle.StandUpDuration
 			self.StateEndTime = now + Config.Actions.SlideTackle.StandUpDuration
 			self:_setAnim("StandUp", 0)
 		end
-	elseif self.State == "Launched" then
-		if not hum.PlatformStand then
-			hum.PlatformStand = true
-		end
-		hum:Move(Vector3.zero, false)
+	elseif self.State == "Skill" then
+		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.4) * dt)
+		local skill = self.ActiveSkill
+		if not skill or not hasBall or now >= self.StateEndTime then
+			self.ActiveSkill = nil
+			self.State = "Free"
+			self:_setAnim("Idle", 0)
+		else
+			local u = math.clamp((now - skill.StartTime) / math.max(skill.Duration, 0.05), 0, 1)
+			local skillVel: Vector3
+			local desiredFace = skill.ForwardDir
+			local extraRoll = 0
 
-		local pastMinLock = now >= self.LaunchMinEndTime
-		local settledOnTurf = pastMinLock
-			and (root.Position.Y <= 4.2)
-			and (root.AssemblyLinearVelocity.Magnitude < 3.5)
-		local fellOut = root.Position.Y < -8
+			if skill.Name == "BallRoll" then
+				local cfg = Config.Actions.Skills.BallRoll
+				local latBell = math.sin(u * math.pi)
+				local latSpd = (cfg.LateralSpeed or 20.0) * (0.35 + 0.85 * latBell)
+				local fwdSpd = cfg.ForwardSpeed or 10.5
+				skillVel = skill.RightDir * (skill.Side * latSpd) + skill.ForwardDir * fwdSpd
+				desiredFace = ShotPhysics.flatUnit(skill.ForwardDir + skill.RightDir * (skill.Side * 0.22 * latBell))
+				extraRoll = -skill.Side * math.rad(11) * latBell
+			else
+				local cfg = Config.Actions.Skills.Elastico
+				local feintFrac = cfg.FeintFraction or 0.40
+				if u < feintFrac then
+					local p = u / feintFrac
+					local feintLat = (cfg.FeintLateralSpeed or 11.5) * math.sin(p * math.pi)
+					skillVel = skill.RightDir * (-skill.Side * feintLat) + skill.ForwardDir * 9.5
+					desiredFace = ShotPhysics.flatUnit(skill.ForwardDir - skill.RightDir * (skill.Side * 0.28 * p))
+					extraRoll = skill.Side * math.rad(14) * math.sin(p * math.pi)
+				else
+					if not skill.SnapEmitted then
+						skill.SnapEmitted = true
+						self:_emitFootVFX("GrassFlecks", 12)
+					end
+					local p = (u - feintFrac) / math.max(1 - feintFrac, 0.05)
+					local burstEnv = 0.45 + 0.75 * math.sin(p * math.pi)
+					local burstLat = (cfg.BurstLateralSpeed or 26.5) * burstEnv
+					local burstFwd = (cfg.BurstForwardSpeed or 18.0) * (0.70 + 0.30 * p)
+					skillVel = skill.RightDir * (skill.Side * burstLat) + skill.ForwardDir * burstFwd
+					desiredFace = ShotPhysics.flatUnit(skill.ForwardDir + skill.RightDir * (skill.Side * 0.42))
+					extraRoll = -skill.Side * math.rad(16) * math.sin(p * math.pi)
+				end
+			end
 
-		if settledOnTurf or now >= self.StateEndTime or fellOut then
-			local recoverX = math.clamp(root.Position.X, -(Config.Pitch.Width / 2) + 3, (Config.Pitch.Width / 2) - 3)
-			local recoverZ = arenaCenterZ + math.clamp(root.Position.Z - arenaCenterZ, -(Config.Pitch.Length / 2) + 3, (Config.Pitch.Length / 2) - 3)
-			local recoverPos = Vector3.new(recoverX, STANDING_GROUND_Y, recoverZ)
-			RagdollUtil.setRagdoll(char, false)
-			self.VerticalVel = 0
-			self.JumpHeightOffset = 0
-			self.CurrentVel = Vector3.zero
-			root.CFrame = CFrame.lookAt(recoverPos, recoverPos + self.FacingDir)
-			self.State = "StandUp"
-			self.StateEndTime = now + self.LaunchStandUpDuration
-			self:_setAnim("StandUp", 0)
-			self:_emitFootVFX("DustPuff", 10)
+			self.FacingDir = rotateYawToward(self.FacingDir, desiredFace, 24, dt)
+			self:_stepBipedalPhysics(
+				dt,
+				now,
+				root,
+				baseFloorY,
+				skillVel,
+				bpCfg.SkillForceGain or 16.5,
+				(bpCfg.StandHeight or STANDING_GROUND_Y) - 0.10,
+				math.rad(-6),
+				extraRoll,
+				1.05,
+				inLobby,
+				arenaCenterZ
+			)
 		end
-	elseif self.State == "StandUp" then
-		self.CurrentVel = Vector3.zero
-		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
-		local nx, nz = clampXZ(root.Position.X, root.Position.Z)
-		local finalPos = Vector3.new(nx, nextY, nz)
-		root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
-		root.AssemblyLinearVelocity = Vector3.new(0, self.VerticalVel, 0)
+	elseif self.State == "Action" then
+		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
+		self:_stepBipedalPhysics(
+			dt,
+			now,
+			root,
+			baseFloorY,
+			self.CurrentVel * 0.65,
+			6.5,
+			bpCfg.StandHeight or STANDING_GROUND_Y,
+			0,
+			0,
+			1.0,
+			inLobby,
+			arenaCenterZ
+		)
 		if now >= self.StateEndTime then
 			self.State = "Free"
-			self.ActionCooldownUntil = now + 0.12
 			self:_setAnim("Idle", 0)
 		end
-	end
-
-	local isAirborne = (self.JumpHeightOffset > 0.05) or (self.VerticalVel > 0.5)
-	local isSprinting = false
-	local wantsSprint = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
-		or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
-	local isExhausted = now < self.ExhaustedUntil
-
-	if self.State == "Free" then
+	else
+		-- Free grounded / airborne bipedal physics locomotion
+		local isAirborne = not self.IsGrounded
 		if wantsSprint and not isExhausted and not isAirborne and moveDir.Magnitude > 0.1 and self.Stamina > 1 then
 			isSprinting = true
 			self.Stamina = math.max(0, self.Stamina - Config.Movement.StaminaDrainPerSec * dt)
@@ -1892,22 +2299,14 @@ function PlayerController:update(dt: number)
 			self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + Config.Movement.StaminaRegenPerSec * dt)
 		end
 
+		local desiredVelXZ = Vector3.zero
+		local gain = bpCfg.MoveForceGain or 11.5
+
 		if isAirborne then
-			local airAccel = Config.Movement.JumpAirControlAccel or 11
 			if moveDir.Magnitude > 0.1 then
-				local targetAirVel = moveDir * self.AirMaxSpeed
-				local diff = targetAirVel - self.CurrentVel
-				local maxStep = airAccel * dt
-				if diff.Magnitude <= maxStep then
-					self.CurrentVel = targetAirVel
-				else
-					self.CurrentVel += diff.Unit * maxStep
-				end
+				desiredVelXZ = moveDir * self.AirMaxSpeed
 			else
-				self.CurrentVel *= math.exp(-1.1 * dt)
-			end
-			if self.CurrentVel.Magnitude > self.AirMaxSpeed then
-				self.CurrentVel = self.CurrentVel.Unit * self.AirMaxSpeed
+				desiredVelXZ = self.CurrentVel
 			end
 		else
 			local targetSpeed = if isSprinting then Config.Movement.SprintSpeed else Config.Movement.WalkSpeed
@@ -1918,76 +2317,56 @@ function PlayerController:update(dt: number)
 				targetSpeed *= 0.76
 			end
 
-			local targetVel = moveDir * targetSpeed
-			local rate = Config.Movement.Deceleration
+			desiredVelXZ = moveDir * targetSpeed
 
+			-- Sharp cut grip + turf flecks
 			if moveDir.Magnitude > 0.1 then
 				local curSpeed = self.CurrentVel.Magnitude
-				local turnDot = if curSpeed > 1.0 then self.CurrentVel.Unit:Dot(moveDir) else 1.0
-
-				if curSpeed > 1.0 and turnDot < 0.55 then
-					local cutSeverity = (0.55 - turnDot) / 1.55
-					self.CurrentVel *= math.exp(-(7.5 + cutSeverity * 10.5) * dt)
-					if cutSeverity > 0.65 and curSpeed > 10.5 and (now - self.LastCutFleckTime) >= 0.14 then
+				local turnDot = if curSpeed > 1.2 then self.CurrentVel.Unit:Dot(moveDir) else 1.0
+				if curSpeed > 1.2 and turnDot < 0.45 then
+					local cutSeverity = (0.45 - turnDot) / 1.45
+					gain *= (1.0 + cutSeverity * 0.45)
+					if cutSeverity > 0.60 and curSpeed > 10.0 and (now - self.LastCutFleckTime) >= 0.16 then
 						self.LastCutFleckTime = now
 						self:_emitFootVFX("GrassFlecks", 3)
 					end
 				end
-
-				rate = Config.Movement.Acceleration * (if turnDot < 0.25 then 1.45 else 1.0)
-			end
-
-			local diff = targetVel - self.CurrentVel
-			local maxStep = rate * dt
-			if diff.Magnitude <= maxStep then
-				self.CurrentVel = targetVel
 			else
-				self.CurrentVel += diff.Unit * maxStep
+				-- Crisp braking stop
+				gain *= 1.12
 			end
 		end
 
-		local desiredFace = self.FacingDir
 		local turnRate = if isAirborne then (Config.Movement.TurnResponsiveness * 0.42) else Config.Movement.TurnResponsiveness
-		if self.CurrentVel.Magnitude > 0.3 then
+		if self.CurrentVel.Magnitude > 0.6 or moveDir.Magnitude > 0.1 then
 			local faceGoal = if self.IsChargingShot
 				then self.CameraController:getPlanarForward()
 				elseif moveDir.Magnitude > 0.1 then moveDir
 				else self.CurrentVel.Unit
-			desiredFace = rotateYawToward(self.FacingDir, faceGoal, turnRate, dt)
-			self.FacingDir = desiredFace
+			self.FacingDir = rotateYawToward(self.FacingDir, faceGoal, turnRate, dt)
 		elseif self.IsChargingShot or hasBall then
-			desiredFace = rotateYawToward(self.FacingDir, self.CameraController:getPlanarForward(), if isAirborne then 7 else 13, dt)
-			self.FacingDir = desiredFace
+			self.FacingDir = rotateYawToward(self.FacingDir, self.CameraController:getPlanarForward(), if isAirborne then 7 else 13, dt)
 		end
 
-		local nextY = self:_stepVerticalMotion(dt, baseGroundY)
-		local nx, nz = clampXZ(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
-		local finalPos = Vector3.new(nx, nextY, nz)
-		root.CFrame = CFrame.lookAt(finalPos, finalPos + desiredFace)
-		root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
-	else
-		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
-		if self.State == "Action" then
-			self.CurrentVel *= math.exp(-6 * dt)
-			local nextY = self:_stepVerticalMotion(dt, baseGroundY)
-			local nx, nz = clampXZ(root.Position.X + self.CurrentVel.X * dt, root.Position.Z + self.CurrentVel.Z * dt)
-			local finalPos = Vector3.new(nx, nextY, nz)
-			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
-			root.AssemblyLinearVelocity = Vector3.new(self.CurrentVel.X, self.VerticalVel, self.CurrentVel.Z)
-		elseif
-			self.State ~= "Launched"
-			and self.State ~= "Slide"
-			and self.State ~= "SlideFall"
-			and self.State ~= "StandUp"
-			and self.State ~= "Skill"
-		then
-			local nextY = self:_stepVerticalMotion(dt, baseGroundY)
-			local nx, nz = clampXZ(root.Position.X, root.Position.Z)
-			local finalPos = Vector3.new(nx, nextY, nz)
-			root.CFrame = CFrame.lookAt(finalPos, finalPos + self.FacingDir)
-			root.AssemblyLinearVelocity = Vector3.new(0, self.VerticalVel, 0)
-		end
+		self:_stepBipedalPhysics(
+			dt,
+			now,
+			root,
+			baseFloorY,
+			desiredVelXZ,
+			gain,
+			bpCfg.StandHeight or STANDING_GROUND_Y,
+			0,
+			0,
+			1.0,
+			inLobby,
+			arenaCenterZ
+		)
 	end
+
+	-- Refresh live horizontal velocity after stepping physics
+	local postVel = root.AssemblyLinearVelocity
+	self.CurrentVel = Vector3.new(postVel.X, 0, postVel.Z)
 
 	if hasBall and ball and not inLobby then
 		self:_updatePossessedBall(dt, ball, root)

@@ -1,18 +1,14 @@
 --!strict
--- Section 2: Active-Ragdoll Physics Rig & Loose-Limb Muscle Driver (Shared):
+-- Section 2 & 3: Active-Ragdoll Physics Rig & Loose-Limb Muscle Driver (Shared):
 -- Replaces rigid Motor6D limb welds on player characters with physical
 -- BallSocketConstraints + two-attachment AlignOrientation muscle motors across
 -- all 14 articulated joints (Waist, Neck, Shoulders, Elbows, Wrists, Hips,
 -- Knees, Ankles), keeping RootJoint as the pelvis link to HumanoidRootPart.
--- - Upper body, head, and arms stay genuinely loose and floppy, reacting with
---   real inertia to every step, cut, jump, landing, and kick.
--- - Legs have springy-responsive bipedal muscle torque so running, kicking,
---   Ball Roll (X), and Elastico (C) footwork read clearly while staying physical.
--- - Seamless transition into full limp knockdown ragdoll (MuscleScale = 0) and
---   smooth 0.55s muscle ramp-up on stand-up recovery so the character physically
---   pulls itself back onto its feet.
-
-local Workspace = game:GetService("Workspace")
+-- - Provides exact total physical assembly mass calculation (summing all unique
+--   AssemblyRootParts across the articulated limbs) so bipedal leg suspension
+--   springs support the full ragdoll weight accurately without sagging.
+-- - Suppresses Roblox's stiff default Humanoid hover controller so the player
+--   stands genuinely on two feet via raycasted suspension springs & real gravity.
 
 local ActiveRagdollRig = {}
 
@@ -205,10 +201,21 @@ local EXTRA_NOCOLLIDE_PAIRS = {
 	{ "HumanoidRootPart", "RightUpperArm" },
 }
 
+local BIPEDAL_SUPPRESSED_STATES = {
+	Enum.HumanoidStateType.GettingUp,
+	Enum.HumanoidStateType.Running,
+	Enum.HumanoidStateType.RunningNoPhysics,
+	Enum.HumanoidStateType.Jumping,
+	Enum.HumanoidStateType.Climbing,
+	Enum.HumanoidStateType.Freefall,
+	Enum.HumanoidStateType.Landed,
+}
+
 local ZERO_CF = CFrame.new()
 local RECOVER_RAMP_DURATION = 0.55
 
-local ROOT_ACTIVE_PHYS = PhysicalProperties.new(1.85, 0.30, 0.05, 1.0, 1.0)
+-- Low friction so low slides glide smoothly over turf without catching
+local ROOT_ACTIVE_PHYS = PhysicalProperties.new(1.85, 0.10, 0.05, 0.8, 0.8)
 
 type RigMuscleEntry = {
 	Name: string,
@@ -241,6 +248,69 @@ local function makeLimbPhys(density: number): PhysicalProperties
 	return PhysicalProperties.new(density, 0.35, 0.08, 0.85, 0.85)
 end
 
+-- Suppresses Roblox's stiff default Humanoid hover controller so bipedal
+-- raycasted suspension springs & real gravity drive the entire body smoothly.
+function ActiveRagdollRig.configureHumanoidForBipedal(rig: Model?)
+	if not rig or not rig.Parent then
+		return
+	end
+	local hum = rig:FindFirstChildOfClass("Humanoid")
+	if not hum then
+		return
+	end
+	hum.AutoRotate = false
+	hum.PlatformStand = true
+	for _, st in BIPEDAL_SUPPRESSED_STATES do
+		pcall(function()
+			hum:SetStateEnabled(st, false)
+		end)
+	end
+	pcall(function()
+		hum:SetStateEnabled(Enum.HumanoidStateType.Physics, true)
+		if hum:GetState() ~= Enum.HumanoidStateType.Physics then
+			hum:ChangeState(Enum.HumanoidStateType.Physics)
+		end
+	end)
+end
+
+-- Computes exact combined physical mass of HumanoidRootPart + all articulated
+-- ragdoll limbs (counting each unique AssemblyRootPart once).
+function ActiveRagdollRig.computeTotalBodyMass(rig: Model?): number
+	if not rig or not rig.Parent then
+		return 10
+	end
+	local seenRoots: { [BasePart]: boolean } = {}
+	local total = 0
+	for _, desc in rig:GetDescendants() do
+		if desc:IsA("BasePart") then
+			local arp = desc.AssemblyRootPart
+			if arp and not seenRoots[arp] then
+				seenRoots[arp] = true
+				total += arp.AssemblyMass
+			end
+		end
+	end
+	return math.max(total, 1.0)
+end
+
+-- Applies a shared velocity impulse across the pelvis and loose limbs (used for
+-- crisp athletic jump takeoffs so legs/torso don't lag behind on frame 0).
+function ActiveRagdollRig.applyVelocityKick(rig: Model?, targetVel: Vector3, limbBlend: number?)
+	if not rig or not rig.Parent then
+		return
+	end
+	local blend = math.clamp(limbBlend or 0.72, 0, 1)
+	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if root then
+		root.AssemblyLinearVelocity = targetVel
+	end
+	for _, desc in rig:GetDescendants() do
+		if desc:IsA("BasePart") and ACTIVE_LIMB_NAMES[desc.Name] then
+			desc.AssemblyLinearVelocity = desc.AssemblyLinearVelocity:Lerp(targetVel, blend)
+		end
+	end
+end
+
 -- Server-side setup: converts a freshly built player rig into an Active-Ragdoll
 -- with BallSocketConstraints + two-attachment AlignOrientation muscle motors.
 function ActiveRagdollRig.setup(rig: Model)
@@ -259,7 +329,6 @@ function ActiveRagdollRig.setup(rig: Model)
 		lowerTorso.CanCollide = false
 	end
 
-	-- Collect all limb Motor6Ds and existing Ragdoll BallSocketConstraints
 	local motors: { [string]: Motor6D } = {}
 	local sockets: { [string]: BallSocketConstraint } = {}
 	for _, desc in rig:GetDescendants() do
@@ -271,7 +340,6 @@ function ActiveRagdollRig.setup(rig: Model)
 		end
 	end
 
-	-- Prevent self-collision snags across torso/arms/legs during loose movement & tumbles
 	for _, pair in EXTRA_NOCOLLIDE_PAIRS do
 		local p0 = findPartByName(rig, pair[1])
 		local p1 = findPartByName(rig, pair[2])
@@ -284,8 +352,6 @@ function ActiveRagdollRig.setup(rig: Model)
 		end
 	end
 
-	-- Wire each of the 14 articulated joints with real limb mass, BallSocket limits,
-	-- and a two-attachment AlignOrientation muscle motor.
 	for _, name in JOINT_LIST do
 		local motor = motors[name]
 		local spec = MUSCLE_SPECS[name]
@@ -302,8 +368,6 @@ function ActiveRagdollRig.setup(rig: Model)
 		local restC0 = motor.C0
 		local restC1 = motor.C1
 
-		-- Tune existing BallSocketConstraint limits so dynamic kicks/skills/celebrations
-		-- have full anatomical freedom without jamming against tight cone walls.
 		local socket = sockets[name]
 		if socket then
 			socket.LimitsEnabled = true
@@ -316,13 +380,11 @@ function ActiveRagdollRig.setup(rig: Model)
 			socket.Enabled = true
 		end
 
-		-- Target attachment lives on Part0; client rotates its CFrame to (restC0 * goalRot)
 		local targetAtt = Instance.new("Attachment")
 		targetAtt.Name = "MuscleTarget_" .. name
 		targetAtt.CFrame = restC0
 		targetAtt.Parent = part0
 
-		-- Driver attachment lives on Part1 at restC1 so aligning Driver -> Target matches Motor6D math exactly
 		local driverAtt = Instance.new("Attachment")
 		driverAtt.Name = "MuscleDriver_" .. name
 		driverAtt.CFrame = restC1
@@ -341,15 +403,14 @@ function ActiveRagdollRig.setup(rig: Model)
 		muscle.Enabled = true
 		muscle.Parent = part1
 
-		-- Real physical mass on every limb so inertia, bob, and flop work naturally
 		part1.Massless = false
 		part1.CanCollide = false
 		part1.CustomPhysicalProperties = makeLimbPhys(spec.Density)
 
-		-- Release rigid Motor6D weld so the limb lives in physical Active-Ragdoll space
 		motor.Enabled = false
 	end
 
+	ActiveRagdollRig.configureHumanoidForBipedal(rig)
 	rig:SetAttribute("ActiveRagdollEnabled", true)
 	rig:SetAttribute("RagdollRecoverStart", 0)
 end
@@ -395,6 +456,8 @@ function ActiveRagdollRig.applyActiveLimbPhysics(rig: Model)
 			desc.Enabled = false
 		end
 	end
+
+	ActiveRagdollRig.configureHumanoidForBipedal(rig)
 end
 
 -- Drops all muscle torque to 0 for an instant, seamless full limp knockdown ragdoll
@@ -432,10 +495,6 @@ function ActiveRagdollRig.resetVelocities(rig: Model?)
 	end
 end
 
--- Client helper: installs lightweight virtual Motor6D proxies inside ProceduralAnimator.Joints
--- for the 14 active-ragdoll joints (leaving RootJoint as the real Motor6D!) so
--- ProceduralAnimator and SkillMoveAnimator continue computing target CurrentPose
--- every frame without ever re-enabling rigid limb welds.
 function ActiveRagdollRig.attachToAnimator(rig: Model, animator: any)
 	if not rig or not animator or not animator.Joints or not animator.RestC0 then
 		return
@@ -510,9 +569,6 @@ local function getOrBuildClientCache(rig: Model, animator: any): RigCache
 	return newCache
 end
 
--- Client per-frame muscle driver: copies target rotations computed by ProceduralAnimator
--- or SkillMoveAnimator into each AlignOrientation's MuscleTarget attachment, scaling
--- muscle firmness dynamically for skills, kicks, celebrations, and post-ragdoll recovery.
 function ActiveRagdollRig.driveMuscles(rig: Model, animator: any, _dt: number, timeNow: number)
 	if not rig or not rig.Parent or not animator then
 		return
@@ -521,7 +577,6 @@ function ActiveRagdollRig.driveMuscles(rig: Model, animator: any, _dt: number, t
 		return
 	end
 
-	-- Re-verify proxy joints if animator ever rebound
 	if animator.Joints and typeof(animator.Joints["Waist"]) == "Instance" then
 		ActiveRagdollRig.attachToAnimator(rig, animator)
 	end
@@ -538,8 +593,6 @@ function ActiveRagdollRig.driveMuscles(rig: Model, animator: any, _dt: number, t
 		return
 	end
 
-	-- Smooth muscle strength ramp-up after getting knocked down so the character
-	-- physically pulls its loose limbs back together onto its feet
 	local recoverStart = (rig:GetAttribute("RagdollRecoverStart") :: number?) or 0
 	local recoverAlpha = 1.0
 	if recoverStart > 0 then

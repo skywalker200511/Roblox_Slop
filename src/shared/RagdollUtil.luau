@@ -3,11 +3,13 @@
 -- standard Motor6D NPC rigs (Practice Defender).
 -- - For Active-Ragdoll player rigs (`ActiveRagdollEnabled == true`):
 --   * Knockdown (`enabled = true`): drops all AlignOrientation muscle torque to 0,
---     switches limbs to low-friction bouncy collisions, disables upright Humanoid
---     states, lifts clear of turf, and launches the entire body cleanly with zero
+--     switches limbs to low-friction bouncy collisions, keeps Humanoid in Physics
+--     mode, lifts clear of turf, and launches the entire body cleanly with zero
 --     joint-swap pop!
---   * Recovery (`enabled = false`): sets `RagdollRecoverStart` and restores soft
---     active-ragdoll limb muscles so the body physically scrambles back upright.
+--   * Recovery (`enabled = false`): sets `RagdollRecoverStart`, restores soft
+--     active-ragdoll limb muscles, and KEEPS Humanoid in Physics/PlatformStand
+--     mode so our bipedal leg suspension springs physically lift the player up
+--     without Roblox's default rigid Humanoid fighting it.
 -- - For standard Motor6D NPC rigs: toggles Motor6D <-> BallSocketConstraint cleanly.
 
 local Workspace = game:GetService("Workspace")
@@ -65,7 +67,7 @@ function RagdollUtil.setRagdoll(
 
 	if hum then
 		hum.AutoRotate = false
-		if enabled then
+		if enabled or isActiveRagdoll then
 			hum.PlatformStand = true
 			for _, st in SUPPRESSED_STATES do
 				pcall(function()
@@ -113,7 +115,6 @@ function RagdollUtil.setRagdoll(
 		end
 	end
 
-	-- Let the physical torso/limbs contact the turf instead of the invisible root box
 	if root then
 		root.CanCollide = not enabled
 		if not enabled then

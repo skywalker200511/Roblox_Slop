@@ -3,10 +3,10 @@
 -- Includes pitch/stadium geometry, grey-textured circular domed dressing room
 -- lobby with vibrant Red & Blue team palette, 4-minute 2-half FIFA-clock match
 -- (2:00 halves running 00:00 -> 45:00 -> 90:00 at 22.5x), post-goal celebration
--- focus window, skippable goal replay rules, calmer movement & dribbling,
--- time-scaled ball physics, faster curve shots, speed-scaled flick-ups,
--- Ball Roll (X) & Elastico (C) skill moves (0.5s post-skill cooldown + 1.0s
--- tackle immunity), quick-tap knock-on push touches, loose-ball shot/volley
+-- focus window, skippable goal replay rules, grounded bipedal active-ragdoll
+-- physics locomotion, time-scaled ball physics, faster curve shots, speed-scaled
+-- flick-ups, Ball Roll (X) & Elastico (C) skill moves (0.5s post-skill cooldown
+-- + 1.0s tackle immunity), quick-tap knock-on push touches, loose-ball shot/volley
 -- pre-loading with W ball-homing, multi-target slide tackle ragdoll launches
 -- (5s slide / 2.5s poke cooldowns), and angle-covering dual Goalkeeper AI.
 
@@ -38,12 +38,12 @@ local Config = {
 		Segments = 32,
 		CenterDaisRadius = 11.5,
 		SpawnPos = Vector3.new(0, 123.65, 722),
-		RedColor = Color3.fromRGB(224, 46, 56), -- Distinct vibrant matchday crimson-red
-		RedAccent = Color3.fromRGB(255, 92, 104), -- Bright vivid red accent trim
-		RedFloorTint = Color3.fromRGB(162, 42, 50), -- Distinct rich crimson floor track
-		BlueColor = Color3.fromRGB(32, 118, 242), -- Distinct vibrant matchday royal-blue
-		BlueAccent = Color3.fromRGB(84, 174, 255), -- Bright vivid sky-blue accent trim
-		BlueFloorTint = Color3.fromRGB(34, 92, 176), -- Distinct rich royal-blue floor track
+		RedColor = Color3.fromRGB(224, 46, 56),
+		RedAccent = Color3.fromRGB(255, 92, 104),
+		RedFloorTint = Color3.fromRGB(162, 42, 50),
+		BlueColor = Color3.fromRGB(32, 118, 242),
+		BlueAccent = Color3.fromRGB(84, 174, 255),
+		BlueFloorTint = Color3.fromRGB(34, 92, 176),
 	},
 
 	Goal = {
@@ -69,6 +69,8 @@ local Config = {
 		MaxPitchDeg = 46,
 		MouseSensitivity = 0.24,
 		FollowSmoothness = 20,
+		FocusHorizontalSmoothness = 28,
+		FocusVerticalSmoothness = 12,
 		FieldOfView = 72,
 
 		ShotZoomIn = 2.6,
@@ -93,14 +95,37 @@ local Config = {
 		StaminaDrainPerSec = 18,
 		StaminaRegenPerSec = 20,
 		StaminaExhaustCooldown = 1.0,
-		JumpVelocity = 19.0,
-		StandingJumpVelocity = 20.0,
-		JumpGravity = 58,
+		JumpVelocity = 23.5,
+		StandingJumpVelocity = 24.5,
+		JumpGravity = 82,
 		JumpCooldown = 0.42,
-		JumpHorizontalCarry = 0.56,
-		JumpMaxHorizontalSpeed = 9.8,
-		JumpStandingMaxAirSpeed = 4.0,
-		JumpAirControlAccel = 11,
+		JumpHorizontalCarry = 0.62,
+		JumpMaxHorizontalSpeed = 10.6,
+		JumpStandingMaxAirSpeed = 4.2,
+		JumpAirControlAccel = 14,
+	},
+
+	-- Section 3: Grounded Bipedal Active-Ragdoll Physics Locomotion tuning
+	-- Dual-foot raycasted leg suspension spring + physical drive force + loose upright tilt
+	BipedalPhysics = {
+		StandHeight = 3.60, -- Pelvis height above ground when standing on both feet
+		SlideHeight = 1.95, -- Low pelvis drop during a slide tackle
+		MaxLegSupportHeight = 4.35, -- Above this height above ground, player is airborne
+		FootRaycastLength = 5.6,
+		SuspensionStiffness = 195, -- Springy bipedal leg support (feels every step & landing)
+		SuspensionDamping = 21, -- Underdamped slightly for lively bounce without jitter
+		MoveForceGain = 11.5, -- Physical acceleration responsiveness on turf
+		SkillForceGain = 16.5, -- Snappy burst during Ball Roll / Elastico
+		AirForceGain = 3.6, -- Natural air momentum with subtle control
+		MaxHorizontalAccel = 95,
+		UprightResponsiveness = 17, -- Loose, reactive pelvis stabilization
+		UprightTorquePerMass = 460,
+		StrideBobAmplitude = 0.16, -- Vertical bounce felt on every footstep
+		StrideRollDeg = 4.2, -- Subtle left/right hip rock over each planted foot
+		ForwardLeanMaxDeg = 12.5, -- Forward sprint lean + braking tilt-back
+		TurnBankMaxDeg = 10.0, -- Lateral lean into cuts & turns
+		LandingSquashMax = 0.58, -- Max vertical knee-bend compression on hard landings
+		LandingDecayRate = 6.5,
 	},
 
 	-- Time-scaled ball physics (~0.72x speed, ~0.52x gravity, ~0.72x drag/spin decay)
@@ -224,9 +249,9 @@ local Config = {
 			},
 			Elastico = {
 				Duration = 0.54,
-				FeintFraction = 0.40, -- First 40%: outside-foot feint away from cut direction
+				FeintFraction = 0.40,
 				FeintLateralSpeed = 11.5,
-				BurstLateralSpeed = 26.5, -- Final 60%: explosive inside-foot snap cut
+				BurstLateralSpeed = 26.5,
 				BurstForwardSpeed = 18.0,
 				FeintBallOffset = 2.45,
 				SnapBallOffset = 2.75,
@@ -270,12 +295,12 @@ local Config = {
 			LungeSpeed = 18.5,
 			ActiveTime = 0.20,
 			RecoveryTime = 0.32,
-			Cooldown = 2.5, -- 2.5s cooldown on Standing Tackle / Poke
+			Cooldown = 2.5,
 		},
 
 		SlideTackle = {
 			Range = 9.2,
-			PlayerHitRange = 7.8, -- Multi-target ragdoll sweep radius
+			PlayerHitRange = 7.8,
 			OpponentHitRange = 10.2,
 			DeflectPower = 20,
 			Lift = 0.06,
@@ -283,7 +308,7 @@ local Config = {
 			SlideDuration = 0.46,
 			FallDuration = 0.30,
 			StandUpDuration = 0.42,
-			Cooldown = 5.0, -- 5.0s cooldown on Slide Tackle
+			Cooldown = 5.0,
 		},
 
 		Launch = {
@@ -292,7 +317,6 @@ local Config = {
 			LandRollDuration = 0.34,
 			StandUpDuration = 0.52,
 			HighImpactBallSpeed = 66,
-			-- Punchy arcade ragdoll launch when hit by a Slide Tackle (clears turf, flies & tumbles)
 			TackleHorizontalSpeed = 52,
 			TackleUpwardSpeed = 42,
 			TackleMinDuration = 1.15,
