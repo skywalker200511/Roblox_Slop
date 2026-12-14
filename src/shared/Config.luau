@@ -4,11 +4,10 @@
 -- lobby with vibrant Red & Blue team palette, 4-minute 2-half FIFA-clock match
 -- (2:00 halves running 00:00 -> 45:00 -> 90:00 at 22.5x), post-goal celebration
 -- focus window, skippable goal replay rules, critically damped grounded bipedal
--- active-ragdoll physics locomotion, ragdoll-foot-driven ball dribbling, time-scaled
--- ball physics, faster curve shots, speed-scaled flick-ups, Ball Roll (X) &
--- Elastico (C) skill moves (0.5s post-skill cooldown + 1.0s tackle immunity),
--- quick-tap knock-on push touches, loose-ball shot/volley pre-loading with W
--- ball-homing, multi-target slide tackle ragdoll launches, and dual GK AI.
+-- active-ragdoll physics locomotion (exact cleat-flush StandHeight = 3.82),
+-- ragdoll-foot-driven ball dribbling, time-scaled ball physics, faster curve
+-- shots, speed-scaled flick-ups, Ball Roll (X) & Elastico (C) skill moves,
+-- quick-tap knock-ons, loose-ball pre-loading, slide tackle launches, and dual GK AI.
 
 local Config = {
 	GameName = "Roblox_Slop Arcade Football",
@@ -36,7 +35,7 @@ local Config = {
 		DomeHeight = 20,
 		Segments = 32,
 		CenterDaisRadius = 11.5,
-		SpawnPos = Vector3.new(0, 123.65, 722),
+		SpawnPos = Vector3.new(0, 123.86, 722),
 		RedColor = Color3.fromRGB(224, 46, 56),
 		RedAccent = Color3.fromRGB(255, 92, 104),
 		RedFloorTint = Color3.fromRGB(162, 42, 50),
@@ -102,32 +101,32 @@ local Config = {
 		JumpAirControlAccel = 14,
 	},
 
-	-- Critically damped grounded bipedal physics (smooth, weighty, zero bouncing)
+	-- Critically damped grounded bipedal physics (cleat studs flush on floor, zero sinking/bouncing)
 	BipedalPhysics = {
-		StandHeight = 3.60,
-		SlideHeight = 1.95,
-		MaxLegSupportHeight = 5.20,
-		FootRaycastLength = 6.2,
-		SuspensionStiffness = 55,
-		SuspensionDamping = 15.0,
+		StandHeight = 3.82,
+		SlideHeight = 2.05,
+		MaxLegSupportHeight = 5.45,
+		FootRaycastLength = 6.5,
+		SuspensionStiffness = 75,
+		SuspensionDamping = 18.0,
 		MoveForceGain = 11.0,
 		SkillForceGain = 15.5,
 		AirForceGain = 3.6,
 		MaxHorizontalAccel = 88,
 		UprightResponsiveness = 18,
-		UprightTorquePerMass = 360,
+		UprightTorquePerMass = 380,
 		StrideBobAmplitude = 0.14,
 		StrideRollDeg = 4.0,
 		ForwardLeanMaxDeg = 11.5,
 		TurnBankMaxDeg = 9.5,
-		LandingSquashMax = 0.50,
+		LandingSquashMax = 0.45,
 		LandingDecayRate = 6.5,
 	},
 
 	Ball = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
-		PlayerKickoffPos = Vector3.new(0, 3.65, 24),
+		PlayerKickoffPos = Vector3.new(0, 3.84, 24),
 		GravityScale = 0.08,
 		AirDrag = 0.044,
 		GroundDrag = 0.48,

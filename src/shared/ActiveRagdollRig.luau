@@ -4,12 +4,17 @@
 -- BallSocketConstraints + two-attachment AlignOrientation muscle motors across
 -- all 14 articulated joints (Waist, Neck, Shoulders, Elbows, Wrists, Hips,
 -- Knees, Ankles), keeping RootJoint as the pelvis link to HumanoidRootPart.
--- - Snaps every articulated limb AND its welded cosmetics into exact anatomical
---   rest CFrames relative to HumanoidRootPart BEFORE disabling Motor6Ds and
---   after every teleport so limbs never spawn at (0, 0, 0) or stretch/explode.
--- - Assigns network ownership across ALL 15 separate assemblies (pelvis + 14
---   limbs) via `setNetworkOwner(rig, player)` so the client and server NEVER
---   fight over limb physics!
+-- - Aligns every BallSocketConstraint attachment axis along the bone (-Y) so
+--   knees, hips, ankles, elbows, and shoulders swing freely through their full
+--   anatomical cone without jamming on twist limits.
+-- - Pre-installs BipedalDriveForce (gravity-balanced) & BipedalUprightAlign
+--   directly inside setup() on the server so the character NEVER drops into
+--   the floor during spawn/replication before the client takes over.
+-- - Snaps every articulated limb + welded cosmetics cleanly onto HumanoidRootPart
+--   before disabling Motor6Ds and after every teleport, and transfers network
+--   ownership across all 15 assemblies.
+
+local Workspace = game:GetService("Workspace")
 
 local ActiveRagdollRig = {}
 
@@ -23,131 +28,132 @@ export type JointMuscleSpec = {
 	Group: string, -- "Core" | "Arm" | "Leg"
 }
 
+-- Bone-aligned cone/twist specs: loose upper body & arms, crisp supportive legs
 local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 	Waist = {
-		Responsiveness = 16,
-		MaxTorque = 2200,
-		UpperAngle = 58,
-		TwistAngle = 42,
-		FrictionTorque = 2.4,
-		Density = 0.28,
+		Responsiveness = 18,
+		MaxTorque = 2400,
+		UpperAngle = 62,
+		TwistAngle = 48,
+		FrictionTorque = 2.2,
+		Density = 0.24,
 		Group = "Core",
 	},
 	Neck = {
-		Responsiveness = 14,
-		MaxTorque = 420,
-		UpperAngle = 55,
-		TwistAngle = 45,
-		FrictionTorque = 1.0,
-		Density = 0.24,
+		Responsiveness = 16,
+		MaxTorque = 450,
+		UpperAngle = 58,
+		TwistAngle = 52,
+		FrictionTorque = 0.9,
+		Density = 0.22,
 		Group = "Core",
 	},
 	LeftShoulder = {
-		Responsiveness = 12,
-		MaxTorque = 320,
-		UpperAngle = 148,
-		TwistAngle = 68,
-		FrictionTorque = 0.85,
-		Density = 0.22,
+		Responsiveness = 13,
+		MaxTorque = 360,
+		UpperAngle = 155,
+		TwistAngle = 75,
+		FrictionTorque = 0.75,
+		Density = 0.20,
 		Group = "Arm",
 	},
 	RightShoulder = {
-		Responsiveness = 12,
-		MaxTorque = 320,
-		UpperAngle = 148,
-		TwistAngle = 68,
-		FrictionTorque = 0.85,
-		Density = 0.22,
+		Responsiveness = 13,
+		MaxTorque = 360,
+		UpperAngle = 155,
+		TwistAngle = 75,
+		FrictionTorque = 0.75,
+		Density = 0.20,
 		Group = "Arm",
 	},
 	LeftElbow = {
-		Responsiveness = 13,
-		MaxTorque = 190,
-		UpperAngle = 128,
-		TwistAngle = 26,
-		FrictionTorque = 0.65,
-		Density = 0.20,
+		Responsiveness = 15,
+		MaxTorque = 220,
+		UpperAngle = 140,
+		TwistAngle = 35,
+		FrictionTorque = 0.55,
+		Density = 0.18,
 		Group = "Arm",
 	},
 	RightElbow = {
-		Responsiveness = 13,
-		MaxTorque = 190,
-		UpperAngle = 128,
-		TwistAngle = 26,
-		FrictionTorque = 0.65,
-		Density = 0.20,
+		Responsiveness = 15,
+		MaxTorque = 220,
+		UpperAngle = 140,
+		TwistAngle = 35,
+		FrictionTorque = 0.55,
+		Density = 0.18,
 		Group = "Arm",
 	},
 	LeftWrist = {
-		Responsiveness = 22,
-		MaxTorque = 70,
-		UpperAngle = 48,
-		TwistAngle = 26,
-		FrictionTorque = 0.35,
-		Density = 0.32,
+		Responsiveness = 24,
+		MaxTorque = 80,
+		UpperAngle = 55,
+		TwistAngle = 32,
+		FrictionTorque = 0.3,
+		Density = 0.26,
 		Group = "Arm",
 	},
 	RightWrist = {
-		Responsiveness = 22,
-		MaxTorque = 70,
-		UpperAngle = 48,
-		TwistAngle = 26,
-		FrictionTorque = 0.35,
-		Density = 0.32,
+		Responsiveness = 24,
+		MaxTorque = 80,
+		UpperAngle = 55,
+		TwistAngle = 32,
+		FrictionTorque = 0.3,
+		Density = 0.26,
 		Group = "Arm",
 	},
 	LeftHip = {
-		Responsiveness = 24,
-		MaxTorque = 1750,
-		UpperAngle = 112,
-		TwistAngle = 45,
-		FrictionTorque = 2.2,
-		Density = 0.26,
+		Responsiveness = 30,
+		MaxTorque = 2400,
+		UpperAngle = 128,
+		TwistAngle = 55,
+		FrictionTorque = 1.8,
+		Density = 0.22,
 		Group = "Leg",
 	},
 	RightHip = {
-		Responsiveness = 24,
-		MaxTorque = 1750,
-		UpperAngle = 112,
-		TwistAngle = 45,
-		FrictionTorque = 2.2,
-		Density = 0.26,
+		Responsiveness = 30,
+		MaxTorque = 2400,
+		UpperAngle = 128,
+		TwistAngle = 55,
+		FrictionTorque = 1.8,
+		Density = 0.22,
 		Group = "Leg",
 	},
 	LeftKnee = {
-		Responsiveness = 26,
-		MaxTorque = 1050,
-		UpperAngle = 122,
-		TwistAngle = 18,
-		FrictionTorque = 1.6,
-		Density = 0.24,
+		Responsiveness = 32,
+		MaxTorque = 1600,
+		UpperAngle = 135,
+		TwistAngle = 28,
+		FrictionTorque = 1.2,
+		Density = 0.20,
 		Group = "Leg",
 	},
 	RightKnee = {
-		Responsiveness = 26,
-		MaxTorque = 1050,
-		UpperAngle = 122,
-		TwistAngle = 18,
-		FrictionTorque = 1.6,
-		Density = 0.24,
+		Responsiveness = 32,
+		MaxTorque = 1600,
+		UpperAngle = 135,
+		TwistAngle = 28,
+		FrictionTorque = 1.2,
+		Density = 0.20,
 		Group = "Leg",
 	},
 	LeftAnkle = {
-		Responsiveness = 28,
-		MaxTorque = 280,
-		UpperAngle = 50,
-		TwistAngle = 24,
-		FrictionTorque = 0.7,
-		Density = 0.36,
+		Responsiveness = 34,
+		MaxTorque = 480,
+		UpperAngle = 68,
+		TwistAngle = 32,
+		FrictionTorque = 0.6,
+		Density = 0.28,
 		Group = "Leg",
 	},
 	RightAnkle = {
-		Responsiveness = 28,
-		MaxTorque = 280,
-		UpperAngle = 50,
-		TwistAngle = 24,
-		FrictionTorque = 0.7,
-		Density = 0.36,
+		Responsiveness = 34,
+		MaxTorque = 480,
+		UpperAngle = 68,
+		TwistAngle = 32,
+		FrictionTorque = 0.6,
+		Density = 0.28,
 		Group = "Leg",
 	},
 }
@@ -231,10 +237,13 @@ local BIPEDAL_SUPPRESSED_STATES = {
 	Enum.HumanoidStateType.Landed,
 }
 
+-- Rotates BallSocketConstraint Attachment Axis (+X) to point along the bone (-Y)
+-- so UpperAngle governs swing bending (knees/hips/elbows) and Twist governs axial spin!
+local BONE_AXIS_ROT = CFrame.Angles(0, 0, math.rad(-90))
 local ZERO_CF = CFrame.new()
 local RECOVER_RAMP_DURATION = 0.55
 
-local ROOT_ACTIVE_PHYS = PhysicalProperties.new(2.60, 0.12, 0.04, 0.8, 0.8)
+local ROOT_ACTIVE_PHYS = PhysicalProperties.new(2.80, 0.12, 0.02, 0.8, 0.8)
 
 type RigMuscleEntry = {
 	Name: string,
@@ -264,7 +273,7 @@ local function findPartByName(rig: Model, name: string): BasePart?
 end
 
 local function makeLimbPhys(density: number): PhysicalProperties
-	return PhysicalProperties.new(density, 0.35, 0.08, 0.85, 0.85)
+	return PhysicalProperties.new(density, 0.35, 0.04, 0.85, 0.85)
 end
 
 local function transformCosmeticChildren(parentInst: Instance, delta: CFrame)
@@ -322,9 +331,6 @@ function ActiveRagdollRig.snapLimbsToRoot(rig: Model?)
 	end
 end
 
--- Server helper: assigns network ownership across ALL 15 physical assemblies
--- (HumanoidRootPart + every BallSocket-linked limb) so the client simulates
--- the full active-ragdoll body locally with zero server tug-of-war!
 function ActiveRagdollRig.setNetworkOwner(rig: Model?, owner: Player?)
 	if not rig or not rig.Parent then
 		return
@@ -367,14 +373,14 @@ function ActiveRagdollRig.configureHumanoidForBipedal(rig: Model?)
 end
 
 function ActiveRagdollRig.computeTotalBodyMass(rig: Model?): number
-	if not rig or not rig.Parent then
+	if not rig then
 		return 10
 	end
 	local seenRoots: { [BasePart]: boolean } = {}
 	local total = 0
 	for _, desc in rig:GetDescendants() do
 		if desc:IsA("BasePart") and not desc.Massless then
-			local arp = desc.AssemblyRootPart
+			local arp = desc.AssemblyRootPart or desc
 			if arp and not seenRoots[arp] then
 				seenRoots[arp] = true
 				total += arp.AssemblyMass
@@ -382,6 +388,94 @@ function ActiveRagdollRig.computeTotalBodyMass(rig: Model?): number
 		end
 	end
 	return math.max(total, 1.0)
+end
+
+-- Creates or updates the bipedal gravity-support VectorForce and upright AlignOrientation
+-- directly on HumanoidRootPart so the rig stays standing cleanly from Frame 0 on spawn/teleport!
+function ActiveRagdollRig.ensureRootActuators(rig: Model?, targetLookDir: Vector3?): (Attachment?, VectorForce?, AlignOrientation?)
+	if not rig then
+		return nil, nil, nil
+	end
+	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		return nil, nil, nil
+	end
+
+	local att = root:FindFirstChild("BipedalRootAtt") :: Attachment?
+	if not att or not att:IsA("Attachment") then
+		att = Instance.new("Attachment")
+		att.Name = "BipedalRootAtt"
+		att.Position = Vector3.zero
+		att.Parent = root
+	end
+
+	local totalMass = ActiveRagdollRig.computeTotalBodyMass(rig)
+
+	local vf = root:FindFirstChild("BipedalDriveForce") :: VectorForce?
+	if not vf or not vf:IsA("VectorForce") then
+		vf = Instance.new("VectorForce")
+		vf.Name = "BipedalDriveForce"
+		vf.Attachment0 = att
+		vf.RelativeTo = Enum.ActuatorRelativeTo.World
+		vf.ApplyAtCenterOfMass = true
+		vf.Force = Vector3.new(0, totalMass * Workspace.Gravity, 0)
+		vf.Enabled = true
+		vf.Parent = root
+	else
+		vf.Attachment0 = att
+	end
+
+	local look = targetLookDir or root.CFrame.LookVector
+	local flatLook = Vector3.new(look.X, 0, look.Z)
+	if flatLook.Magnitude < 0.01 then
+		flatLook = Vector3.new(0, 0, -1)
+	else
+		flatLook = flatLook.Unit
+	end
+
+	local ao = root:FindFirstChild("BipedalUprightAlign") :: AlignOrientation?
+	if not ao or not ao:IsA("AlignOrientation") then
+		ao = Instance.new("AlignOrientation")
+		ao.Name = "BipedalUprightAlign"
+		ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
+		ao.Attachment0 = att
+		ao.RigidityEnabled = false
+		ao.MaxAngularVelocity = 24
+		ao.Responsiveness = 18
+		ao.MaxTorque = totalMass * 380
+		ao.CFrame = CFrame.lookAt(Vector3.zero, flatLook)
+		ao.Enabled = true
+		ao.Parent = root
+	else
+		ao.Attachment0 = att
+	end
+
+	return att, vf, ao
+end
+
+-- Refreshes the gravity-balanced hover force & facing after a server teleport
+function ActiveRagdollRig.stabilizeRootAtCFrame(rig: Model?, cf: CFrame)
+	if not rig then
+		return
+	end
+	local _, vf, ao = ActiveRagdollRig.ensureRootActuators(rig, cf.LookVector)
+	local totalMass = ActiveRagdollRig.computeTotalBodyMass(rig)
+	if vf then
+		vf.Force = Vector3.new(0, totalMass * Workspace.Gravity, 0)
+		vf.Enabled = true
+	end
+	if ao then
+		local look = cf.LookVector
+		local flatLook = Vector3.new(look.X, 0, look.Z)
+		if flatLook.Magnitude < 0.01 then
+			flatLook = Vector3.new(0, 0, -1)
+		else
+			flatLook = flatLook.Unit
+		end
+		ao.CFrame = CFrame.lookAt(Vector3.zero, flatLook)
+		ao.MaxTorque = totalMass * 380
+		ao.Enabled = true
+	end
 end
 
 function ActiveRagdollRig.applyVelocityKick(rig: Model?, targetVel: Vector3, limbBlend: number?)
@@ -460,13 +554,21 @@ function ActiveRagdollRig.setup(rig: Model)
 
 		local socket = sockets[name]
 		if socket then
+			-- CRITICAL: Rotate BallSocketConstraint attachments so Axis (+X) points
+			-- straight along the bone (-Y), preventing twist limits from jamming knees/hips!
+			if socket.Attachment0 then
+				socket.Attachment0.CFrame = restC0 * BONE_AXIS_ROT
+			end
+			if socket.Attachment1 then
+				socket.Attachment1.CFrame = restC1 * BONE_AXIS_ROT
+			end
 			socket.LimitsEnabled = true
 			socket.UpperAngle = spec.UpperAngle
 			socket.TwistLimitsEnabled = true
 			socket.TwistLowerAngle = -spec.TwistAngle
 			socket.TwistUpperAngle = spec.TwistAngle
 			socket.MaxFrictionTorque = spec.FrictionTorque
-			socket.Restitution = 0.04
+			socket.Restitution = 0.02
 			socket.Enabled = true
 		end
 
@@ -487,7 +589,7 @@ function ActiveRagdollRig.setup(rig: Model)
 		muscle.Attachment1 = targetAtt
 		muscle.RigidityEnabled = false
 		muscle.ReactionTorqueEnabled = false
-		muscle.MaxAngularVelocity = 42
+		muscle.MaxAngularVelocity = 45
 		muscle.Responsiveness = spec.Responsiveness
 		muscle.MaxTorque = spec.MaxTorque
 		muscle.Enabled = true
@@ -501,6 +603,9 @@ function ActiveRagdollRig.setup(rig: Model)
 	end
 
 	ActiveRagdollRig.configureHumanoidForBipedal(rig)
+	if root then
+		ActiveRagdollRig.stabilizeRootAtCFrame(rig, root.CFrame)
+	end
 	rig:SetAttribute("ActiveRagdollEnabled", true)
 	rig:SetAttribute("RagdollRecoverStart", 0)
 end
@@ -525,8 +630,8 @@ function ActiveRagdollRig.applyActiveLimbPhysics(rig: Model)
 			local spec = MUSCLE_SPECS[jName]
 			if spec then
 				desc.Enabled = true
-				desc.MaxTorque = spec.MaxTorque * 0.16
-				desc.Responsiveness = math.max(8, spec.Responsiveness * 0.55)
+				desc.MaxTorque = spec.MaxTorque * 0.22
+				desc.Responsiveness = math.max(10, spec.Responsiveness * 0.60)
 				local part1 = desc.Parent
 				if part1 and part1:IsA("BasePart") then
 					part1.Massless = false
@@ -686,7 +791,7 @@ function ActiveRagdollRig.driveMuscles(rig: Model, animator: any, _dt: number, t
 		local elapsed = math.max(0, timeNow - recoverStart)
 		if elapsed < RECOVER_RAMP_DURATION then
 			local u = elapsed / RECOVER_RAMP_DURATION
-			recoverAlpha = 0.16 + 0.84 * (u * u * (3 - 2 * u))
+			recoverAlpha = 0.22 + 0.78 * (u * u * (3 - 2 * u))
 		end
 	end
 
@@ -718,7 +823,7 @@ function ActiveRagdollRig.driveMuscles(rig: Model, animator: any, _dt: number, t
 
 		if isSkillOrKick then
 			if spec.Group == "Leg" then
-				respMult = 1.38
+				respMult = 1.35
 				torqueMult = 1.35
 			elseif spec.Group == "Core" then
 				respMult = 1.12
@@ -728,7 +833,7 @@ function ActiveRagdollRig.driveMuscles(rig: Model, animator: any, _dt: number, t
 			torqueMult = 1.25
 		end
 
-		local effResp = math.clamp(spec.Responsiveness * respMult * (0.45 + 0.55 * recoverAlpha), 7, 46)
+		local effResp = math.clamp(spec.Responsiveness * respMult * (0.50 + 0.50 * recoverAlpha), 8, 48)
 		local effTorque = spec.MaxTorque * torqueMult * recoverAlpha
 
 		if not entry.Muscle.Enabled then
