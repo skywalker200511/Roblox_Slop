@@ -4,13 +4,12 @@
 -- BallSocketConstraints + two-attachment AlignOrientation muscle motors across
 -- all 14 articulated joints (Waist, Neck, Shoulders, Elbows, Wrists, Hips,
 -- Knees, Ankles), keeping RootJoint as the pelvis link to HumanoidRootPart.
--- - Snaps every articulated limb AND its welded cosmetics (hair, jersey trims,
---   boots, studs, fingers) into exact anatomical rest CFrames relative to
---   HumanoidRootPart BEFORE disabling Motor6Ds and after every teleport so limbs
---   never spawn at world origin (0, 0, 0) or explode through BallSocketConstraints.
--- - Uses a dominant pelvis mass (Density 2.6) + light loose limbs (0.22–0.32) so
---   bipedal leg suspension stays rock-solid with zero oscillation/bouncing while
---   the torso, head, arms, and legs still feel loose and physical.
+-- - Snaps every articulated limb AND its welded cosmetics into exact anatomical
+--   rest CFrames relative to HumanoidRootPart BEFORE disabling Motor6Ds and
+--   after every teleport so limbs never spawn at (0, 0, 0) or stretch/explode.
+-- - Assigns network ownership across ALL 15 separate assemblies (pelvis + 14
+--   limbs) via `setNetworkOwner(rig, player)` so the client and server NEVER
+--   fight over limb physics!
 
 local ActiveRagdollRig = {}
 
@@ -24,7 +23,6 @@ export type JointMuscleSpec = {
 	Group: string, -- "Core" | "Arm" | "Leg"
 }
 
--- Balanced loose-limb specs with lightweight limbs so suspension stays bounce-free
 local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 	Waist = {
 		Responsiveness = 16,
@@ -236,7 +234,6 @@ local BIPEDAL_SUPPRESSED_STATES = {
 local ZERO_CF = CFrame.new()
 local RECOVER_RAMP_DURATION = 0.55
 
--- Heavier pelvis root so totalBodyMass / rootMass stays ~1.25 (eliminates spring overshoot)
 local ROOT_ACTIVE_PHYS = PhysicalProperties.new(2.60, 0.12, 0.04, 0.8, 0.8)
 
 type RigMuscleEntry = {
@@ -270,9 +267,6 @@ local function makeLimbPhys(density: number): PhysicalProperties
 	return PhysicalProperties.new(density, 0.35, 0.08, 0.85, 0.85)
 end
 
--- Recursively transforms all welded cosmetic children of a limb by `delta`,
--- skipping any nested articulated skeleton limb (e.g. LeftFoot inside LeftLowerLeg,
--- LeftHand inside LeftLowerArm) which gets positioned by its own joint next.
 local function transformCosmeticChildren(parentInst: Instance, delta: CFrame)
 	for _, child in parentInst:GetChildren() do
 		if child:IsA("BasePart") then
@@ -299,7 +293,6 @@ end
 
 -- Snaps LowerTorso and all 14 articulated limbs (+ all welded cosmetics) into
 -- their exact anatomical rest CFrames relative to HumanoidRootPart.
--- Must run BEFORE disabling Motor6Ds in setup() and after any teleport/PivotTo!
 function ActiveRagdollRig.snapLimbsToRoot(rig: Model?)
 	if not rig then
 		return
@@ -325,6 +318,27 @@ function ActiveRagdollRig.snapLimbsToRoot(rig: Model?)
 		if m and m.Part0 and m.Part1 then
 			local targetCF = m.Part0.CFrame * m.C0 * m.C1:Inverse()
 			moveLimbWithCosmetics(m.Part1, targetCF)
+		end
+	end
+end
+
+-- Server helper: assigns network ownership across ALL 15 physical assemblies
+-- (HumanoidRootPart + every BallSocket-linked limb) so the client simulates
+-- the full active-ragdoll body locally with zero server tug-of-war!
+function ActiveRagdollRig.setNetworkOwner(rig: Model?, owner: Player?)
+	if not rig or not rig.Parent then
+		return
+	end
+	local seen: { [BasePart]: boolean } = {}
+	for _, desc in rig:GetDescendants() do
+		if desc:IsA("BasePart") and not desc.Anchored then
+			local arp = desc.AssemblyRootPart or desc
+			if not seen[arp] then
+				seen[arp] = true
+				pcall(function()
+					arp:SetNetworkOwner(owner)
+				end)
+			end
 		end
 	end
 end
@@ -386,16 +400,12 @@ function ActiveRagdollRig.applyVelocityKick(rig: Model?, targetVel: Vector3, lim
 	end
 end
 
--- Server-side setup: snaps all limbs + cosmetics cleanly onto HumanoidRootPart,
--- then converts the 14 articulated joints into Active-Ragdoll BallSocket +
--- AlignOrientation muscle motors.
 function ActiveRagdollRig.setup(rig: Model)
 	if not rig or rig:GetAttribute("ActiveRagdollEnabled") == true then
 		return
 	end
 
-	-- CRITICAL: Position every limb & welded cosmetic at its exact anatomical CFrame
-	-- relative to HumanoidRootPart BEFORE disabling Motor6Ds!
+	-- Snap every limb + welded cosmetic onto HumanoidRootPart BEFORE disabling Motor6Ds
 	ActiveRagdollRig.snapLimbsToRoot(rig)
 
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -605,7 +615,7 @@ end
 
 local function getOrBuildClientCache(rig: Model, animator: any): RigCache
 	local cached = clientRigCaches[rig]
-	if cached and #cached.Entries > 0 and cached.Entries[1].Muscle.Parent ~= nil then
+	if cached and #cached.Entries >= #JOINT_LIST and cached.Entries[1].Muscle.Parent ~= nil then
 		return cached
 	end
 

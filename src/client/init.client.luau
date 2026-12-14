@@ -1,16 +1,13 @@
 --!strict
 -- Client bootstrap:
 -- - Disables conflicting default Roblox Backpack & ControlModule cleanly
--- - Initializes CameraController, HUDController (wired to ExitToLobby),
---   LockerRoomController, ShowpieceController, GoalCelebrationController,
---   CelebrationVFXController, LobbyAtmosphereController, MatchSummaryController,
---   ReplayController, PlayerController, NetSimulator, LobbyTVController,
---   LobbyDoorController, SkillMoveAnimator, and ActiveRagdollRig
--- - Resolves solid kinematic collision against the lobby CenterInfoTable
--- - Provides balanced matte indoor lighting in the lobby and full daylight on pitch/practice
--- - Drives 60 FPS Active-Ragdoll loose-limb physics muscles for the local player
---   (letting Roblox physics replicate remote active-ragdoll players natively) and
---   procedural Motor6D animations for Goalkeepers & the Practice Defender.
+-- - Initializes CameraController, HUDController, LockerRoomController,
+--   ShowpieceController, GoalCelebrationController, CelebrationVFXController,
+--   LobbyAtmosphereController, MatchSummaryController, ReplayController,
+--   PlayerController, NetSimulator, LobbyTVController, LobbyDoorController,
+--   SkillMoveAnimator, and ActiveRagdollRig
+-- - Snaps limbs & resets velocities cleanly on ResetCamera / teleports so the
+--   active-ragdoll body never rubber-bands or splits across Lobby/Pitch/Practice.
 
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
@@ -98,7 +95,6 @@ local playerController = PlayerController.new({
 
 local _ = matchSummaryController
 
--- Task 6: Kinematic solid collision against the circular CenterInfoTable in the lobby.
 local CENTER_TABLE_RADIUS = 7.4
 local PLAYER_BODY_CLEARANCE = 1.45
 local CENTER_TABLE_SOLID_DIST = CENTER_TABLE_RADIUS + PLAYER_BODY_CLEARANCE
@@ -372,6 +368,7 @@ remotes.ResetCamera.OnClientEvent:Connect(function(targetYaw: number?)
 	playerController:resetLocalState(targetYaw)
 	local char = localPlayer.Character
 	if char then
+		ActiveRagdollRig.snapLimbsToRoot(char)
 		ActiveRagdollRig.resetVelocities(char)
 		if rigAnimators[char] then
 			rigAnimators[char].FeetNeedReset = true
@@ -419,8 +416,6 @@ RunService.RenderStepped:Connect(function(dt: number)
 		if model.Parent then
 			local isActiveRagdoll = (model:GetAttribute("ActiveRagdollEnabled") == true)
 			if isActiveRagdoll then
-				-- Local client drives its own active-ragdoll physics muscles;
-				-- remote players' physical limbs replicate directly via Roblox physics.
 				if model == localChar then
 					if skillMoveAnimator:isActive(model, timeNow) then
 						skillMoveAnimator:apply(model, animator, clampedDt, timeNow)

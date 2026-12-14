@@ -1,21 +1,11 @@
 --!strict
 -- Server entry point:
--- 1. Builds the football stadium + grey-textured circular domed dressing room lobby
---    + dedicated fan-free open Practice Field inside the city environment
---    (no stands/crowd/GKs, [T] drill reset, toggleable chasing & tackling Practice Defender)
--- 2. Spawns TWO Goalkeepers (GoalkeeperNorth at -Z, GoalkeeperSouth at +Z),
---    each synced to its defending team and launching catches to the farthest
---    teammate strictly capped at the halfway line (Z = 0)
--- 3. Loads/saves per-player Coins, Owned cosmetics, and Equipped Loadout via
---    PlayerDataManager, applying live zero-respawn 3D cosmetics via CharacterBuilder
---    and wiring ActiveRagdollRig loose-limb physics muscles on every player rig
--- 4. Runs the 4-minute 2-half MatchManager (2:00 halves running 00:00->45:00->90:00,
---    side swap at halftime, 5s halftime stats/ratings screen, fulltime stats + Coins)
--- 5. Drives the Post-Goal Scorer Celebration focus window followed by the 20Hz
---    Goal Replay recorder + strike yardage + 3-phase speed curve + 75% skip voting
--- 6. Authoritatively enforces action cooldowns (20s Power Shot, 5s Slide Tackle with
---    multi-target ragdoll launches, 2.5s Standing Poke), SkillMove 0.5s post-skill
---    cooldown & 1.0s tackle immunity (Ball Roll & Elastico), and fast ClaimBall handoff.
+-- 1. Builds the football stadium + dressing room lobby + fan-free Practice Field
+-- 2. Spawns TWO Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
+-- 3. Loads/saves Coins, Owned cosmetics & Loadout via PlayerDataManager, wiring
+--    ActiveRagdollRig with full 15-assembly client network ownership and clean
+--    limb snapping on every spawn, team enter, practice enter, and kickoff reset
+-- 4. Runs MatchManager, GoalCelebration, Goal Replay, and authoritative cooldowns.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -171,12 +161,7 @@ local function clearServerRagdoll(player: Player)
 	local char = player.Character
 	if char and char.Parent and char:GetAttribute("IsRagdolled") == true then
 		RagdollUtil.setRagdoll(char, false)
-		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if root then
-			pcall(function()
-				root:SetNetworkOwner(player)
-			end)
-		end
+		ActiveRagdollRig.setNetworkOwner(char, player)
 	end
 end
 
@@ -189,6 +174,7 @@ local function refreshPlayerRigAppearance(player: Player)
 	local st = matchManager:ensurePlayer(player)
 	local teamSide = if player:GetAttribute("PracticeMode") == true then "Blue" else st.Team
 	CharacterBuilder.applyLoadout(char, profile.Loadout, teamSide)
+	ActiveRagdollRig.setNetworkOwner(char, player)
 end
 
 local function isPlayerInPractice(player: Player): boolean
@@ -344,12 +330,7 @@ local function triggerPlayerLaunch(player: Player, impulseDir: Vector3, launchKi
 		char:SetAttribute("SkillImmuneUntil", 0)
 		char:SetAttribute("ActiveSkillName", "")
 		RagdollUtil.setRagdoll(char, true)
-		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if root then
-			pcall(function()
-				root:SetNetworkOwner(player)
-			end)
-		end
+		ActiveRagdollRig.setNetworkOwner(char, player)
 		ragdolledPlayers[player] = {
 			startedAt = now,
 			maxEndAt = now + maxDur,
@@ -377,12 +358,16 @@ local function syncGoalkeeperTeams()
 	gkSouth:setDefendingTeam(matchManager:getDefendingTeamForGoal(1))
 end
 
-local function pivotRigTo(rig: Model, targetCF: CFrame, teamSide: string)
+local function pivotRigTo(rig: Model, targetCF: CFrame, teamSide: string, ownerPlayer: Player?)
 	if rig:GetAttribute("IsRagdolled") == true then
 		RagdollUtil.setRagdoll(rig, false)
 	end
 	rig:PivotTo(targetCF)
+	ActiveRagdollRig.snapLimbsToRoot(rig)
 	ActiveRagdollRig.resetVelocities(rig)
+	if ownerPlayer then
+		ActiveRagdollRig.setNetworkOwner(rig, ownerPlayer)
+	end
 	rig:SetAttribute("AnimState", "Idle")
 	rig:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
 	rig:SetAttribute("PreviewCelebration", "")
@@ -473,14 +458,14 @@ local function resetPitchForKickoff(resetCameraForLobbyToo: boolean?)
 		if st.Team == "Red" or st.Team == "Blue" then
 			local spawnCF = getPitchSpawnCF(player, st.Team)
 			if char then
-				pivotRigTo(char, spawnCF, st.Team)
+				pivotRigTo(char, spawnCF, st.Team, player)
 			end
 			ResetCameraRemote:FireClient(player, getTargetYawForCFrame(spawnCF))
 		elseif resetCameraForLobbyToo then
 			lobbyIdx += 1
 			local lobbyCF = getLobbySpawnCF(lobbyIdx)
 			if char then
-				pivotRigTo(char, lobbyCF, "Lobby")
+				pivotRigTo(char, lobbyCF, "Lobby", player)
 			end
 			ResetCameraRemote:FireClient(player, getTargetYawForCFrame(lobbyCF))
 		end
@@ -577,17 +562,17 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 	rig:SetAttribute("SkillImmuneUntil", 0)
 	rig:SetAttribute("ActiveSkillName", "")
 
-	-- Wire Active-Ragdoll loose-limb physics muscles BEFORE parenting so everything replicates cleanly
+	-- Snap limbs + wire Active-Ragdoll muscles BEFORE parenting so limbs never spawn at (0,0,0)
 	ActiveRagdollRig.setup(rig)
 
 	rig.Parent = workspace
 	player.Character = rig
 
+	-- Grant network ownership across ALL 15 assemblies (pelvis + all 14 loose limbs!)
+	ActiveRagdollRig.setNetworkOwner(rig, player)
+
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if root then
-		pcall(function()
-			root:SetNetworkOwner(player)
-		end)
 		local noBallHit = Instance.new("NoCollisionConstraint")
 		noBallHit.Name = "NoBallRootCollision"
 		noBallHit.Part0 = root
@@ -617,7 +602,7 @@ local function enterMatchOnTeam(player: Player, teamSide: string)
 	end
 
 	CharacterBuilder.applyLoadout(char, profile.Loadout, teamSide)
-	pivotRigTo(char, spawnCF, teamSide)
+	pivotRigTo(char, spawnCF, teamSide, player)
 	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(spawnCF))
 
 	if matchManager:isFrozenPhase() then
@@ -675,7 +660,7 @@ local function exitMatchToLobby(player: Player)
 	end
 
 	CharacterBuilder.applyLoadout(char, profile.Loadout, "Lobby")
-	pivotRigTo(char, lobbyCF, "Lobby")
+	pivotRigTo(char, lobbyCF, "Lobby", player)
 	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(lobbyCF))
 	MatchStateRemote:FireClient(player, "HideOverlay", {})
 	ReplayRemote:FireClient(player, "Stop", {})
