@@ -1,23 +1,20 @@
 --!strict
--- Client 2D HUD, Hovering Vertical Player Meters & Controls Guide:
--- - Crisp FIFA/Broadcast-style Scoreboard & Time Card
--- - Dedicated top-center PRACTICE FIELD • [T] RESET badge + top-right
---   "+ DEFENDER: OFF/ON" toggle button in Practice Mode
--- - Compact top-right "EXIT TO LOBBY" button during active match & practice play
--- - Compact right-side Live Player Rating + Goals & Assists card
--- - Hovering vertical world-space Stamina & Shot Power bars beside the player
--- - Streams live shot-charge telemetry to ShotArcSync for teammates
--- - Minimal bottom area: NO tackle/poke/skill/power/immune cooldown pills—only
---   shows a clean Curve Left/Right pill when curve is actively toggled and an
---   aerial Volley/Bicycle pill when an airborne strike is ready
--- - Collapsible Controls Guide on the LEFT side
--- - Auto-hides match HUD cleanly in the Lobby, during Goal Replays, and during Halftime/Fulltime screens.
+-- Section 5: Minimal Cozy "Animal Crossing" Client HUD & Controls Guide:
+-- - Warm cream/ivory rounded pill Scoreboard & live Time Pill (cocoa typography,
+--   pastel Coral Red & Sky Blue badges, zero neon clutter)
+-- - Cozy rounded Practice Field pill (`PRACTICE FIELD • [T] RESET`) + pastel
+--   `+ DEFENDER: OFF / ON` and `EXIT TO LOBBY` pill buttons
+-- - Clean minimal Live Rating + Goals & Assists cream card with gentle sage/coral
+--   highlight tint and simple rounded pop-up delta toast
+-- - Simple rounded Animal Crossing dialogue-style Goal pop-up banner
+-- - Clean hovering vertical Stamina & Shot Power pills beside the player
+-- - Minimal bottom area: NO cooldown pills (only active Curve pill & Aerial ready)
+-- - Cozy cream collapsible Controls Guide `[H]` on the left side.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
-local Config = require(ReplicatedStorage.Shared.Config)
 local InputConfig = require(ReplicatedStorage.Shared.InputConfig)
 local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 local UIStyle = require(script.Parent.UIStyle)
@@ -25,35 +22,27 @@ local UIStyle = require(script.Parent.UIStyle)
 local HUDController = {}
 HUDController.__index = HUDController
 
-local P = UIStyle.Palette
+local C = UIStyle.Cozy
 
 local THEME = {
-	Bg = P.BgDark,
-	BgBottom = Color3.fromRGB(36, 24, 68),
-	Panel = P.Panel,
-	Stroke = P.Cyan,
-	StrokeSoft = P.Purple,
-	Text = P.Text,
-	Muted = P.Muted,
-	Accent = P.Cyan,
-	Stamina = P.Lime,
-	StaminaLow = P.Orange,
-	StaminaExhaust = P.CoralRed,
-	ChargeLow = P.Cyan,
-	ChargeMid = P.Gold,
-	ChargeHigh = P.Pink,
-	Curve = Color3.fromRGB(116, 214, 255),
-	Volley = P.Gold,
-	Bicycle = P.Pink,
-	Goal = P.Gold,
-	WaveUp = Color3.fromRGB(64, 244, 134),
-	WaveDown = Color3.fromRGB(255, 72, 92),
-	ExitLobbyBg = Color3.fromRGB(224, 64, 114),
-	ExitLobbyBgDark = Color3.fromRGB(164, 38, 86),
-	ExitLobbyStroke = Color3.fromRGB(255, 186, 212),
+	Cream = C.Cream,
+	CreamAlt = C.CreamAlt,
+	CreamDeep = C.CreamDeep,
+	Border = C.Border,
+	Cocoa = C.Cocoa,
+	CocoaSoft = C.CocoaSoft,
+	White = C.White,
+	Stamina = C.Sage,
+	StaminaLow = C.Peach,
+	StaminaExhaust = C.Coral,
+	ChargeLow = C.Sky,
+	ChargeMid = C.Butter,
+	ChargeHigh = C.Coral,
+	WaveUp = C.Sage,
+	WaveDown = C.Coral,
 }
 
-local RATING_WAVE_DURATION = 0.78
+local RATING_WAVE_DURATION = 0.65
 local RATING_DELTA_DURATION = 1.25
 
 type VerticalMeterSet = {
@@ -71,15 +60,15 @@ type VerticalMeterSet = {
 
 local function getRatingColor(rating: number): Color3
 	if rating >= 8.5 then
-		return P.Gold
+		return C.ButterDark
 	elseif rating >= 7.2 then
-		return P.Lime
+		return C.SageDark
 	elseif rating >= 6.0 then
-		return P.Cyan
+		return C.SkyDark
 	elseif rating >= 5.0 then
-		return P.Orange
+		return C.Peach
 	end
-	return P.CoralRed
+	return C.CoralDark
 end
 
 local function evaluateLiveClockText(): (string, boolean)
@@ -108,7 +97,7 @@ end
 local function buildVerticalMeterPair(parent: Instance): VerticalMeterSet
 	local stamGroup = Instance.new("Frame")
 	stamGroup.Name = "StaminaBarGroup"
-	stamGroup.Size = UDim2.new(0, 18, 0, 108)
+	stamGroup.Size = UDim2.new(0, 18, 0, 106)
 	stamGroup.Position = UDim2.new(0, 0, 0, 0)
 	stamGroup.BackgroundTransparency = 1
 	stamGroup.BorderSizePixel = 0
@@ -119,16 +108,16 @@ local function buildVerticalMeterPair(parent: Instance): VerticalMeterSet
 	local stamTrack = Instance.new("Frame")
 	stamTrack.Name = "StaminaTrack"
 	stamTrack.AnchorPoint = Vector2.new(0.5, 0)
-	stamTrack.Size = UDim2.new(0, 9, 0, 88)
+	stamTrack.Size = UDim2.new(0, 10, 0, 86)
 	stamTrack.Position = UDim2.new(0.5, 0, 0, 14)
-	stamTrack.BackgroundColor3 = Color3.fromRGB(14, 12, 30)
-	stamTrack.BackgroundTransparency = 0.14
+	stamTrack.BackgroundColor3 = C.Cream
+	stamTrack.BackgroundTransparency = 0.08
 	stamTrack.BorderSizePixel = 0
 	stamTrack.ClipsDescendants = true
 	stamTrack.ZIndex = 5
 	stamTrack.Parent = stamGroup
-	UIStyle.addCorner(stamTrack, 5)
-	local stamStroke = UIStyle.addBorder(stamTrack, Color3.fromRGB(116, 245, 146), 1.5, 0.15)
+	UIStyle.addCorner(stamTrack, 6)
+	local stamStroke = UIStyle.addBorder(stamTrack, C.Border, 1.6, 0.08)
 
 	local stamFill = Instance.new("Frame")
 	stamFill.Name = "Fill"
@@ -139,37 +128,24 @@ local function buildVerticalMeterPair(parent: Instance): VerticalMeterSet
 	stamFill.BorderSizePixel = 0
 	stamFill.ZIndex = 6
 	stamFill.Parent = stamTrack
-	UIStyle.addCorner(stamFill, 4)
-	UIStyle.addGradient(stamFill, Color3.fromRGB(255, 255, 255), Color3.fromRGB(186, 206, 224), 90)
-
-	for _, frac in { 0.25, 0.5, 0.75 } do
-		local tick = Instance.new("Frame")
-		tick.Name = "Tick"
-		tick.Size = UDim2.new(1, 0, 0, 1)
-		tick.Position = UDim2.new(0, 0, frac, 0)
-		tick.BackgroundColor3 = P.InkDark
-		tick.BackgroundTransparency = 0.45
-		tick.BorderSizePixel = 0
-		tick.ZIndex = 7
-		tick.Parent = stamTrack
-	end
+	UIStyle.addCorner(stamFill, 5)
 
 	local stamTag = Instance.new("TextLabel")
 	stamTag.Name = "Tag"
 	stamTag.Size = UDim2.new(1, 0, 0, 13)
 	stamTag.Position = UDim2.new(0, 0, 0, 0)
 	stamTag.BackgroundTransparency = 1
-	stamTag.Font = Enum.Font.GothamBlack
+	stamTag.Font = Enum.Font.FredokaOne
 	stamTag.Text = "S"
-	stamTag.TextColor3 = THEME.Stamina
-	stamTag.TextSize = 10
+	stamTag.TextColor3 = C.Cream
+	stamTag.TextSize = 11
 	stamTag.ZIndex = 7
 	stamTag.Parent = stamGroup
-	UIStyle.addTextOutline(stamTag, P.InkDark, 1.3)
+	UIStyle.addTextOutline(stamTag, C.Cocoa, 1.4, 0.15)
 
 	local powerGroup = Instance.new("Frame")
 	powerGroup.Name = "PowerBarGroup"
-	powerGroup.Size = UDim2.new(0, 22, 0, 108)
+	powerGroup.Size = UDim2.new(0, 22, 0, 106)
 	powerGroup.Position = UDim2.new(0, 20, 0, 0)
 	powerGroup.BackgroundTransparency = 1
 	powerGroup.BorderSizePixel = 0
@@ -180,16 +156,16 @@ local function buildVerticalMeterPair(parent: Instance): VerticalMeterSet
 	local powerTrack = Instance.new("Frame")
 	powerTrack.Name = "PowerTrack"
 	powerTrack.AnchorPoint = Vector2.new(0.5, 0)
-	powerTrack.Size = UDim2.new(0, 12, 0, 88)
+	powerTrack.Size = UDim2.new(0, 12, 0, 86)
 	powerTrack.Position = UDim2.new(0.5, 0, 0, 14)
-	powerTrack.BackgroundColor3 = Color3.fromRGB(14, 12, 30)
-	powerTrack.BackgroundTransparency = 0.10
+	powerTrack.BackgroundColor3 = C.Cream
+	powerTrack.BackgroundTransparency = 0.06
 	powerTrack.BorderSizePixel = 0
 	powerTrack.ClipsDescendants = true
 	powerTrack.ZIndex = 5
 	powerTrack.Parent = powerGroup
-	UIStyle.addCorner(powerTrack, 6)
-	local powerStroke = UIStyle.addBorder(powerTrack, P.Cyan, 1.8, 0.08)
+	UIStyle.addCorner(powerTrack, 7)
+	local powerStroke = UIStyle.addBorder(powerTrack, C.Border, 1.8, 0.06)
 
 	local powerFill = Instance.new("Frame")
 	powerFill.Name = "Fill"
@@ -200,33 +176,20 @@ local function buildVerticalMeterPair(parent: Instance): VerticalMeterSet
 	powerFill.BorderSizePixel = 0
 	powerFill.ZIndex = 6
 	powerFill.Parent = powerTrack
-	UIStyle.addCorner(powerFill, 5)
-	UIStyle.addGradient(powerFill, Color3.fromRGB(255, 255, 255), Color3.fromRGB(198, 206, 228), 90)
-
-	for _, frac in { 0.25, 0.5, 0.75 } do
-		local tick = Instance.new("Frame")
-		tick.Name = "Tick"
-		tick.Size = UDim2.new(1, 0, 0, 1)
-		tick.Position = UDim2.new(0, 0, frac, 0)
-		tick.BackgroundColor3 = P.InkDark
-		tick.BackgroundTransparency = 0.42
-		tick.BorderSizePixel = 0
-		tick.ZIndex = 7
-		tick.Parent = powerTrack
-	end
+	UIStyle.addCorner(powerFill, 6)
 
 	local powerTag = Instance.new("TextLabel")
 	powerTag.Name = "Tag"
 	powerTag.Size = UDim2.new(1, 0, 0, 13)
 	powerTag.Position = UDim2.new(0, 0, 0, 0)
 	powerTag.BackgroundTransparency = 1
-	powerTag.Font = Enum.Font.GothamBlack
+	powerTag.Font = Enum.Font.FredokaOne
 	powerTag.Text = "P"
-	powerTag.TextColor3 = P.Cyan
-	powerTag.TextSize = 10
+	powerTag.TextColor3 = C.Cream
+	powerTag.TextSize = 11
 	powerTag.ZIndex = 7
 	powerTag.Parent = powerGroup
-	UIStyle.addTextOutline(powerTag, P.InkDark, 1.3)
+	UIStyle.addTextOutline(powerTag, C.Cocoa, 1.4, 0.15)
 
 	return {
 		StamGroup = stamGroup,
@@ -263,279 +226,198 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	gui.Parent = playerGui
 
 	-- =========================================================================
-	-- 1. SHARP, CLEAN BROADCAST SCOREBOARD & ATTACHED FIFA TIME CARD
+	-- 1. MINIMAL COZY SCOREBOARD & ATTACHED TIME PILL
 	-- =========================================================================
 	local scoreFrame = Instance.new("Frame")
 	scoreFrame.Name = "Scoreboard"
 	scoreFrame.AnchorPoint = Vector2.new(0.5, 0)
-	scoreFrame.Size = UDim2.new(0, 396, 0, 42)
-	scoreFrame.Position = UDim2.new(0.5, 0, 0, 12)
+	scoreFrame.Size = UDim2.new(0, 384, 0, 44)
+	scoreFrame.Position = UDim2.new(0.5, 0, 0, 14)
 	scoreFrame.BackgroundTransparency = 1
 	scoreFrame.BorderSizePixel = 0
 	scoreFrame.ZIndex = 4
 	scoreFrame.Parent = gui
 
-	local scoreDrop = Instance.new("Frame")
-	scoreDrop.Name = "BroadcastShadow"
-	scoreDrop.Size = UDim2.new(1, 0, 1, 0)
-	scoreDrop.Position = UDim2.new(0, 0, 0, 3)
-	scoreDrop.BackgroundColor3 = Color3.fromRGB(4, 6, 12)
-	scoreDrop.BackgroundTransparency = 0.55
-	scoreDrop.BorderSizePixel = 0
-	scoreDrop.ZIndex = 3
-	scoreDrop.Parent = scoreFrame
-	UIStyle.addCorner(scoreDrop, 4)
-
 	local scoreBug = Instance.new("Frame")
 	scoreBug.Name = "ScoreBug"
-	scoreBug.Size = UDim2.new(0, 266, 1, 0)
+	scoreBug.Size = UDim2.new(0, 250, 1, 0)
 	scoreBug.Position = UDim2.new(0, 0, 0, 0)
-	scoreBug.BackgroundColor3 = Color3.fromRGB(13, 16, 24)
-	scoreBug.BackgroundTransparency = 0.04
+	scoreBug.BackgroundColor3 = C.Cream
 	scoreBug.BorderSizePixel = 0
-	scoreBug.ClipsDescendants = true
 	scoreBug.ZIndex = 5
 	scoreBug.Parent = scoreFrame
-	UIStyle.addCorner(scoreBug, 4)
-	UIStyle.addGradient(scoreBug, Color3.fromRGB(20, 24, 36), Color3.fromRGB(11, 14, 22), 90)
-	UIStyle.addBorder(scoreBug, Color3.fromRGB(68, 78, 102), 1.2, 0.15)
-
-	local redStrip = Instance.new("Frame")
-	redStrip.Name = "RedStrip"
-	redStrip.Size = UDim2.new(0, 5, 1, 0)
-	redStrip.Position = UDim2.new(0, 0, 0, 0)
-	redStrip.BackgroundColor3 = Config.Lobby.RedColor
-	redStrip.BorderSizePixel = 0
-	redStrip.ZIndex = 7
-	redStrip.Parent = scoreBug
-
-	local redPlate = Instance.new("Frame")
-	redPlate.Name = "RedPlate"
-	redPlate.Size = UDim2.new(0, 82, 1, 0)
-	redPlate.Position = UDim2.new(0, 5, 0, 0)
-	redPlate.BackgroundColor3 = Color3.fromRGB(44, 18, 24)
-	redPlate.BackgroundTransparency = 0.25
-	redPlate.BorderSizePixel = 0
-	redPlate.ZIndex = 6
-	redPlate.Parent = scoreBug
-	UIStyle.addGradient(redPlate, Color3.fromRGB(64, 22, 30), Color3.fromRGB(24, 14, 22), 0)
+	UIStyle.addCorner(scoreBug, 22)
+	UIStyle.addBorder(scoreBug, C.Border, 2.0, 0.05)
+	UIStyle.addCozyShadow(scoreBug, 22, 3, 0.80)
 
 	local redBadge = Instance.new("TextLabel")
 	redBadge.Name = "RedBadge"
-	redBadge.Size = UDim2.new(1, -8, 1, 0)
-	redBadge.Position = UDim2.new(0, 8, 0, 0)
-	redBadge.BackgroundTransparency = 1
-	redBadge.Font = Enum.Font.GothamBlack
+	redBadge.Size = UDim2.new(0, 62, 0, 28)
+	redBadge.Position = UDim2.new(0, 8, 0.5, -14)
+	redBadge.BackgroundColor3 = C.Coral
+	redBadge.BorderSizePixel = 0
+	redBadge.Font = Enum.Font.FredokaOne
 	redBadge.Text = "RED"
-	redBadge.TextColor3 = Color3.fromRGB(248, 250, 255)
-	redBadge.TextSize = 15
-	redBadge.TextXAlignment = Enum.TextXAlignment.Left
+	redBadge.TextColor3 = C.White
+	redBadge.TextSize = 14
 	redBadge.ZIndex = 7
-	redBadge.Parent = redPlate
-
-	local scoreWell = Instance.new("Frame")
-	scoreWell.Name = "ScoreWell"
-	scoreWell.Size = UDim2.new(0, 92, 1, 0)
-	scoreWell.Position = UDim2.new(0, 87, 0, 0)
-	scoreWell.BackgroundColor3 = Color3.fromRGB(8, 10, 16)
-	scoreWell.BorderSizePixel = 0
-	scoreWell.ZIndex = 6
-	scoreWell.Parent = scoreBug
-
-	for _, xOff in { 0, 91 } do
-		local sep = Instance.new("Frame")
-		sep.Size = UDim2.new(0, 1, 1, 0)
-		sep.Position = UDim2.new(0, xOff, 0, 0)
-		sep.BackgroundColor3 = Color3.fromRGB(54, 64, 86)
-		sep.BackgroundTransparency = 0.35
-		sep.BorderSizePixel = 0
-		sep.ZIndex = 7
-		sep.Parent = scoreWell
-	end
+	redBadge.Parent = scoreBug
+	UIStyle.addCorner(redBadge, 14)
 
 	local redScoreLbl = Instance.new("TextLabel")
 	redScoreLbl.Name = "RedScore"
 	redScoreLbl.Size = UDim2.new(0, 38, 1, 0)
-	redScoreLbl.Position = UDim2.new(0, 4, 0, 0)
+	redScoreLbl.Position = UDim2.new(0, 74, 0, 0)
 	redScoreLbl.BackgroundTransparency = 1
-	redScoreLbl.Font = Enum.Font.GothamBlack
+	redScoreLbl.Font = Enum.Font.FredokaOne
 	redScoreLbl.Text = "0"
-	redScoreLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	redScoreLbl.TextColor3 = C.Cocoa
 	redScoreLbl.TextSize = 24
 	redScoreLbl.ZIndex = 7
-	redScoreLbl.Parent = scoreWell
+	redScoreLbl.Parent = scoreBug
 
 	local dashLbl = Instance.new("TextLabel")
-	dashLbl.Size = UDim2.new(0, 12, 1, 0)
-	dashLbl.Position = UDim2.new(0.5, -6, 0, -1)
+	dashLbl.Size = UDim2.new(0, 18, 1, 0)
+	dashLbl.Position = UDim2.new(0.5, -9, 0, -1)
 	dashLbl.BackgroundTransparency = 1
 	dashLbl.Font = Enum.Font.GothamBold
 	dashLbl.Text = "–"
-	dashLbl.TextColor3 = Color3.fromRGB(116, 128, 156)
+	dashLbl.TextColor3 = C.CocoaSoft
 	dashLbl.TextSize = 18
 	dashLbl.ZIndex = 7
-	dashLbl.Parent = scoreWell
+	dashLbl.Parent = scoreBug
 
 	local blueScoreLbl = Instance.new("TextLabel")
 	blueScoreLbl.Name = "BlueScore"
 	blueScoreLbl.Size = UDim2.new(0, 38, 1, 0)
-	blueScoreLbl.Position = UDim2.new(1, -42, 0, 0)
+	blueScoreLbl.Position = UDim2.new(1, -112, 0, 0)
 	blueScoreLbl.BackgroundTransparency = 1
-	blueScoreLbl.Font = Enum.Font.GothamBlack
+	blueScoreLbl.Font = Enum.Font.FredokaOne
 	blueScoreLbl.Text = "0"
-	blueScoreLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	blueScoreLbl.TextColor3 = C.Cocoa
 	blueScoreLbl.TextSize = 24
 	blueScoreLbl.ZIndex = 7
-	blueScoreLbl.Parent = scoreWell
-
-	local bluePlate = Instance.new("Frame")
-	bluePlate.Name = "BluePlate"
-	bluePlate.Size = UDim2.new(0, 82, 1, 0)
-	bluePlate.Position = UDim2.new(0, 179, 0, 0)
-	bluePlate.BackgroundColor3 = Color3.fromRGB(16, 28, 52)
-	bluePlate.BackgroundTransparency = 0.25
-	bluePlate.BorderSizePixel = 0
-	bluePlate.ZIndex = 6
-	bluePlate.Parent = scoreBug
-	UIStyle.addGradient(bluePlate, Color3.fromRGB(20, 26, 42), Color3.fromRGB(22, 48, 92), 0)
+	blueScoreLbl.Parent = scoreBug
 
 	local blueBadge = Instance.new("TextLabel")
 	blueBadge.Name = "BlueBadge"
-	blueBadge.Size = UDim2.new(1, -8, 1, 0)
-	blueBadge.Position = UDim2.new(0, 0, 0, 0)
-	blueBadge.BackgroundTransparency = 1
-	blueBadge.Font = Enum.Font.GothamBlack
+	blueBadge.Size = UDim2.new(0, 62, 0, 28)
+	blueBadge.Position = UDim2.new(1, -70, 0.5, -14)
+	blueBadge.BackgroundColor3 = C.Sky
+	blueBadge.BorderSizePixel = 0
+	blueBadge.Font = Enum.Font.FredokaOne
 	blueBadge.Text = "BLUE"
-	blueBadge.TextColor3 = Color3.fromRGB(248, 250, 255)
-	blueBadge.TextSize = 15
-	blueBadge.TextXAlignment = Enum.TextXAlignment.Right
+	blueBadge.TextColor3 = C.White
+	blueBadge.TextSize = 14
 	blueBadge.ZIndex = 7
-	blueBadge.Parent = bluePlate
-
-	local blueStrip = Instance.new("Frame")
-	blueStrip.Name = "BlueStrip"
-	blueStrip.Size = UDim2.new(0, 5, 1, 0)
-	blueStrip.Position = UDim2.new(1, -5, 0, 0)
-	blueStrip.BackgroundColor3 = Config.Lobby.BlueColor
-	blueStrip.BorderSizePixel = 0
-	blueStrip.ZIndex = 7
-	blueStrip.Parent = scoreBug
+	blueBadge.Parent = scoreBug
+	UIStyle.addCorner(blueBadge, 14)
 
 	local timeCard = Instance.new("Frame")
 	timeCard.Name = "TimeCard"
 	timeCard.Size = UDim2.new(0, 126, 1, 0)
-	timeCard.Position = UDim2.new(0, 270, 0, 0)
-	timeCard.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
-	timeCard.BackgroundTransparency = 0.04
+	timeCard.Position = UDim2.new(0, 258, 0, 0)
+	timeCard.BackgroundColor3 = C.Cream
 	timeCard.BorderSizePixel = 0
-	timeCard.ClipsDescendants = true
 	timeCard.ZIndex = 5
 	timeCard.Parent = scoreFrame
-	UIStyle.addCorner(timeCard, 4)
-	UIStyle.addGradient(timeCard, Color3.fromRGB(24, 30, 44), Color3.fromRGB(13, 16, 26), 90)
-	UIStyle.addBorder(timeCard, Color3.fromRGB(68, 78, 102), 1.2, 0.15)
-
-	local timeAccentBar = Instance.new("Frame")
-	timeAccentBar.Name = "TimeAccentBar"
-	timeAccentBar.Size = UDim2.new(1, 0, 0, 2)
-	timeAccentBar.Position = UDim2.new(0, 0, 0, 0)
-	timeAccentBar.BackgroundColor3 = Color3.fromRGB(78, 228, 126)
-	timeAccentBar.BorderSizePixel = 0
-	timeAccentBar.ZIndex = 7
-	timeAccentBar.Parent = timeCard
+	UIStyle.addCorner(timeCard, 22)
+	UIStyle.addBorder(timeCard, C.Border, 2.0, 0.05)
+	UIStyle.addCozyShadow(timeCard, 22, 3, 0.80)
 
 	local liveDot = Instance.new("Frame")
 	liveDot.Name = "LiveDot"
 	liveDot.AnchorPoint = Vector2.new(0.5, 0.5)
-	liveDot.Size = UDim2.new(0, 6, 0, 6)
-	liveDot.Position = UDim2.new(0, 12, 0.5, 1)
-	liveDot.BackgroundColor3 = Color3.fromRGB(78, 228, 126)
+	liveDot.Size = UDim2.new(0, 7, 0, 7)
+	liveDot.Position = UDim2.new(0, 14, 0.5, 0)
+	liveDot.BackgroundColor3 = C.Sage
 	liveDot.BorderSizePixel = 0
 	liveDot.ZIndex = 7
 	liveDot.Parent = timeCard
-	UIStyle.addCorner(liveDot, 3)
+	UIStyle.addCorner(liveDot, 4)
 
 	local halfBadge = Instance.new("TextLabel")
 	halfBadge.Name = "HalfBadge"
-	halfBadge.Size = UDim2.new(0, 34, 0, 20)
-	halfBadge.Position = UDim2.new(0, 20, 0.5, -9)
-	halfBadge.BackgroundColor3 = Color3.fromRGB(28, 34, 52)
+	halfBadge.Size = UDim2.new(0, 34, 0, 22)
+	halfBadge.Position = UDim2.new(0, 22, 0.5, -11)
+	halfBadge.BackgroundColor3 = C.CreamAlt
 	halfBadge.BorderSizePixel = 0
 	halfBadge.Font = Enum.Font.GothamBlack
 	halfBadge.Text = "1ST"
-	halfBadge.TextColor3 = Color3.fromRGB(214, 224, 242)
-	halfBadge.TextSize = 11
+	halfBadge.TextColor3 = C.CocoaSoft
+	halfBadge.TextSize = 10
 	halfBadge.ZIndex = 7
 	halfBadge.Parent = timeCard
-	UIStyle.addCorner(halfBadge, 3)
+	UIStyle.addCorner(halfBadge, 11)
 
 	local timerText = Instance.new("TextLabel")
 	timerText.Name = "TimerText"
-	timerText.Size = UDim2.new(0, 66, 1, -2)
-	timerText.Position = UDim2.new(1, -68, 0, 2)
+	timerText.Size = UDim2.new(0, 62, 1, 0)
+	timerText.Position = UDim2.new(1, -68, 0, 0)
 	timerText.BackgroundTransparency = 1
-	timerText.Font = Enum.Font.GothamBlack
+	timerText.Font = Enum.Font.FredokaOne
 	timerText.Text = "00:00"
-	timerText.TextColor3 = Color3.fromRGB(252, 254, 255)
+	timerText.TextColor3 = C.Cocoa
 	timerText.TextSize = 18
 	timerText.TextXAlignment = Enum.TextXAlignment.Center
 	timerText.ZIndex = 7
 	timerText.Parent = timeCard
 
-	-- 1B. Crisp Practice Field Banner (replaces Scoreboard when in Practice Mode)
+	-- 1B. Cozy Practice Field Pill
 	local practiceBanner = Instance.new("Frame")
 	practiceBanner.Name = "PracticeBanner"
 	practiceBanner.AnchorPoint = Vector2.new(0.5, 0)
-	practiceBanner.Size = UDim2.new(0, 336, 0, 38)
-	practiceBanner.Position = UDim2.new(0.5, 0, 0, 12)
-	practiceBanner.BackgroundColor3 = Color3.fromRGB(14, 24, 24)
-	practiceBanner.BackgroundTransparency = 0.05
+	practiceBanner.Size = UDim2.new(0, 310, 0, 40)
+	practiceBanner.Position = UDim2.new(0.5, 0, 0, 14)
+	practiceBanner.BackgroundColor3 = C.Cream
 	practiceBanner.BorderSizePixel = 0
 	practiceBanner.Visible = false
 	practiceBanner.ZIndex = 5
 	practiceBanner.Parent = gui
-	UIStyle.addCorner(practiceBanner, 4)
-	UIStyle.addGradient(practiceBanner, Color3.fromRGB(20, 42, 38), Color3.fromRGB(12, 22, 22), 90)
-	UIStyle.addBorder(practiceBanner, Color3.fromRGB(78, 228, 152), 1.4, 0.10)
+	UIStyle.addCorner(practiceBanner, 20)
+	UIStyle.addBorder(practiceBanner, C.Sage, 2.0, 0.15)
+	UIStyle.addCozyShadow(practiceBanner, 20, 3, 0.80)
 
-	local practiceAccent = Instance.new("Frame")
-	practiceAccent.Size = UDim2.new(1, 0, 0, 2)
-	practiceAccent.BackgroundColor3 = P.Lime
-	practiceAccent.BorderSizePixel = 0
-	practiceAccent.ZIndex = 7
-	practiceAccent.Parent = practiceBanner
+	local practiceDot = Instance.new("Frame")
+	practiceDot.Size = UDim2.new(0, 9, 0, 9)
+	practiceDot.Position = UDim2.new(0, 16, 0.5, -4)
+	practiceDot.BackgroundColor3 = C.Sage
+	practiceDot.BorderSizePixel = 0
+	practiceDot.ZIndex = 7
+	practiceDot.Parent = practiceBanner
+	UIStyle.addCorner(practiceDot, 5)
 
 	local practiceText = Instance.new("TextLabel")
-	practiceText.Size = UDim2.fromScale(1, 1)
+	practiceText.Size = UDim2.new(1, -28, 1, 0)
+	practiceText.Position = UDim2.new(0, 22, 0, 0)
 	practiceText.BackgroundTransparency = 1
-	practiceText.Font = Enum.Font.GothamBlack
-	practiceText.Text = "PRACTICE FIELD  •  PRESS [T] TO RESET"
-	practiceText.TextColor3 = Color3.fromRGB(236, 255, 244)
-	practiceText.TextSize = 13
+	practiceText.Font = Enum.Font.FredokaOne
+	practiceText.Text = "Practice Field  •  [T] Reset"
+	practiceText.TextColor3 = C.Cocoa
+	practiceText.TextSize = 15
 	practiceText.ZIndex = 7
 	practiceText.Parent = practiceBanner
 
 	-- =========================================================================
-	-- 2. TOP-RIGHT PRACTICE DEFENDER TOGGLE + EXIT TO LOBBY BUTTONS
+	-- 2. TOP-RIGHT PRACTICE DEFENDER & EXIT TO LOBBY PILLS
 	-- =========================================================================
 	local defenderBtn = Instance.new("TextButton")
 	defenderBtn.Name = "TogglePracticeDefenderButton"
-	defenderBtn.Size = UDim2.new(0, 148, 0, 38)
-	defenderBtn.Position = UDim2.new(1, -318, 0, 16)
-	defenderBtn.BackgroundColor3 = Color3.fromRGB(34, 28, 66)
+	defenderBtn.Size = UDim2.new(0, 146, 0, 38)
+	defenderBtn.Position = UDim2.new(1, -314, 0, 16)
+	defenderBtn.BackgroundColor3 = C.Cream
 	defenderBtn.BorderSizePixel = 0
 	defenderBtn.AutoButtonColor = true
-	defenderBtn.Font = Enum.Font.GothamBlack
-	defenderBtn.Text = "+ DEFENDER: OFF"
-	defenderBtn.TextColor3 = Color3.fromRGB(220, 228, 248)
-	defenderBtn.TextSize = 12
+	defenderBtn.Font = Enum.Font.FredokaOne
+	defenderBtn.Text = "+ Defender: Off"
+	defenderBtn.TextColor3 = C.Cocoa
+	defenderBtn.TextSize = 14
 	defenderBtn.Visible = false
 	defenderBtn.ZIndex = 5
 	defenderBtn.Parent = gui
-	UIStyle.addCorner(defenderBtn, 11)
-	local defenderBtnStroke = UIStyle.addBorder(defenderBtn, P.Purple, 2.0)
-	UIStyle.addSlopShadow(defenderBtn, 11, 3)
-	UIStyle.addTextOutline(defenderBtn, P.InkDark, 1.4)
+	UIStyle.addCorner(defenderBtn, 19)
+	local defenderBtnStroke = UIStyle.addBorder(defenderBtn, C.Border, 2.0, 0.05)
+	UIStyle.addCozyShadow(defenderBtn, 19, 3, 0.80)
 
 	defenderBtn.MouseButton1Click:Connect(function()
 		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
@@ -547,25 +429,21 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 
 	local exitBtn = Instance.new("TextButton")
 	exitBtn.Name = "ExitToLobbyButton"
-	exitBtn.Size = UDim2.new(0, 146, 0, 38)
-	exitBtn.Position = UDim2.new(1, -162, 0, 16)
-	exitBtn.BackgroundColor3 = THEME.ExitLobbyBg
+	exitBtn.Size = UDim2.new(0, 142, 0, 38)
+	exitBtn.Position = UDim2.new(1, -158, 0, 16)
+	exitBtn.BackgroundColor3 = C.Coral
 	exitBtn.BorderSizePixel = 0
 	exitBtn.AutoButtonColor = true
-	exitBtn.Font = Enum.Font.GothamBlack
-	exitBtn.Text = "EXIT TO LOBBY"
-	exitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	exitBtn.TextSize = 13
+	exitBtn.Font = Enum.Font.FredokaOne
+	exitBtn.Text = "Exit to Lobby"
+	exitBtn.TextColor3 = C.White
+	exitBtn.TextSize = 14
 	exitBtn.Visible = false
 	exitBtn.ZIndex = 5
 	exitBtn.Parent = gui
-
-	UIStyle.addCorner(exitBtn, 11)
-	UIStyle.addGradient(exitBtn, THEME.ExitLobbyBg, THEME.ExitLobbyBgDark, 90)
-	UIStyle.addBorder(exitBtn, THEME.ExitLobbyStroke, 2.0)
-	UIStyle.addSoftGlow(exitBtn, P.Pink, 11, 4, 0.82)
-	UIStyle.addSlopShadow(exitBtn, 11, 3)
-	UIStyle.addTextOutline(exitBtn, Color3.fromRGB(74, 14, 42), 1.5)
+	UIStyle.addCorner(exitBtn, 19)
+	UIStyle.addBorder(exitBtn, C.CoralDark, 1.8, 0.25)
+	UIStyle.addCozyShadow(exitBtn, 19, 3, 0.80)
 
 	exitBtn.MouseButton1Click:Connect(function()
 		if self.OnExitToLobby then
@@ -574,28 +452,23 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	end)
 
 	-- =========================================================================
-	-- 2B. RIGHT-SIDE LIVE PLAYER RATING + GOALS & ASSISTS CARD + GREEN/RED WAVE
+	-- 2B. MINIMAL RIGHT-SIDE LIVE RATING + GOALS & ASSISTS CARD
 	-- =========================================================================
 	local ratingCard = Instance.new("TextButton")
 	ratingCard.Name = "LivePlayerRatingCard"
 	ratingCard.AnchorPoint = Vector2.new(1, 0)
-	ratingCard.Size = UDim2.new(0, 198, 0, 82)
-	ratingCard.Position = UDim2.new(1, -16, 0, 66)
-	ratingCard.BackgroundColor3 = THEME.Bg
-	ratingCard.BackgroundTransparency = 0.06
+	ratingCard.Size = UDim2.new(0, 194, 0, 82)
+	ratingCard.Position = UDim2.new(1, -16, 0, 64)
+	ratingCard.BackgroundColor3 = C.Cream
 	ratingCard.BorderSizePixel = 0
 	ratingCard.AutoButtonColor = false
 	ratingCard.Text = ""
 	ratingCard.Visible = false
 	ratingCard.ZIndex = 5
 	ratingCard.Parent = gui
-
-	UIStyle.addCorner(ratingCard, 13)
-	UIStyle.addGradient(ratingCard, Color3.fromRGB(38, 26, 78), Color3.fromRGB(20, 16, 46), 90)
-	local ratingCardStroke = UIStyle.addBorder(ratingCard, P.Cyan, 2.0, 0.08)
-	UIStyle.addSoftGlow(ratingCard, P.Purple, 13, 4, 0.82)
-	UIStyle.addSlopShadow(ratingCard, 13, 3)
-	UIStyle.addTopGloss(ratingCard, 13, 3)
+	UIStyle.addCorner(ratingCard, 18)
+	local ratingCardStroke = UIStyle.addBorder(ratingCard, C.Border, 2.0, 0.05)
+	UIStyle.addCozyShadow(ratingCard, 18, 3, 0.80)
 
 	local cardWaveClip = Instance.new("Frame")
 	cardWaveClip.Name = "RatingCardWaveClip"
@@ -606,7 +479,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	cardWaveClip.Active = false
 	cardWaveClip.ZIndex = 6
 	cardWaveClip.Parent = ratingCard
-	UIStyle.addCorner(cardWaveClip, 13)
+	UIStyle.addCorner(cardWaveClip, 18)
 
 	local cardWaveFill = Instance.new("Frame")
 	cardWaveFill.Name = "CardWaveFill"
@@ -618,84 +491,26 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	cardWaveFill.ZIndex = 6
 	cardWaveFill.Parent = cardWaveClip
 
-	local cardWaveBar = Instance.new("Frame")
-	cardWaveBar.Name = "CardWaveSweep"
-	cardWaveBar.AnchorPoint = Vector2.new(0.5, 0.5)
-	cardWaveBar.Size = UDim2.new(0, 74, 2.0, 0)
-	cardWaveBar.Position = UDim2.new(-0.4, 0, 0.5, 0)
-	cardWaveBar.Rotation = 18
-	cardWaveBar.BackgroundColor3 = THEME.WaveUp
-	cardWaveBar.BackgroundTransparency = 1
-	cardWaveBar.BorderSizePixel = 0
-	cardWaveBar.Active = false
-	cardWaveBar.ZIndex = 6
-	cardWaveBar.Parent = cardWaveClip
-	local cardWaveGrad = Instance.new("UIGradient")
-	cardWaveGrad.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0.0, 1),
-		NumberSequenceKeypoint.new(0.35, 0.25),
-		NumberSequenceKeypoint.new(0.5, 0.05),
-		NumberSequenceKeypoint.new(0.65, 0.25),
-		NumberSequenceKeypoint.new(1.0, 1),
-	})
-	cardWaveGrad.Parent = cardWaveBar
-
 	local ratingBadge = Instance.new("Frame")
 	ratingBadge.Name = "RatingBadge"
-	ratingBadge.Size = UDim2.new(0, 66, 0, 50)
+	ratingBadge.Size = UDim2.new(0, 64, 0, 48)
 	ratingBadge.Position = UDim2.new(0, 9, 0, 8)
-	ratingBadge.BackgroundColor3 = Color3.fromRGB(24, 20, 48)
+	ratingBadge.BackgroundColor3 = C.CreamAlt
 	ratingBadge.BorderSizePixel = 0
-	ratingBadge.ClipsDescendants = true
 	ratingBadge.Active = false
 	ratingBadge.ZIndex = 7
 	ratingBadge.Parent = ratingCard
-	UIStyle.addCorner(ratingBadge, 10)
-	local ratingBadgeStroke = UIStyle.addBorder(ratingBadge, P.Cyan, 1.8, 0.05)
-
-	local badgeWaveFill = Instance.new("Frame")
-	badgeWaveFill.Name = "BadgeWaveFill"
-	badgeWaveFill.AnchorPoint = Vector2.new(0.5, 1)
-	badgeWaveFill.Size = UDim2.fromScale(1, 1)
-	badgeWaveFill.Position = UDim2.fromScale(0.5, 1)
-	badgeWaveFill.BackgroundColor3 = THEME.WaveUp
-	badgeWaveFill.BackgroundTransparency = 1
-	badgeWaveFill.BorderSizePixel = 0
-	badgeWaveFill.Active = false
-	badgeWaveFill.ZIndex = 7
-	badgeWaveFill.Parent = ratingBadge
-	UIStyle.addCorner(badgeWaveFill, 10)
-
-	local badgeWaveSweep = Instance.new("Frame")
-	badgeWaveSweep.Name = "BadgeWaveSweep"
-	badgeWaveSweep.AnchorPoint = Vector2.new(0.5, 0.5)
-	badgeWaveSweep.Size = UDim2.new(1.8, 0, 0, 26)
-	badgeWaveSweep.Position = UDim2.new(0.5, 0, 1.35, 0)
-	badgeWaveSweep.Rotation = -12
-	badgeWaveSweep.BackgroundColor3 = THEME.WaveUp
-	badgeWaveSweep.BackgroundTransparency = 1
-	badgeWaveSweep.BorderSizePixel = 0
-	badgeWaveSweep.Active = false
-	badgeWaveSweep.ZIndex = 8
-	badgeWaveSweep.Parent = ratingBadge
-	local badgeWaveGrad = Instance.new("UIGradient")
-	badgeWaveGrad.Rotation = 90
-	badgeWaveGrad.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0.0, 1),
-		NumberSequenceKeypoint.new(0.45, 0.12),
-		NumberSequenceKeypoint.new(0.55, 0.12),
-		NumberSequenceKeypoint.new(1.0, 1),
-	})
-	badgeWaveGrad.Parent = badgeWaveSweep
+	UIStyle.addCorner(ratingBadge, 12)
+	local ratingBadgeStroke = UIStyle.addBorder(ratingBadge, C.Sky, 1.6, 0.25)
 
 	local ratingHeader = Instance.new("TextLabel")
 	ratingHeader.Size = UDim2.new(1, 0, 0, 14)
 	ratingHeader.Position = UDim2.new(0, 0, 0, 4)
 	ratingHeader.BackgroundTransparency = 1
-	ratingHeader.Font = Enum.Font.GothamBlack
+	ratingHeader.Font = Enum.Font.GothamBold
 	ratingHeader.Text = "RATING"
-	ratingHeader.TextColor3 = THEME.Muted
-	ratingHeader.TextSize = 9
+	ratingHeader.TextColor3 = C.CocoaSoft
+	ratingHeader.TextSize = 8
 	ratingHeader.Active = false
 	ratingHeader.ZIndex = 9
 	ratingHeader.Parent = ratingBadge
@@ -703,17 +518,16 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	local ratingValueLbl = Instance.new("TextLabel")
 	ratingValueLbl.Name = "RatingValue"
 	ratingValueLbl.AnchorPoint = Vector2.new(0.5, 0.5)
-	ratingValueLbl.Size = UDim2.new(1, 0, 0, 30)
-	ratingValueLbl.Position = UDim2.new(0.5, 0, 0, 32)
+	ratingValueLbl.Size = UDim2.new(1, 0, 0, 28)
+	ratingValueLbl.Position = UDim2.new(0.5, 0, 0, 31)
 	ratingValueLbl.BackgroundTransparency = 1
-	ratingValueLbl.Font = Enum.Font.GothamBlack
+	ratingValueLbl.Font = Enum.Font.FredokaOne
 	ratingValueLbl.Text = "6.0"
-	ratingValueLbl.TextColor3 = P.Cyan
-	ratingValueLbl.TextSize = 23
+	ratingValueLbl.TextColor3 = C.SkyDark
+	ratingValueLbl.TextSize = 22
 	ratingValueLbl.Active = false
 	ratingValueLbl.ZIndex = 9
 	ratingValueLbl.Parent = ratingBadge
-	UIStyle.addTextOutline(ratingValueLbl, P.InkDark, 1.8)
 
 	local ratingValueScale = Instance.new("UIScale")
 	ratingValueScale.Scale = 1
@@ -722,79 +536,76 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	local ratingDeltaToast = Instance.new("TextLabel")
 	ratingDeltaToast.Name = "RatingDeltaToast"
 	ratingDeltaToast.AnchorPoint = Vector2.new(1, 0)
-	ratingDeltaToast.Size = UDim2.new(0, 198, 0, 22)
+	ratingDeltaToast.Size = UDim2.new(0, 194, 0, 24)
 	ratingDeltaToast.Position = UDim2.new(1, -16, 0, 152)
-	ratingDeltaToast.BackgroundColor3 = Color3.fromRGB(16, 22, 34)
-	ratingDeltaToast.BackgroundTransparency = 0.14
+	ratingDeltaToast.BackgroundColor3 = C.Cream
+	ratingDeltaToast.BackgroundTransparency = 0.04
 	ratingDeltaToast.BorderSizePixel = 0
 	ratingDeltaToast.Font = Enum.Font.GothamBlack
 	ratingDeltaToast.Text = "+0.2  ON TARGET"
-	ratingDeltaToast.TextColor3 = THEME.WaveUp
-	ratingDeltaToast.TextSize = 11
+	ratingDeltaToast.TextColor3 = C.SageDark
+	ratingDeltaToast.TextSize = 10
 	ratingDeltaToast.Visible = false
 	ratingDeltaToast.ZIndex = 9
 	ratingDeltaToast.Parent = gui
-	UIStyle.addCorner(ratingDeltaToast, 7)
-	local ratingDeltaStroke = UIStyle.addBorder(ratingDeltaToast, THEME.WaveUp, 1.5, 0.10)
-	UIStyle.addTextOutline(ratingDeltaToast, P.InkDark, 1.4)
+	UIStyle.addCorner(ratingDeltaToast, 12)
+	local ratingDeltaStroke = UIStyle.addBorder(ratingDeltaToast, C.Sage, 1.6, 0.15)
 
 	local function makeMiniStatBox(name: string, xPos: number, labelTxt: string, accentCol: Color3): TextLabel
 		local box = Instance.new("Frame")
 		box.Name = name
-		box.Size = UDim2.new(0, 53, 0, 50)
+		box.Size = UDim2.new(0, 52, 0, 48)
 		box.Position = UDim2.new(0, xPos, 0, 8)
-		box.BackgroundColor3 = Color3.fromRGB(28, 22, 56)
+		box.BackgroundColor3 = C.CreamAlt
 		box.BorderSizePixel = 0
 		box.Active = false
 		box.ZIndex = 7
 		box.Parent = ratingCard
-		UIStyle.addCorner(box, 9)
-		UIStyle.addBorder(box, accentCol, 1.4, 0.32)
+		UIStyle.addCorner(box, 12)
+		UIStyle.addBorder(box, C.BorderSoft, 1.3, 0.15)
 
 		local topLbl = Instance.new("TextLabel")
 		topLbl.Size = UDim2.new(1, 0, 0, 14)
 		topLbl.Position = UDim2.new(0, 0, 0, 4)
 		topLbl.BackgroundTransparency = 1
-		topLbl.Font = Enum.Font.GothamBlack
+		topLbl.Font = Enum.Font.GothamBold
 		topLbl.Text = labelTxt
 		topLbl.TextColor3 = accentCol
-		topLbl.TextSize = 9
+		topLbl.TextSize = 8
 		topLbl.Active = false
 		topLbl.ZIndex = 8
 		topLbl.Parent = box
 
 		local valLbl = Instance.new("TextLabel")
 		valLbl.Name = "Value"
-		valLbl.Size = UDim2.new(1, 0, 0, 28)
+		valLbl.Size = UDim2.new(1, 0, 0, 26)
 		valLbl.Position = UDim2.new(0, 0, 0, 18)
 		valLbl.BackgroundTransparency = 1
-		valLbl.Font = Enum.Font.GothamBlack
+		valLbl.Font = Enum.Font.FredokaOne
 		valLbl.Text = "0"
-		valLbl.TextColor3 = THEME.Text
+		valLbl.TextColor3 = C.Cocoa
 		valLbl.TextSize = 20
 		valLbl.Active = false
 		valLbl.ZIndex = 8
 		valLbl.Parent = box
-		UIStyle.addTextOutline(valLbl, P.InkDark, 1.6)
 		return valLbl
 	end
 
-	local goalsValueLbl = makeMiniStatBox("GoalsBox", 81, "GOALS", P.Gold)
-	local assistsValueLbl = makeMiniStatBox("AssistsBox", 138, "ASSISTS", P.Cyan)
+	local goalsValueLbl = makeMiniStatBox("GoalsBox", 79, "GOALS", C.ButterDark)
+	local assistsValueLbl = makeMiniStatBox("AssistsBox", 135, "ASSISTS", C.SkyDark)
 
 	local tabHintLbl = Instance.new("TextLabel")
 	tabHintLbl.Name = "TabHint"
 	tabHintLbl.Size = UDim2.new(1, -16, 0, 16)
-	tabHintLbl.Position = UDim2.new(0, 8, 1, -19)
+	tabHintLbl.Position = UDim2.new(0, 8, 1, -20)
 	tabHintLbl.BackgroundTransparency = 1
-	tabHintLbl.Font = Enum.Font.GothamBlack
-	tabHintLbl.Text = "★ [TAB] FULL MATCH STATS"
-	tabHintLbl.TextColor3 = P.Gold
-	tabHintLbl.TextSize = 9
+	tabHintLbl.Font = Enum.Font.GothamBold
+	tabHintLbl.Text = "[TAB] Match Stats"
+	tabHintLbl.TextColor3 = C.CocoaSoft
+	tabHintLbl.TextSize = 10
 	tabHintLbl.Active = false
 	tabHintLbl.ZIndex = 8
 	tabHintLbl.Parent = ratingCard
-	UIStyle.addTextOutline(tabHintLbl, P.InkDark, 1.1)
 
 	ratingCard.MouseButton1Click:Connect(function()
 		local curOpen = player:GetAttribute("MatchStatsOpen") == true
@@ -802,45 +613,43 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	end)
 
 	-- =========================================================================
-	-- 3. GOAL CELEBRATION BANNER
+	-- 3. SIMPLE COZY GOAL POP-UP BANNER (Animal Crossing Dialogue Bubble Style)
 	-- =========================================================================
 	local bannerFrame = Instance.new("Frame")
 	bannerFrame.Name = "Banner"
-	bannerFrame.Size = UDim2.new(0, 360, 0, 56)
-	bannerFrame.Position = UDim2.new(0.5, -180, 0, 66)
-	bannerFrame.BackgroundColor3 = Color3.fromRGB(48, 22, 82)
-	bannerFrame.BackgroundTransparency = 0.04
+	bannerFrame.AnchorPoint = Vector2.new(0.5, 0)
+	bannerFrame.Size = UDim2.new(0, 290, 0, 52)
+	bannerFrame.Position = UDim2.new(0.5, 0, 0, 72)
+	bannerFrame.BackgroundColor3 = C.Cream
 	bannerFrame.BorderSizePixel = 0
-	bannerFrame.Rotation = -1.8
 	bannerFrame.Visible = false
 	bannerFrame.ZIndex = 8
 	bannerFrame.Parent = gui
+	UIStyle.addCorner(bannerFrame, 26)
+	UIStyle.addBorder(bannerFrame, C.Butter, 2.6, 0.05)
+	UIStyle.addCozyShadow(bannerFrame, 26, 4, 0.78)
 
-	UIStyle.addCorner(bannerFrame, 15)
-	UIStyle.addGradient(bannerFrame, Color3.fromRGB(82, 32, 128), Color3.fromRGB(36, 18, 66), 90)
-	UIStyle.addBorder(bannerFrame, P.Gold, 2.8)
-	UIStyle.addSoftGlow(bannerFrame, P.Gold, 15, 7, 0.72)
-	UIStyle.addSlopShadow(bannerFrame, 15, 5)
-	UIStyle.addTopGloss(bannerFrame, 15, 4)
+	local bannerScale = Instance.new("UIScale")
+	bannerScale.Scale = 1
+	bannerScale.Parent = bannerFrame
 
 	local bannerLabel = Instance.new("TextLabel")
 	bannerLabel.Name = "BannerLabel"
 	bannerLabel.Size = UDim2.fromScale(1, 1)
 	bannerLabel.BackgroundTransparency = 1
-	bannerLabel.Font = Enum.Font.GothamBlack
-	bannerLabel.Text = "GOAL!!"
-	bannerLabel.TextColor3 = P.Gold
-	bannerLabel.TextSize = 26
+	bannerLabel.Font = Enum.Font.FredokaOne
+	bannerLabel.Text = "GOAL!"
+	bannerLabel.TextColor3 = C.Cocoa
+	bannerLabel.TextSize = 24
 	bannerLabel.ZIndex = 10
 	bannerLabel.Parent = bannerFrame
-	UIStyle.addTextOutline(bannerLabel, P.InkDark, 2.4)
 
 	-- =========================================================================
-	-- 4A. HOVERING VERTICAL STAMINA & SHOT POWER BARS BESIDE PLAYER
+	-- 4A. HOVERING VERTICAL STAMINA & SHOT POWER PILLS BESIDE PLAYER
 	-- =========================================================================
 	local worldMetersBillboard = Instance.new("BillboardGui")
 	worldMetersBillboard.Name = "PlayerSideMeters"
-	worldMetersBillboard.Size = UDim2.new(0, 44, 0, 108)
+	worldMetersBillboard.Size = UDim2.new(0, 44, 0, 106)
 	worldMetersBillboard.StudsOffset = Vector3.new(2.20, 0.55, 0)
 	worldMetersBillboard.AlwaysOnTop = true
 	worldMetersBillboard.LightInfluence = 0
@@ -855,7 +664,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	local fpMetersHolder = Instance.new("Frame")
 	fpMetersHolder.Name = "FirstPersonSideMeters"
 	fpMetersHolder.AnchorPoint = Vector2.new(0, 0.5)
-	fpMetersHolder.Size = UDim2.new(0, 44, 0, 108)
+	fpMetersHolder.Size = UDim2.new(0, 44, 0, 106)
 	fpMetersHolder.Position = UDim2.new(0.5, 118, 0.52, 0)
 	fpMetersHolder.BackgroundTransparency = 1
 	fpMetersHolder.BorderSizePixel = 0
@@ -867,7 +676,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 
 	-- =========================================================================
 	-- 4B. MINIMAL BOTTOM INDICATOR (Curve only when active + Aerial ready)
-	-- All cooldown pills (Tackle / Poke / Skill / Immune / Power) removed.
 	-- =========================================================================
 	local meterCluster = Instance.new("Frame")
 	meterCluster.Name = "ActionStatusStrip"
@@ -888,76 +696,71 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 
 	local curveBadge = Instance.new("TextLabel")
 	curveBadge.Name = "CurveBadge"
-	curveBadge.Size = UDim2.new(0, 108, 0, 24)
-	curveBadge.BackgroundColor3 = Color3.fromRGB(24, 58, 104)
-	curveBadge.BackgroundTransparency = 0.06
+	curveBadge.Size = UDim2.new(0, 118, 0, 26)
+	curveBadge.BackgroundColor3 = C.Cream
 	curveBadge.BorderSizePixel = 0
-	curveBadge.Font = Enum.Font.GothamBlack
-	curveBadge.Text = "CURVE: LEFT"
-	curveBadge.TextColor3 = THEME.Curve
-	curveBadge.TextSize = 10
+	curveBadge.Font = Enum.Font.FredokaOne
+	curveBadge.Text = "↺ Curve Left"
+	curveBadge.TextColor3 = C.SkyDark
+	curveBadge.TextSize = 13
 	curveBadge.Visible = false
 	curveBadge.ZIndex = 6
 	curveBadge.Parent = meterCluster
-	UIStyle.addCorner(curveBadge, 8)
-	local curveStroke = UIStyle.addBorder(curveBadge, P.Cyan, 1.6, 0.08)
-	UIStyle.addTextOutline(curveBadge, P.InkDark, 1.2)
+	UIStyle.addCorner(curveBadge, 13)
+	local curveStroke = UIStyle.addBorder(curveBadge, C.Sky, 1.8, 0.12)
 
 	local airBadge = Instance.new("TextLabel")
 	airBadge.Name = "AirBadge"
-	airBadge.Size = UDim2.new(0, 200, 0, 28)
-	airBadge.Position = UDim2.new(0.5, -100, 1, -56)
-	airBadge.BackgroundColor3 = Color3.fromRGB(48, 22, 80)
-	airBadge.BackgroundTransparency = 0.06
+	airBadge.AnchorPoint = Vector2.new(0.5, 1)
+	airBadge.Size = UDim2.new(0, 168, 0, 28)
+	airBadge.Position = UDim2.new(0.5, 0, 1, -54)
+	airBadge.BackgroundColor3 = C.ButterSoft
 	airBadge.BorderSizePixel = 0
-	airBadge.Font = Enum.Font.GothamBlack
+	airBadge.Font = Enum.Font.FredokaOne
 	airBadge.Text = ""
-	airBadge.TextColor3 = THEME.Volley
-	airBadge.TextSize = 12
-	airBadge.Rotation = -1.6
+	airBadge.TextColor3 = C.Cocoa
+	airBadge.TextSize = 13
 	airBadge.Visible = false
 	airBadge.ZIndex = 7
 	airBadge.Parent = gui
-	UIStyle.addCorner(airBadge, 9)
-	local airStroke = UIStyle.addBorder(airBadge, THEME.Volley, 2.0)
-	local airGlow = UIStyle.addSoftGlow(airBadge, THEME.Volley, 9, 4, 0.78)
-	UIStyle.addTextOutline(airBadge, P.InkDark, 1.5)
+	UIStyle.addCorner(airBadge, 14)
+	local airStroke = UIStyle.addBorder(airBadge, C.Butter, 1.8, 0.10)
+	UIStyle.addCozyShadow(airBadge, 14, 2, 0.82)
 
 	-- =========================================================================
-	-- 5. COLLAPSIBLE CONTROLS GUIDE
+	-- 5. COZY CREAM COLLAPSIBLE CONTROLS GUIDE [H]
 	-- =========================================================================
-	local helpWidth = 264
+	local helpWidth = 256
 	local helpContainer = Instance.new("Frame")
 	helpContainer.Name = "ControlsGuide"
 	helpContainer.AnchorPoint = Vector2.new(0, 0)
-	helpContainer.Size = UDim2.new(0, helpWidth, 0, 28)
-	helpContainer.Position = UDim2.new(0, 14, 0.52, -14)
-	helpContainer.BackgroundColor3 = THEME.Bg
-	helpContainer.BackgroundTransparency = 0.10
+	helpContainer.Size = UDim2.new(0, helpWidth, 0, 32)
+	helpContainer.Position = UDim2.new(0, 14, 0.52, -16)
+	helpContainer.BackgroundColor3 = C.Cream
+	helpContainer.BackgroundTransparency = 0.04
 	helpContainer.BorderSizePixel = 0
 	helpContainer.ClipsDescendants = true
 	helpContainer.ZIndex = 4
 	helpContainer.Parent = gui
-	UIStyle.addCorner(helpContainer, 11)
-	UIStyle.addGradient(helpContainer, Color3.fromRGB(34, 24, 72), Color3.fromRGB(20, 16, 44), 90)
-	UIStyle.addBorder(helpContainer, P.Purple, 1.8, 0.10)
+	UIStyle.addCorner(helpContainer, 16)
+	UIStyle.addBorder(helpContainer, C.Border, 1.8, 0.08)
+	UIStyle.addCozyShadow(helpContainer, 16, 3, 0.82)
 
 	local toggleBtn = Instance.new("TextButton")
 	toggleBtn.Name = "ToggleHeader"
-	toggleBtn.Size = UDim2.new(1, 0, 0, 28)
+	toggleBtn.Size = UDim2.new(1, 0, 0, 32)
 	toggleBtn.BackgroundTransparency = 1
-	toggleBtn.Font = Enum.Font.GothamBlack
-	toggleBtn.Text = "★ CONTROLS  [H]"
-	toggleBtn.TextColor3 = P.Cyan
-	toggleBtn.TextSize = 11
+	toggleBtn.Font = Enum.Font.FredokaOne
+	toggleBtn.Text = "Controls  [H]"
+	toggleBtn.TextColor3 = C.Cocoa
+	toggleBtn.TextSize = 13
 	toggleBtn.ZIndex = 6
 	toggleBtn.Parent = helpContainer
-	UIStyle.addTextOutline(toggleBtn, P.InkDark, 1.2)
 
 	local listHolder = Instance.new("Frame")
 	listHolder.Name = "Rows"
-	listHolder.Size = UDim2.new(1, -14, 0, 380)
-	listHolder.Position = UDim2.new(0, 7, 0, 30)
+	listHolder.Size = UDim2.new(1, -18, 0, 380)
+	listHolder.Position = UDim2.new(0, 9, 0, 34)
 	listHolder.BackgroundTransparency = 1
 	listHolder.ZIndex = 5
 	listHolder.Parent = helpContainer
@@ -986,7 +789,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 			keyLbl.BackgroundTransparency = 1
 			keyLbl.Font = Enum.Font.GothamBlack
 			keyLbl.Text = binding.DisplayKey
-			keyLbl.TextColor3 = if orderCount % 2 == 1 then P.Cyan else P.Gold
+			keyLbl.TextColor3 = if orderCount % 2 == 1 then C.SageDark else C.SkyDark
 			keyLbl.TextSize = 10
 			keyLbl.TextXAlignment = Enum.TextXAlignment.Left
 			keyLbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -999,7 +802,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 			descLbl.BackgroundTransparency = 1
 			descLbl.Font = Enum.Font.GothamBold
 			descLbl.Text = binding.Description
-			descLbl.TextColor3 = THEME.Text
+			descLbl.TextColor3 = C.Cocoa
 			descLbl.TextSize = 10
 			descLbl.TextXAlignment = Enum.TextXAlignment.Right
 			descLbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -1016,7 +819,6 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.BlueScoreLabel = blueScoreLbl
 	self.HalfBadge = halfBadge
 	self.TimerText = timerText
-	self.TimeAccentBar = timeAccentBar
 	self.LiveDot = liveDot
 	self.DefenderButton = defenderBtn
 	self.DefenderButtonStroke = defenderBtnStroke
@@ -1028,14 +830,12 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.RatingValueLabel = ratingValueLbl
 	self.RatingValueScale = ratingValueScale
 	self.CardWaveFill = cardWaveFill
-	self.CardWaveBar = cardWaveBar
-	self.BadgeWaveFill = badgeWaveFill
-	self.BadgeWaveSweep = badgeWaveSweep
 	self.RatingDeltaToast = ratingDeltaToast
 	self.RatingDeltaStroke = ratingDeltaStroke
 	self.GoalsValueLabel = goalsValueLbl
 	self.AssistsValueLabel = assistsValueLbl
 	self.BannerFrame = bannerFrame
+	self.BannerScale = bannerScale
 	self.BannerLabel = bannerLabel
 	self.WorldMetersBillboard = worldMetersBillboard
 	self.WorldMeters = worldMeters
@@ -1046,11 +846,10 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.CurveStroke = curveStroke
 	self.AirBadge = airBadge
 	self.AirStroke = airStroke
-	self.AirGlow = airGlow
 	self.HelpContainer = helpContainer
 	self.HelpWidth = helpWidth
 	self.ToggleBtn = toggleBtn
-	self.ExpandedHeight = 36 + orderCount * (rowHeight + 2)
+	self.ExpandedHeight = 42 + orderCount * (rowHeight + 2)
 	self.HelpOpen = false
 	self.BannerHideAt = 0
 	self.BannerShownAt = 0
@@ -1059,7 +858,7 @@ function HUDController.new(onExitToLobby: (() -> ())?)
 	self.LastDisplayedGoals = -1
 	self.LastDisplayedAssists = -1
 	self.LastRatingSeq = -1
-	self.BaseRatingColor = P.Cyan
+	self.BaseRatingColor = C.SkyDark
 	self.CurveMode = "Off"
 
 	self.RatingWaveStart = 0
@@ -1125,30 +924,28 @@ function HUDController:_syncDefenderButtonStyle()
 	end
 	self.LastDefenderEnabled = enabled
 	if enabled then
-		self.DefenderButton.Text = "✓ DEFENDER: ON"
-		self.DefenderButton.BackgroundColor3 = Color3.fromRGB(28, 132, 82)
-		self.DefenderButton.TextColor3 = Color3.fromRGB(246, 255, 248)
-		self.DefenderButtonStroke.Color = P.Lime
+		self.DefenderButton.Text = "✓ Defender: On"
+		self.DefenderButton.BackgroundColor3 = C.Sage
+		self.DefenderButton.TextColor3 = C.White
+		self.DefenderButtonStroke.Color = C.SageDark
 	else
-		self.DefenderButton.Text = "+ DEFENDER: OFF"
-		self.DefenderButton.BackgroundColor3 = Color3.fromRGB(34, 28, 66)
-		self.DefenderButton.TextColor3 = Color3.fromRGB(220, 228, 248)
-		self.DefenderButtonStroke.Color = P.Purple
+		self.DefenderButton.Text = "+ Defender: Off"
+		self.DefenderButton.BackgroundColor3 = C.Cream
+		self.DefenderButton.TextColor3 = C.Cocoa
+		self.DefenderButtonStroke.Color = C.Border
 	end
 end
 
 function HUDController:_triggerRatingWave(delta: number, reason: string, now: number)
 	local isPos = delta >= 0
-	local waveCol = if isPos then THEME.WaveUp else THEME.WaveDown
+	local waveCol = if isPos then C.Sage else C.Coral
+	local textCol = if isPos then C.SageDark else C.CoralDark
 
 	self.RatingWaveStart = now
 	self.RatingWavePositive = isPos
 	self.RatingDeltaStart = now
 
 	self.CardWaveFill.BackgroundColor3 = waveCol
-	self.CardWaveBar.BackgroundColor3 = waveCol
-	self.BadgeWaveFill.BackgroundColor3 = waveCol
-	self.BadgeWaveSweep.BackgroundColor3 = waveCol
 
 	local signStr = if isPos then "+" else ""
 	local labelTxt = if reason ~= ""
@@ -1156,7 +953,7 @@ function HUDController:_triggerRatingWave(delta: number, reason: string, now: nu
 		else string.format("%s%.1f", signStr, delta)
 
 	self.RatingDeltaToast.Text = labelTxt
-	self.RatingDeltaToast.TextColor3 = waveCol
+	self.RatingDeltaToast.TextColor3 = textCol
 	self.RatingDeltaStroke.Color = waveCol
 	self.RatingDeltaToast.Visible = true
 end
@@ -1170,33 +967,18 @@ function HUDController:_updateRatingWaveVFX(now: number)
 	local waveElapsed = now - self.RatingWaveStart
 	if self.RatingWaveStart > 0 and waveElapsed <= RATING_WAVE_DURATION then
 		local u = math.clamp(waveElapsed / RATING_WAVE_DURATION, 0, 1)
-		local ease = 1 - (1 - u) * (1 - u)
-		local waveCol = if self.RatingWavePositive then THEME.WaveUp else THEME.WaveDown
-		local glowFade = math.sin(u * math.pi)
+		local waveCol = if self.RatingWavePositive then C.Sage else C.Coral
+		local softFade = math.sin(u * math.pi)
 
-		self.CardWaveBar.Position = UDim2.new(-0.35 + ease * 1.70, 0, 0.5, 0)
-		self.CardWaveBar.BackgroundTransparency = 1 - (0.52 * glowFade)
-		self.CardWaveFill.BackgroundTransparency = 1 - (0.20 * glowFade)
-
-		local badgeY = if self.RatingWavePositive
-			then (1.35 - ease * 1.70)
-			else (-0.35 + ease * 1.70)
-		self.BadgeWaveSweep.Position = UDim2.new(0.5, 0, badgeY, 0)
-		self.BadgeWaveSweep.BackgroundTransparency = 1 - (0.78 * glowFade)
-		self.BadgeWaveFill.BackgroundTransparency = 1 - (0.34 * glowFade)
-
-		local borderTint = self.BaseRatingColor:Lerp(waveCol, glowFade)
-		self.RatingBadgeStroke.Color = borderTint
-		self.RatingCardStroke.Color = borderTint
-		self.RatingValueScale.Scale = 1 + 0.16 * math.sin(math.min(1, u * 1.8) * math.pi)
+		self.CardWaveFill.BackgroundTransparency = 1 - (0.16 * softFade)
+		self.RatingCardStroke.Color = C.Border:Lerp(waveCol, softFade)
+		self.RatingBadgeStroke.Color = self.BaseRatingColor:Lerp(waveCol, softFade)
+		self.RatingValueScale.Scale = 1 + 0.12 * math.sin(math.min(1, u * 1.6) * math.pi)
 	elseif self.RatingWaveStart > 0 then
 		self.RatingWaveStart = 0
-		self.CardWaveBar.BackgroundTransparency = 1
 		self.CardWaveFill.BackgroundTransparency = 1
-		self.BadgeWaveSweep.BackgroundTransparency = 1
-		self.BadgeWaveFill.BackgroundTransparency = 1
+		self.RatingCardStroke.Color = C.Border
 		self.RatingBadgeStroke.Color = self.BaseRatingColor
-		self.RatingCardStroke.Color = self.BaseRatingColor
 		self.RatingValueScale.Scale = 1
 	end
 
@@ -1204,12 +986,12 @@ function HUDController:_updateRatingWaveVFX(now: number)
 	if self.RatingDeltaStart > 0 and deltaElapsed <= RATING_DELTA_DURATION then
 		local t = math.clamp(deltaElapsed / RATING_DELTA_DURATION, 0, 1)
 		local fade = if t > 0.65 then math.clamp(1 - ((t - 0.65) / 0.35), 0, 1) else 1
-		local slideY = 152 + math.round((1 - math.min(1, t * 5)) * 6)
+		local slideY = 152 + math.round((1 - math.min(1, t * 5)) * 5)
 		self.RatingDeltaToast.Visible = true
 		self.RatingDeltaToast.Position = UDim2.new(1, -16, 0, slideY)
 		self.RatingDeltaToast.TextTransparency = 1 - fade
-		self.RatingDeltaToast.BackgroundTransparency = 1 - (0.86 * fade)
-		self.RatingDeltaStroke.Transparency = 1 - (0.90 * fade)
+		self.RatingDeltaToast.BackgroundTransparency = 1 - (0.96 * fade)
+		self.RatingDeltaStroke.Transparency = 1 - (0.85 * fade)
 	elseif self.RatingDeltaStart > 0 then
 		self.RatingDeltaStart = 0
 		self.RatingDeltaToast.Visible = false
@@ -1230,23 +1012,17 @@ function HUDController:_syncBroadcastClock(now: number)
 	end
 
 	if isLive then
-		local accent = Color3.fromRGB(78, 228, 126)
-		self.TimeAccentBar.BackgroundColor3 = accent
-		self.LiveDot.BackgroundColor3 = accent
-		self.LiveDot.BackgroundTransparency = if math.sin(now * 5.0) > -0.25 then 0 else 0.55
-		self.HalfBadge.TextColor3 = Color3.fromRGB(224, 234, 248)
+		self.LiveDot.BackgroundColor3 = C.Sage
+		self.LiveDot.BackgroundTransparency = if math.sin(now * 4.0) > -0.25 then 0 else 0.50
+		self.HalfBadge.TextColor3 = C.SageDark
 	elseif halfLabel == "HT" or halfLabel == "FT" then
-		local amber = Color3.fromRGB(244, 186, 56)
-		self.TimeAccentBar.BackgroundColor3 = amber
-		self.LiveDot.BackgroundColor3 = amber
+		self.LiveDot.BackgroundColor3 = C.Butter
 		self.LiveDot.BackgroundTransparency = 0
-		self.HalfBadge.TextColor3 = amber
+		self.HalfBadge.TextColor3 = C.ButterDark
 	else
-		local slate = Color3.fromRGB(116, 130, 160)
-		self.TimeAccentBar.BackgroundColor3 = slate
-		self.LiveDot.BackgroundColor3 = slate
-		self.LiveDot.BackgroundTransparency = 0.25
-		self.HalfBadge.TextColor3 = Color3.fromRGB(178, 190, 214)
+		self.LiveDot.BackgroundColor3 = C.Border
+		self.LiveDot.BackgroundTransparency = 0.2
+		self.HalfBadge.TextColor3 = C.CocoaSoft
 	end
 end
 
@@ -1353,14 +1129,12 @@ function HUDController:_applyVerticalMeterVisuals(set: VerticalMeterSet, showSta
 		if fadeAlpha <= 0.02 then
 			set.StamGroup.Visible = false
 		else
-			local pulse = if self.StaminaExhausted then (0.5 + 0.5 * math.sin(now * 14)) else 0
 			set.StamFill.Size = UDim2.new(1, 0, s, 0)
 			set.StamFill.BackgroundColor3 = stamCol
 			set.StamFill.BackgroundTransparency = 1 - fadeAlpha
-			set.StamTrack.BackgroundTransparency = 1 - (0.86 * fadeAlpha)
-			set.StamStroke.Color = stamCol
-			set.StamStroke.Transparency = math.clamp(1 - ((0.85 + 0.15 * pulse) * fadeAlpha), 0, 1)
-			set.StamTag.TextColor3 = stamCol
+			set.StamTrack.BackgroundTransparency = 1 - (0.92 * fadeAlpha)
+			set.StamStroke.Color = C.Border
+			set.StamStroke.Transparency = math.clamp(1 - (0.92 * fadeAlpha), 0, 1)
 			set.StamTag.TextTransparency = 1 - fadeAlpha
 		end
 	end
@@ -1370,8 +1144,7 @@ function HUDController:_applyVerticalMeterVisuals(set: VerticalMeterSet, showSta
 		local c = self.ChargeRatio
 		local pCol: Color3
 		if self.PowerShotActive then
-			local pulse = 0.5 + 0.5 * math.sin(now * 14)
-			pCol = P.Orange:Lerp(P.Gold, pulse)
+			pCol = C.Coral
 		elseif c < 0.45 then
 			pCol = THEME.ChargeLow
 		elseif c < 0.78 then
@@ -1383,9 +1156,8 @@ function HUDController:_applyVerticalMeterVisuals(set: VerticalMeterSet, showSta
 		set.PowerGroup.Position = if set.StamGroup.Visible then UDim2.new(0, 20, 0, 0) else UDim2.new(0, 0, 0, 0)
 		set.PowerFill.Size = UDim2.new(1, 0, c, 0)
 		set.PowerFill.BackgroundColor3 = pCol
-		set.PowerStroke.Color = if self.PowerShotActive then P.Gold else pCol
-		set.PowerTag.Text = if self.PowerShotActive then "⚡" else "P"
-		set.PowerTag.TextColor3 = if self.PowerShotActive then P.Gold else pCol
+		set.PowerStroke.Color = if self.PowerShotActive then C.Coral else C.Border
+		set.PowerTag.Text = if self.PowerShotActive then "★" else "P"
 	end
 end
 
@@ -1467,7 +1239,6 @@ function HUDController:_syncLiveRatingCard(now: number)
 		self.RatingValueLabel.TextColor3 = rCol
 		if self.RatingWaveStart == 0 then
 			self.RatingBadgeStroke.Color = rCol
-			self.RatingCardStroke.Color = rCol
 		end
 	end
 	if goals ~= self.LastDisplayedGoals then
@@ -1493,7 +1264,7 @@ function HUDController:_syncVisibility()
 	self.MeterCluster.Visible = not hideHUD
 
 	self.HelpContainer.Position = if inLobby
-		then UDim2.new(0, 14, 0.52, -14)
+		then UDim2.new(0, 14, 0.52, -16)
 		else UDim2.new(0, 14, 0.36, 0)
 
 	local modalOpen = self.Player ~= nil
@@ -1521,9 +1292,9 @@ function HUDController:toggleHelp()
 	self.HelpOpen = not self.HelpOpen
 	self.HelpContainer.Size = if self.HelpOpen
 		then UDim2.new(0, self.HelpWidth, 0, self.ExpandedHeight)
-		else UDim2.new(0, self.HelpWidth, 0, 28)
-	self.ToggleBtn.Text = if self.HelpOpen then "★ HIDE CONTROLS  [H]" else "★ CONTROLS  [H]"
-	self.ToggleBtn.TextColor3 = if self.HelpOpen then P.Gold else P.Cyan
+		else UDim2.new(0, self.HelpWidth, 0, 32)
+	self.ToggleBtn.Text = if self.HelpOpen then "Hide Controls  [H]" else "Controls  [H]"
+	self.ToggleBtn.TextColor3 = if self.HelpOpen then C.SageDark else C.Cocoa
 end
 
 function HUDController:updateScore(
@@ -1551,8 +1322,8 @@ function HUDController:showBanner(text: string, style: string?)
 	if style ~= "Goal" then
 		return
 	end
-	self.BannerLabel.Text = "★ " .. text .. " ★"
-	self.BannerLabel.TextColor3 = THEME.Goal
+	self.BannerLabel.Text = text
+	self.BannerLabel.TextColor3 = C.Cocoa
 	self.BannerFrame.Visible = true
 	self.BannerShownAt = os.clock()
 	self.BannerHideAt = self.BannerShownAt + 2.4
@@ -1561,14 +1332,14 @@ end
 function HUDController:updateCurveMode(mode: string)
 	self.CurveMode = mode
 	if mode == "Left" then
-		self.CurveBadge.Text = "↺ CURVE: LEFT"
-		self.CurveBadge.TextColor3 = THEME.Curve
-		self.CurveStroke.Color = P.Cyan
+		self.CurveBadge.Text = "↺ Curve Left"
+		self.CurveBadge.TextColor3 = C.SkyDark
+		self.CurveStroke.Color = C.Sky
 		self.CurveBadge.Visible = true
 	elseif mode == "Right" then
-		self.CurveBadge.Text = "↻ CURVE: RIGHT"
-		self.CurveBadge.TextColor3 = THEME.Curve
-		self.CurveStroke.Color = P.Cyan
+		self.CurveBadge.Text = "↻ Curve Right"
+		self.CurveBadge.TextColor3 = C.SkyDark
+		self.CurveStroke.Color = C.Sky
 		self.CurveBadge.Visible = true
 	else
 		self.CurveBadge.Visible = false
@@ -1620,16 +1391,16 @@ function HUDController:updateMeters(
 	self.CurveBadge.Visible = curveActive and (self.CurveMode == "Left" or self.CurveMode == "Right")
 
 	if aerialOption == "BicycleKick" then
-		self.AirBadge.Text = "⚡ BICYCLE KICK READY!"
-		self.AirBadge.TextColor3 = THEME.Bicycle
-		self.AirStroke.Color = THEME.Bicycle
-		self.AirGlow.BackgroundColor3 = THEME.Bicycle
+		self.AirBadge.Text = "Bicycle Kick Ready"
+		self.AirBadge.BackgroundColor3 = C.CoralSoft
+		self.AirBadge.TextColor3 = C.CoralDark
+		self.AirStroke.Color = C.Coral
 		self.AirBadge.Visible = true
 	elseif aerialOption == "Volley" then
-		self.AirBadge.Text = "★ VOLLEY READY!"
-		self.AirBadge.TextColor3 = THEME.Volley
-		self.AirStroke.Color = THEME.Volley
-		self.AirGlow.BackgroundColor3 = THEME.Volley
+		self.AirBadge.Text = "Volley Ready"
+		self.AirBadge.BackgroundColor3 = C.ButterSoft
+		self.AirBadge.TextColor3 = C.ButterDark
+		self.AirStroke.Color = C.Butter
 		self.AirBadge.Visible = true
 	else
 		self.AirBadge.Visible = false
@@ -1655,12 +1426,15 @@ function HUDController:updateFrame(_ball: BasePart?, character: Model?)
 		if now >= self.BannerHideAt then
 			self.BannerFrame.Visible = false
 		else
+			-- Gentle cozy bounce pop-in (no loud arcade wobble)
 			local t = now - self.BannerShownAt
-			self.BannerFrame.Rotation = -1.6 + math.sin(t * 10) * 1.4
+			if t < 0.22 then
+				local u = t / 0.22
+				self.BannerScale.Scale = 0.86 + 0.14 * math.sin(u * math.pi * 0.65) / math.sin(math.pi * 0.65)
+			else
+				self.BannerScale.Scale = 1.0
+			end
 		end
-	end
-	if self.AirBadge.Visible then
-		self.AirBadge.Rotation = math.sin(now * 8) * 2.0
 	end
 end
 

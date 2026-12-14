@@ -1,41 +1,71 @@
 --!strict
--- Shared colorful arcade / "slop" UI styling helpers (Tasks 7–12):
--- - Crisp vibrant borders (UIStroke), subtle outer glow halos, glossy top rim
---   highlights, chunky 3D cartoon drop shadows, text outlines, 2-stop & multi-stop
---   gradients, and pure-Luau clipped geometric UI patterns (diagonal stripes,
---   arcade halftone dots, and angled speed chevrons) requiring zero external assets.
+-- Section 5: Minimal Cozy "Animal Crossing" UI Styling Helpers:
+-- - Introduces `UIStyle.Cozy`: soft cream/ivory surfaces (#FFF9EC), warm sand
+--   accents (#F5EBD6), cocoa-brown typography (#4E3E2E), and gentle pastel
+--   sage, sky, coral, butter, and mint accents.
+-- - Keeps `UIStyle.Palette` backwards-compatible for existing dark-panel callers
+--   while stripping out loud neon glows, harsh diagonal stripes, and heavy arcade
+--   clutter in favor of soft rounded cards and subtle warm drop shadows.
 
 local UIStyle = {}
 
+-- Warm minimal "Animal Crossing" palette for HUD, pop-ups, and modals
+UIStyle.Cozy = {
+	Cream = Color3.fromRGB(255, 250, 238), -- #FFFAEE primary card surface
+	CreamAlt = Color3.fromRGB(246, 237, 218), -- #F6EDDA secondary/header/tile surface
+	CreamDeep = Color3.fromRGB(235, 222, 198), -- #EBDEC6 subtle pill/track surface
+	Border = Color3.fromRGB(218, 203, 174), -- #DACBAE warm biscuit border
+	BorderSoft = Color3.fromRGB(229, 217, 194),
+	Shadow = Color3.fromRGB(82, 68, 52), -- Soft warm cocoa shadow
+
+	Cocoa = Color3.fromRGB(78, 62, 46), -- #4E3E2E primary readable text
+	CocoaSoft = Color3.fromRGB(134, 114, 94), -- #86725E secondary/muted text
+	White = Color3.fromRGB(255, 253, 248),
+
+	-- Friendly pastel accents
+	Sage = Color3.fromRGB(106, 188, 138), -- Leaf green (practice / stamina / positive)
+	SageSoft = Color3.fromRGB(232, 245, 236),
+	SageDark = Color3.fromRGB(72, 146, 102),
+
+	Sky = Color3.fromRGB(102, 176, 232), -- Soft blue (Blue squad / curve / rating)
+	SkySoft = Color3.fromRGB(232, 244, 252),
+	SkyDark = Color3.fromRGB(66, 134, 192),
+
+	Coral = Color3.fromRGB(234, 114, 106), -- Soft coral red (Red squad / exit / negative)
+	CoralSoft = Color3.fromRGB(253, 236, 234),
+	CoralDark = Color3.fromRGB(196, 82, 76),
+
+	Butter = Color3.fromRGB(242, 198, 88), -- Soft honey gold (goals / MVP / highlights)
+	ButterSoft = Color3.fromRGB(254, 246, 222),
+	ButterDark = Color3.fromRGB(186, 138, 34),
+
+	Peach = Color3.fromRGB(242, 158, 96), -- Warm peach (power / shots)
+	Lavender = Color3.fromRGB(162, 142, 212), -- Gentle pastel lavender
+}
+
+-- Backwards-compatible palette for unedited dark drawers (LockerRoom / Showpiece)
 UIStyle.Palette = {
-	-- Rich deep arcade surfaces (colorful indigo-navy instead of flat charcoal)
-	BgDark = Color3.fromRGB(22, 18, 44),
-	BgMid = Color3.fromRGB(34, 26, 66),
-	Panel = Color3.fromRGB(44, 34, 84),
-	PanelBright = Color3.fromRGB(58, 44, 108),
+	BgDark = Color3.fromRGB(38, 34, 48),
+	BgMid = Color3.fromRGB(48, 44, 62),
+	Panel = Color3.fromRGB(58, 52, 74),
+	PanelBright = Color3.fromRGB(72, 66, 90),
 
-	-- Vibrant crisp accents
-	Cyan = Color3.fromRGB(64, 224, 255),
-	Pink = Color3.fromRGB(255, 92, 178),
-	Purple = Color3.fromRGB(168, 102, 255),
-	Gold = Color3.fromRGB(255, 212, 58),
-	Orange = Color3.fromRGB(255, 136, 48),
-	Lime = Color3.fromRGB(92, 242, 142),
-	CoralRed = Color3.fromRGB(255, 86, 108),
-	SkyBlue = Color3.fromRGB(72, 168, 255),
+	Cyan = Color3.fromRGB(118, 200, 236),
+	Pink = Color3.fromRGB(238, 134, 168),
+	Purple = Color3.fromRGB(168, 146, 216),
+	Gold = Color3.fromRGB(244, 206, 102),
+	Orange = Color3.fromRGB(242, 162, 100),
+	Lime = Color3.fromRGB(122, 208, 150),
+	CoralRed = Color3.fromRGB(236, 118, 114),
+	SkyBlue = Color3.fromRGB(108, 178, 234),
 
-	-- Text
-	Text = Color3.fromRGB(250, 252, 255),
-	Muted = Color3.fromRGB(184, 192, 226),
-	InkDark = Color3.fromRGB(20, 16, 38),
+	Text = Color3.fromRGB(252, 249, 242),
+	Muted = Color3.fromRGB(196, 190, 206),
+	InkDark = Color3.fromRGB(48, 40, 34),
 }
 
 local WHITE = Color3.fromRGB(255, 255, 255)
 
--- In Roblox, a UIGradient directly inside a TextButton/TextLabel multiplies BOTH
--- BackgroundColor3 and TextColor3 (turning dark-gradient buttons' text near-black
--- and tinting colored buttons' text into their background). Mirroring the text onto
--- an un-gradiented child TextLabel keeps button/pill text crisp and full brightness.
 local function ensureCleanTextProxy(inst: GuiObject): TextLabel?
 	if not (inst:IsA("TextButton") or inst:IsA("TextLabel")) then
 		return nil
@@ -74,7 +104,6 @@ local function ensureCleanTextProxy(inst: GuiObject): TextLabel?
 	inst.TextTransparency = 1
 	proxy.Parent = inst
 
-	-- Move any existing contextual text outline onto the visible proxy label
 	for _, child in inst:GetChildren() do
 		if child:IsA("UIStroke") and child.ApplyStrokeMode == Enum.ApplyStrokeMode.Contextual then
 			child.Parent = proxy
@@ -102,9 +131,6 @@ local function ensureCleanTextProxy(inst: GuiObject): TextLabel?
 	return proxy
 end
 
--- Parents a shadow or glow frame as a sibling behind `target` (never as a child,
--- because in ZIndexBehavior.Sibling children always draw over their parent and
--- dim TextButtons) while staying safe around UIListLayout/UIGridLayout containers.
 local function attachBackdropSibling(target: GuiObject, backdrop: Frame, syncTransform: () -> ())
 	local parent = target.Parent
 	if not parent or parent:FindFirstChildOfClass("UIListLayout") or parent:FindFirstChildOfClass("UIGridLayout") then
@@ -155,7 +181,7 @@ function UIStyle.addBorder(
 ): UIStroke
 	local st = Instance.new("UIStroke")
 	st.Color = color
-	st.Thickness = thickness or 2.2
+	st.Thickness = thickness or 1.8
 	st.Transparency = transparency or 0
 	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	st.Parent = inst
@@ -174,9 +200,9 @@ function UIStyle.addTextOutline(
 		target = proxy
 	end
 	local st = Instance.new("UIStroke")
-	st.Color = color or UIStyle.Palette.InkDark
-	st.Thickness = thickness or 1.8
-	st.Transparency = transparency or 0.12
+	st.Color = color or UIStyle.Cozy.Cocoa
+	st.Thickness = thickness or 1.4
+	st.Transparency = transparency or 0.35
 	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
 	st.Parent = target
 	return st
@@ -189,7 +215,6 @@ function UIStyle.addGradient(
 	rotation: number?
 ): UIGradient
 	if inst:IsA("GuiObject") then
-		-- Preserve white-to-grey shading gradients on dynamic meter fills (Stamina/Charge)
 		if topColor ~= WHITE then
 			inst.BackgroundColor3 = WHITE
 		end
@@ -227,61 +252,18 @@ function UIStyle.addTriGradient(
 	return grad
 end
 
--- Subtle, non-harsh outer glow halo rendered cleanly behind cards and buttons
-function UIStyle.addSoftGlow(
-	target: GuiObject,
-	glowColor: Color3,
-	cornerPx: number,
-	spreadPx: number?,
-	intensity: number?
-): Frame
-	local spread = spreadPx or 6
-	local alpha = intensity or 0.78
-
-	local glow = Instance.new("Frame")
-	glow.Name = target.Name .. "_SoftGlow"
-	glow.BackgroundColor3 = glowColor
-	glow.BackgroundTransparency = alpha
-	glow.BorderSizePixel = 0
-	UIStyle.addCorner(glow, cornerPx + spread)
-
-	local outerStroke = Instance.new("UIStroke")
-	outerStroke.Color = glowColor
-	outerStroke.Thickness = 2.5
-	outerStroke.Transparency = math.clamp(alpha - 0.14, 0.35, 0.90)
-	outerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	outerStroke.Parent = glow
-
-	attachBackdropSibling(target, glow, function()
-		local s = target.Size
-		local p = target.Position
-		local a = target.AnchorPoint
-		glow.AnchorPoint = a
-		glow.Size = UDim2.new(s.X.Scale, s.X.Offset + spread * 2, s.Y.Scale, s.Y.Offset + spread * 2)
-		glow.Position = UDim2.new(
-			p.X.Scale,
-			p.X.Offset + math.round((2 * a.X - 1) * spread),
-			p.Y.Scale,
-			p.Y.Offset + math.round((2 * a.Y - 1) * spread)
-		)
-		glow.Rotation = target.Rotation
-	end)
-
-	return glow
-end
-
--- Playful chunky 3D "slop" cartoon offset shadow rendered cleanly behind a card/button
-function UIStyle.addSlopShadow(
+-- Cozy soft warm drop shadow (Animal Crossing rounded card depth, zero harsh black box)
+function UIStyle.addCozyShadow(
 	target: GuiObject,
 	cornerPx: number,
 	offsetY: number?,
-	shadowColor: Color3?
+	transparency: number?
 ): Frame
-	local oy = offsetY or 4
+	local oy = offsetY or 3
 	local shadow = Instance.new("Frame")
-	shadow.Name = target.Name .. "_SlopShadow"
-	shadow.BackgroundColor3 = shadowColor or Color3.fromRGB(10, 8, 22)
-	shadow.BackgroundTransparency = 0.28
+	shadow.Name = target.Name .. "_CozyShadow"
+	shadow.BackgroundColor3 = UIStyle.Cozy.Shadow
+	shadow.BackgroundTransparency = transparency or 0.80
 	shadow.BorderSizePixel = 0
 	UIStyle.addCorner(shadow, cornerPx)
 
@@ -289,162 +271,133 @@ function UIStyle.addSlopShadow(
 		local p = target.Position
 		shadow.AnchorPoint = target.AnchorPoint
 		shadow.Size = target.Size
-		shadow.Position = UDim2.new(p.X.Scale, p.X.Offset + 2, p.Y.Scale, p.Y.Offset + oy)
+		shadow.Position = UDim2.new(p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset + oy)
 		shadow.Rotation = target.Rotation
 	end)
 
 	return shadow
 end
 
--- Subtle glossy arcade highlight bar along the top edge of a card or pill
-function UIStyle.addTopGloss(target: GuiObject, cornerPx: number, heightPx: number?): Frame
-	local gloss = Instance.new("Frame")
-	gloss.Name = "TopGloss"
-	gloss.Size = UDim2.new(1, -8, 0, heightPx or 4)
-	gloss.Position = UDim2.new(0, 4, 0, 2)
-	gloss.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	gloss.BackgroundTransparency = 0.80
-	gloss.BorderSizePixel = 0
-	gloss.ZIndex = target.ZIndex + 1
-	gloss.Parent = target
-	UIStyle.addCorner(gloss, math.max(2, cornerPx - 2))
-	return gloss
+-- Helper to style a minimal rounded Animal Crossing cream card in one call
+function UIStyle.styleCozyCard(
+	frame: GuiObject,
+	cornerPx: number?,
+	borderColor: Color3?,
+	shadowOffsetY: number?
+): UIStroke
+	local r = cornerPx or 18
+	frame.BackgroundColor3 = UIStyle.Cozy.Cream
+	frame.BorderSizePixel = 0
+	UIStyle.addCorner(frame, r)
+	local stroke = UIStyle.addBorder(frame, borderColor or UIStyle.Cozy.Border, 2.0, 0.08)
+	UIStyle.addCozyShadow(frame, r, shadowOffsetY or 4, 0.80)
+	return stroke
 end
 
--- Clipped diagonal racing-stripe pattern overlay (pure Luau, zero external textures)
+-- Minimal/neutralized legacy neon glow (keeps return contract without bright neon halos)
+function UIStyle.addSoftGlow(
+	target: GuiObject,
+	glowColor: Color3,
+	cornerPx: number,
+	_spreadPx: number?,
+	_intensity: number?
+): Frame
+	local dummy = Instance.new("Frame")
+	dummy.Name = target.Name .. "_SoftGlow"
+	dummy.Size = UDim2.new(0, 0, 0, 0)
+	dummy.BackgroundColor3 = glowColor
+	dummy.BackgroundTransparency = 1
+	dummy.BorderSizePixel = 0
+	dummy.Visible = false
+	dummy.Active = false
+	dummy.Parent = target
+	UIStyle.addCorner(dummy, cornerPx)
+	return dummy
+end
+
+-- Legacy shadow redirects to soft cozy drop shadow
+function UIStyle.addSlopShadow(
+	target: GuiObject,
+	cornerPx: number,
+	offsetY: number?,
+	_shadowColor: Color3?
+): Frame
+	return UIStyle.addCozyShadow(target, cornerPx, math.min(offsetY or 3, 4), 0.80)
+end
+
+-- Neutralized arcade gloss/stripes/halftone/speed-bar overlays for clean minimal look
+function UIStyle.addTopGloss(target: GuiObject, cornerPx: number, _heightPx: number?): Frame
+	local f = Instance.new("Frame")
+	f.Name = "TopGloss"
+	f.Size = UDim2.new(0, 0, 0, 0)
+	f.BackgroundTransparency = 1
+	f.BorderSizePixel = 0
+	f.Visible = false
+	f.Active = false
+	f.Parent = target
+	UIStyle.addCorner(f, cornerPx)
+	return f
+end
+
 function UIStyle.addDiagonalStripes(
 	target: GuiObject,
 	cornerPx: number,
-	stripeColor: Color3,
-	transparency: number?,
-	stripeCount: number?,
-	stripeWidthPx: number?,
-	zIndex: number?
+	_stripeColor: Color3,
+	_transparency: number?,
+	_stripeCount: number?,
+	_stripeWidthPx: number?,
+	_zIndex: number?
 ): Frame
-	local count = stripeCount or 7
-	local widthPx = stripeWidthPx or 20
-	local alpha = transparency or 0.90
-	local z = zIndex or (target.ZIndex + 1)
-
 	local clip = Instance.new("Frame")
 	clip.Name = "StripePatternLayer"
 	clip.Size = UDim2.fromScale(1, 1)
 	clip.BackgroundTransparency = 1
 	clip.BorderSizePixel = 0
-	clip.ClipsDescendants = true
-	clip.ZIndex = z
+	clip.Visible = false
+	clip.Active = false
 	clip.Parent = target
 	UIStyle.addCorner(clip, cornerPx)
-
-	for i = 1, count do
-		local frac = (i - 0.5) / count
-		local bar = Instance.new("Frame")
-		bar.Name = "Stripe_" .. tostring(i)
-		bar.Size = UDim2.new(0, widthPx, 2.4, 0)
-		bar.AnchorPoint = Vector2.new(0.5, 0.5)
-		bar.Position = UDim2.new(frac * 1.25 - 0.12, 0, 0.5, 0)
-		bar.Rotation = 24
-		bar.BackgroundColor3 = stripeColor
-		bar.BackgroundTransparency = alpha
-		bar.BorderSizePixel = 0
-		bar.ZIndex = z
-		bar.Parent = clip
-	end
-
 	return clip
 end
 
--- Clipped pop-art halftone dot grid overlay for playful arcade menu texture
 function UIStyle.addHalftoneDots(
 	target: GuiObject,
 	cornerPx: number,
-	dotColor: Color3,
-	transparency: number?,
-	cols: number?,
-	rows: number?,
-	dotSizePx: number?,
-	zIndex: number?
+	_dotColor: Color3,
+	_transparency: number?,
+	_cols: number?,
+	_rows: number?,
+	_dotSizePx: number?,
+	_zIndex: number?
 ): Frame
-	local numCols = cols or 8
-	local numRows = rows or 3
-	local sizePx = dotSizePx or 6
-	local alpha = transparency or 0.86
-	local z = zIndex or (target.ZIndex + 1)
-
 	local clip = Instance.new("Frame")
 	clip.Name = "HalftonePatternLayer"
 	clip.Size = UDim2.fromScale(1, 1)
 	clip.BackgroundTransparency = 1
 	clip.BorderSizePixel = 0
-	clip.ClipsDescendants = true
-	clip.ZIndex = z
+	clip.Visible = false
+	clip.Active = false
 	clip.Parent = target
 	UIStyle.addCorner(clip, cornerPx)
-
-	for r = 1, numRows do
-		local yScale = (r - 0.5) / numRows
-		local rowOffset = if r % 2 == 0 then (0.5 / numCols) else 0
-		for c = 1, numCols do
-			local xScale = ((c - 0.5) / numCols) + rowOffset
-			if xScale <= 1.02 then
-				local dot = Instance.new("Frame")
-				dot.Name = string.format("Dot_%d_%d", r, c)
-				dot.Size = UDim2.new(0, sizePx, 0, sizePx)
-				dot.AnchorPoint = Vector2.new(0.5, 0.5)
-				dot.Position = UDim2.fromScale(xScale, yScale)
-				dot.BackgroundColor3 = dotColor
-				dot.BackgroundTransparency = alpha
-				dot.BorderSizePixel = 0
-				dot.ZIndex = z
-				dot.Parent = clip
-				UIStyle.addCorner(dot, sizePx)
-			end
-		end
-	end
-
 	return clip
 end
 
--- Clipped angled accent speed-bars along the right edge of cards & banners
 function UIStyle.addSpeedAccents(
 	target: GuiObject,
 	cornerPx: number,
-	accentColor: Color3,
-	transparency: number?,
-	zIndex: number?
+	_accentColor: Color3,
+	_transparency: number?,
+	_zIndex: number?
 ): Frame
-	local alpha = transparency or 0.84
-	local z = zIndex or (target.ZIndex + 1)
-
 	local clip = Instance.new("Frame")
 	clip.Name = "SpeedAccentLayer"
 	clip.Size = UDim2.fromScale(1, 1)
 	clip.BackgroundTransparency = 1
 	clip.BorderSizePixel = 0
-	clip.ClipsDescendants = true
-	clip.ZIndex = z
+	clip.Visible = false
+	clip.Active = false
 	clip.Parent = target
 	UIStyle.addCorner(clip, cornerPx)
-
-	local specs = {
-		{ x = 0.78, w = 14, a = alpha },
-		{ x = 0.85, w = 8, a = math.min(0.95, alpha + 0.04) },
-		{ x = 0.91, w = 22, a = math.min(0.95, alpha + 0.05) },
-	}
-	for idx, sp in specs do
-		local bar = Instance.new("Frame")
-		bar.Name = "AccentBar_" .. tostring(idx)
-		bar.Size = UDim2.new(0, sp.w, 2.2, 0)
-		bar.AnchorPoint = Vector2.new(0.5, 0.5)
-		bar.Position = UDim2.new(sp.x, 0, 0.5, 0)
-		bar.Rotation = 22
-		bar.BackgroundColor3 = accentColor
-		bar.BackgroundTransparency = sp.a
-		bar.BorderSizePixel = 0
-		bar.ZIndex = z
-		bar.Parent = clip
-	end
-
 	return clip
 end
 
