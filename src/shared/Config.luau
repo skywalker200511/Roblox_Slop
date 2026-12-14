@@ -4,7 +4,7 @@
 -- lobby with vibrant Red & Blue team palette, 4-minute 2-half FIFA-clock match
 -- (2:00 halves running 00:00 -> 45:00 -> 90:00 at 22.5x), post-goal celebration
 -- focus window, skippable goal replay rules, critically damped grounded bipedal
--- active-ragdoll physics locomotion (exact cleat-flush StandHeight = 3.82),
+-- active-ragdoll physics locomotion (exact cleat-flush StandHeight = 3.68),
 -- ragdoll-foot-driven ball dribbling, time-scaled ball physics, faster curve
 -- shots, speed-scaled flick-ups, Ball Roll (X) & Elastico (C) skill moves,
 -- quick-tap knock-ons, loose-ball pre-loading, slide tackle launches, and dual GK AI.
@@ -35,7 +35,7 @@ local Config = {
 		DomeHeight = 20,
 		Segments = 32,
 		CenterDaisRadius = 11.5,
-		SpawnPos = Vector3.new(0, 123.86, 722),
+		SpawnPos = Vector3.new(0, 123.72, 722),
 		RedColor = Color3.fromRGB(224, 46, 56),
 		RedAccent = Color3.fromRGB(255, 92, 104),
 		RedFloorTint = Color3.fromRGB(162, 42, 50),
@@ -101,14 +101,14 @@ local Config = {
 		JumpAirControlAccel = 14,
 	},
 
-	-- Critically damped grounded bipedal physics (cleat studs flush on floor, zero sinking/bouncing)
+	-- Critically damped grounded bipedal physics (cleats flush on floor, zero sinking/bouncing)
 	BipedalPhysics = {
-		StandHeight = 3.82,
+		StandHeight = 3.68,
 		SlideHeight = 2.05,
-		MaxLegSupportHeight = 5.45,
+		MaxLegSupportHeight = 5.30,
 		FootRaycastLength = 6.5,
-		SuspensionStiffness = 75,
-		SuspensionDamping = 18.0,
+		SuspensionStiffness = 78,
+		SuspensionDamping = 19.0,
 		MoveForceGain = 11.0,
 		SkillForceGain = 15.5,
 		AirForceGain = 3.6,
@@ -119,14 +119,14 @@ local Config = {
 		StrideRollDeg = 4.0,
 		ForwardLeanMaxDeg = 11.5,
 		TurnBankMaxDeg = 9.5,
-		LandingSquashMax = 0.45,
+		LandingSquashMax = 0.42,
 		LandingDecayRate = 6.5,
 	},
 
 	Ball = {
 		Radius = 0.88,
 		SpawnPos = Vector3.new(0, 0.90, 0),
-		PlayerKickoffPos = Vector3.new(0, 3.84, 24),
+		PlayerKickoffPos = Vector3.new(0, 3.68, 24),
 		GravityScale = 0.08,
 		AirDrag = 0.044,
 		GroundDrag = 0.48,

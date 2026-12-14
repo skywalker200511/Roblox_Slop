@@ -8,8 +8,8 @@
 --   knees, hips, ankles, elbows, and shoulders swing freely through their full
 --   anatomical cone without jamming on twist limits.
 -- - Pre-installs BipedalDriveForce (gravity-balanced) & BipedalUprightAlign
---   directly inside setup() on the server so the character NEVER drops into
---   the floor during spawn/replication before the client takes over.
+--   directly on HumanoidRootPart and refreshes mass AFTER parenting to Workspace
+--   so the character NEVER drops into the floor during spawn or teleports.
 -- - Snaps every articulated limb + welded cosmetics cleanly onto HumanoidRootPart
 --   before disabling Motor6Ds and after every teleport, and transfers network
 --   ownership across all 15 assemblies.
@@ -28,7 +28,6 @@ export type JointMuscleSpec = {
 	Group: string, -- "Core" | "Arm" | "Leg"
 }
 
--- Bone-aligned cone/twist specs: loose upper body & arms, crisp supportive legs
 local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 	Waist = {
 		Responsiveness = 18,
@@ -51,8 +50,8 @@ local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 	LeftShoulder = {
 		Responsiveness = 13,
 		MaxTorque = 360,
-		UpperAngle = 155,
-		TwistAngle = 75,
+		UpperAngle = 175,
+		TwistAngle = 78,
 		FrictionTorque = 0.75,
 		Density = 0.20,
 		Group = "Arm",
@@ -60,8 +59,8 @@ local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 	RightShoulder = {
 		Responsiveness = 13,
 		MaxTorque = 360,
-		UpperAngle = 155,
-		TwistAngle = 75,
+		UpperAngle = 175,
+		TwistAngle = 78,
 		FrictionTorque = 0.75,
 		Density = 0.20,
 		Group = "Arm",
@@ -69,7 +68,7 @@ local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 	LeftElbow = {
 		Responsiveness = 15,
 		MaxTorque = 220,
-		UpperAngle = 140,
+		UpperAngle = 145,
 		TwistAngle = 35,
 		FrictionTorque = 0.55,
 		Density = 0.18,
@@ -78,7 +77,7 @@ local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 	RightElbow = {
 		Responsiveness = 15,
 		MaxTorque = 220,
-		UpperAngle = 140,
+		UpperAngle = 145,
 		TwistAngle = 35,
 		FrictionTorque = 0.55,
 		Density = 0.18,
@@ -103,55 +102,55 @@ local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 		Group = "Arm",
 	},
 	LeftHip = {
-		Responsiveness = 30,
-		MaxTorque = 2400,
-		UpperAngle = 128,
+		Responsiveness = 32,
+		MaxTorque = 2600,
+		UpperAngle = 132,
 		TwistAngle = 55,
 		FrictionTorque = 1.8,
 		Density = 0.22,
 		Group = "Leg",
 	},
 	RightHip = {
-		Responsiveness = 30,
-		MaxTorque = 2400,
-		UpperAngle = 128,
+		Responsiveness = 32,
+		MaxTorque = 2600,
+		UpperAngle = 132,
 		TwistAngle = 55,
 		FrictionTorque = 1.8,
 		Density = 0.22,
 		Group = "Leg",
 	},
 	LeftKnee = {
-		Responsiveness = 32,
-		MaxTorque = 1600,
-		UpperAngle = 135,
+		Responsiveness = 34,
+		MaxTorque = 1800,
+		UpperAngle = 140,
 		TwistAngle = 28,
 		FrictionTorque = 1.2,
 		Density = 0.20,
 		Group = "Leg",
 	},
 	RightKnee = {
-		Responsiveness = 32,
-		MaxTorque = 1600,
-		UpperAngle = 135,
+		Responsiveness = 34,
+		MaxTorque = 1800,
+		UpperAngle = 140,
 		TwistAngle = 28,
 		FrictionTorque = 1.2,
 		Density = 0.20,
 		Group = "Leg",
 	},
 	LeftAnkle = {
-		Responsiveness = 34,
-		MaxTorque = 480,
-		UpperAngle = 68,
-		TwistAngle = 32,
+		Responsiveness = 36,
+		MaxTorque = 520,
+		UpperAngle = 72,
+		TwistAngle = 34,
 		FrictionTorque = 0.6,
 		Density = 0.28,
 		Group = "Leg",
 	},
 	RightAnkle = {
-		Responsiveness = 34,
-		MaxTorque = 480,
-		UpperAngle = 68,
-		TwistAngle = 32,
+		Responsiveness = 36,
+		MaxTorque = 520,
+		UpperAngle = 72,
+		TwistAngle = 34,
 		FrictionTorque = 0.6,
 		Density = 0.28,
 		Group = "Leg",
@@ -237,8 +236,7 @@ local BIPEDAL_SUPPRESSED_STATES = {
 	Enum.HumanoidStateType.Landed,
 }
 
--- Rotates BallSocketConstraint Attachment Axis (+X) to point along the bone (-Y)
--- so UpperAngle governs swing bending (knees/hips/elbows) and Twist governs axial spin!
+-- Aligns BallSocketConstraint cone axis (+X) along the bone (-Y)
 local BONE_AXIS_ROT = CFrame.Angles(0, 0, math.rad(-90))
 local ZERO_CF = CFrame.new()
 local RECOVER_RAMP_DURATION = 0.55
@@ -300,8 +298,6 @@ local function moveLimbWithCosmetics(limb: BasePart, targetCF: CFrame)
 	transformCosmeticChildren(limb, delta)
 end
 
--- Snaps LowerTorso and all 14 articulated limbs (+ all welded cosmetics) into
--- their exact anatomical rest CFrames relative to HumanoidRootPart.
 function ActiveRagdollRig.snapLimbsToRoot(rig: Model?)
 	if not rig then
 		return
@@ -383,15 +379,19 @@ function ActiveRagdollRig.computeTotalBodyMass(rig: Model?): number
 			local arp = desc.AssemblyRootPart or desc
 			if arp and not seenRoots[arp] then
 				seenRoots[arp] = true
-				total += arp.AssemblyMass
+				local m = arp.AssemblyMass
+				if m <= 0 then
+					m = desc:GetMass()
+				end
+				total += m
 			end
 		end
 	end
 	return math.max(total, 1.0)
 end
 
--- Creates or updates the bipedal gravity-support VectorForce and upright AlignOrientation
--- directly on HumanoidRootPart so the rig stays standing cleanly from Frame 0 on spawn/teleport!
+-- Reuses or creates the gravity-balanced bipedal actuators on HumanoidRootPart
+-- so client and server share the same instances without a 1-frame gravity drop.
 function ActiveRagdollRig.ensureRootActuators(rig: Model?, targetLookDir: Vector3?): (Attachment?, VectorForce?, AlignOrientation?)
 	if not rig then
 		return nil, nil, nil
@@ -453,7 +453,6 @@ function ActiveRagdollRig.ensureRootActuators(rig: Model?, targetLookDir: Vector
 	return att, vf, ao
 end
 
--- Refreshes the gravity-balanced hover force & facing after a server teleport
 function ActiveRagdollRig.stabilizeRootAtCFrame(rig: Model?, cf: CFrame)
 	if not rig then
 		return
@@ -499,7 +498,6 @@ function ActiveRagdollRig.setup(rig: Model)
 		return
 	end
 
-	-- Snap every limb + welded cosmetic onto HumanoidRootPart BEFORE disabling Motor6Ds
 	ActiveRagdollRig.snapLimbsToRoot(rig)
 
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -554,8 +552,6 @@ function ActiveRagdollRig.setup(rig: Model)
 
 		local socket = sockets[name]
 		if socket then
-			-- CRITICAL: Rotate BallSocketConstraint attachments so Axis (+X) points
-			-- straight along the bone (-Y), preventing twist limits from jamming knees/hips!
 			if socket.Attachment0 then
 				socket.Attachment0.CFrame = restC0 * BONE_AXIS_ROT
 			end

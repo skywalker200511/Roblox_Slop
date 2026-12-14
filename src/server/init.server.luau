@@ -3,8 +3,9 @@
 -- 1. Builds the football stadium + dressing room lobby + fan-free Practice Field
 -- 2. Spawns TWO Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
 -- 3. Loads/saves Coins, Owned cosmetics & Loadout via PlayerDataManager, wiring
---    ActiveRagdollRig with full 15-assembly client network ownership and clean
---    limb snapping on every spawn, team enter, practice enter, and kickoff reset
+--    ActiveRagdollRig with full 15-assembly client network ownership, post-parent
+--    gravity-balanced BipedalDriveForce stabilization, and clean limb snapping
+--    on every spawn, team enter, practice enter, and kickoff reset
 -- 4. Runs MatchManager, GoalCelebration, Goal Replay, and authoritative cooldowns.
 
 local Players = game:GetService("Players")
@@ -292,8 +293,9 @@ local function getPitchSpawnCF(player: Player, teamSide: string): CFrame
 	end
 	local slotIdx = math.max(1, sideCount)
 	local slotOffset = if slotIdx <= 1 then 0 else ((slotIdx % 2 == 0 and 1 or -1) * math.floor(slotIdx / 2) * 8.0)
-	local pos = Vector3.new(slotOffset, 3.65, defendSign * 26)
-	return CFrame.lookAt(pos, Vector3.new(slotOffset * 0.25, 3.65, 0))
+	local standY = Config.BipedalPhysics.StandHeight or 3.68
+	local pos = Vector3.new(slotOffset, standY, defendSign * 26)
+	return CFrame.lookAt(pos, Vector3.new(slotOffset * 0.25, standY, 0))
 end
 
 local function getTargetYawForCFrame(cf: CFrame): number
@@ -365,6 +367,7 @@ local function pivotRigTo(rig: Model, targetCF: CFrame, teamSide: string, ownerP
 	rig:PivotTo(targetCF)
 	ActiveRagdollRig.snapLimbsToRoot(rig)
 	ActiveRagdollRig.resetVelocities(rig)
+	ActiveRagdollRig.stabilizeRootAtCFrame(rig, targetCF)
 	if ownerPlayer then
 		ActiveRagdollRig.setNetworkOwner(rig, ownerPlayer)
 	end
@@ -568,7 +571,11 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 	rig.Parent = workspace
 	player.Character = rig
 
-	-- Grant network ownership across ALL 15 assemblies (pelvis + all 14 loose limbs!)
+	-- CRITICAL: Refresh gravity-balanced BipedalDriveForce AFTER parenting to Workspace
+	-- (so AssemblyMass is exact) and grant network ownership across ALL 15 assemblies!
+	ActiveRagdollRig.snapLimbsToRoot(rig)
+	ActiveRagdollRig.resetVelocities(rig)
+	ActiveRagdollRig.stabilizeRootAtCFrame(rig, spawnCF)
 	ActiveRagdollRig.setNetworkOwner(rig, player)
 
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
