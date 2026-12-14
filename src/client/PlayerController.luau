@@ -1,12 +1,13 @@
 --!strict
 -- Section 3, 4 & 6: Grounded Bipedal Active-Ragdoll Physics Locomotion +
 -- Ragdoll-Foot-Driven Ball Dribbling + Minimal Cozy Effects:
--- - Real gravity, velocity, and dual-foot raycasted leg suspension springs
---   (`BipedalDriveForce`) hold the character standing physically on two feet.
+-- - Critically damped dual-foot raycasted leg suspension (`BipedalDriveForce`)
+--   with fast mass syncing and gentle acceleration caps (zero pogo bouncing).
+-- - Holds the character still on the Lobby ENTER pad while the Mode Picker is open.
 -- - Ragdoll-foot-driven dribbling reads live physical `LeftFoot` and `RightFoot`
 --   positions & swing velocities so each stride physically taps and rolls the ball.
--- - Minimal cozy visuals: matte cream/pastel ground rings (zero neon strobes),
---   soft pastel shot tracer, light footstep dust puffs, and subtle camera nudges.
+-- - Minimal cozy visuals: matte cream/pastel ground rings, soft pastel shot
+--   tracer, light footstep dust puffs, and subtle camera nudges.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -57,7 +58,6 @@ local function rotateYawToward(currentDir: Vector3, targetDir: Vector3, rate: nu
 	return Vector3.new(math.sin(nextYaw), 0, math.cos(nextYaw))
 end
 
--- Section 6: Cozy pastel shot tracer progression (Soft Sky -> Butter -> Coral)
 local function computeChargeTrajectoryColor(chargeAlpha: number, isPowerShot: boolean): Color3
 	local t = math.clamp(chargeAlpha, 0, 1)
 	if isPowerShot then
@@ -305,6 +305,11 @@ function PlayerController:_isShowpieceOpen(): boolean
 	return (lp ~= nil) and (lp:GetAttribute("ShowpieceModalOpen") == true)
 end
 
+function PlayerController:_isSidePickerOpen(): boolean
+	local lp = Players.LocalPlayer
+	return (lp ~= nil) and (lp:GetAttribute("SidePickerOpen") == true)
+end
+
 function PlayerController:_isPitchFrozen(): boolean
 	if self:_isPracticeMode() then
 		return false
@@ -313,7 +318,7 @@ function PlayerController:_isPitchFrozen(): boolean
 		return true
 	end
 	if self:_isInLobby() then
-		return false
+		return self:_isSidePickerOpen()
 	end
 	return workspace:GetAttribute("MatchFrozen") == true
 		or workspace:GetAttribute("ReplayPlaying") == true
@@ -393,8 +398,8 @@ function PlayerController:_ensureBipedalActuators()
 	ao.Attachment0 = att
 	ao.RigidityEnabled = false
 	ao.MaxAngularVelocity = 24
-	ao.Responsiveness = bpCfg.UprightResponsiveness or 17
-	ao.MaxTorque = 6000
+	ao.Responsiveness = bpCfg.UprightResponsiveness or 18
+	ao.MaxTorque = 5000
 	ao.CFrame = CFrame.lookAt(Vector3.zero, self.FacingDir)
 	ao.Enabled = true
 	ao.Parent = root
@@ -452,7 +457,7 @@ end
 
 function PlayerController:_sampleDualFootGround(root: BasePart, baseFloorY: number): (boolean, number)
 	local bpCfg = Config.BipedalPhysics
-	local rayLen = bpCfg.FootRaycastLength or 5.6
+	local rayLen = bpCfg.FootRaycastLength or 6.2
 	local rayVec = Vector3.new(0, -rayLen, 0)
 
 	local flatRight = Vector3.new(-self.FacingDir.Z, 0, self.FacingDir.X)
@@ -483,7 +488,7 @@ function PlayerController:_sampleDualFootGround(root: BasePart, baseFloorY: numb
 		return true, clampedY
 	end
 
-	if (root.Position.Y - baseFloorY) <= (bpCfg.MaxLegSupportHeight or 4.35) then
+	if (root.Position.Y - baseFloorY) <= (bpCfg.MaxLegSupportHeight or 5.20) then
 		return true, baseFloorY
 	end
 	return false, baseFloorY
@@ -526,6 +531,7 @@ function PlayerController:resetLocalState(targetYaw: number?)
 	if self.Character then
 		RagdollUtil.setRagdoll(self.Character, false)
 		ActiveRagdollRig.configureHumanoidForBipedal(self.Character)
+		ActiveRagdollRig.snapLimbsToRoot(self.Character)
 		ActiveRagdollRig.resetVelocities(self.Character)
 	end
 	if self.Root then
@@ -604,7 +610,6 @@ function PlayerController:_setCurveMode(mode: string)
 	self.HUD:updateCurveMode(mode)
 end
 
--- Section 6: Keep foot dust puffs & grass flecks light and cozy
 function PlayerController:_emitFootVFX(emitterName: string, count: number)
 	if not self.Root then
 		return
@@ -1477,7 +1482,7 @@ function PlayerController:_bindInputs()
 			end
 			return
 		elseif InputConfig.matchesInput("ToggleMouseLock", input) then
-			if not self:_isLockerOpen() and not self:_isShowpieceOpen() then
+			if not self:_isLockerOpen() and not self:_isShowpieceOpen() and not self:_isSidePickerOpen() then
 				self.CameraController:toggleMouseLock()
 			end
 			return
@@ -2029,7 +2034,7 @@ function PlayerController:_stepBipedalPhysics(
 	end
 
 	local bpCfg = Config.BipedalPhysics
-	if (now - self.LastMassCheck) >= 1.0 then
+	if (now - self.LastMassCheck) >= 0.25 then
 		self.LastMassCheck = now
 		self.TotalBodyMass = ActiveRagdollRig.computeTotalBodyMass(self.Character)
 	end
@@ -2055,7 +2060,7 @@ function PlayerController:_stepBipedalPhysics(
 	self.LastGroundY = groundY
 	local heightAboveGround = root.Position.Y - groundY
 
-	local maxSupport = bpCfg.MaxLegSupportHeight or 4.35
+	local maxSupport = bpCfg.MaxLegSupportHeight or 5.20
 	local inTakeoffGrace = now < self.JumpTakeoffGraceUntil
 	local wasGrounded = self.IsGrounded
 
@@ -2072,8 +2077,8 @@ function PlayerController:_stepBipedalPhysics(
 	elseif not wasGrounded then
 		local impact = math.clamp(-self.LastAirVelY, 0, 45)
 		if impact > 5.5 then
-			local maxSquash = bpCfg.LandingSquashMax or 0.58
-			self.LandingCompression = math.max(self.LandingCompression, math.clamp(impact / 28, 0.16, maxSquash))
+			local maxSquash = bpCfg.LandingSquashMax or 0.50
+			self.LandingCompression = math.max(self.LandingCompression, math.clamp(impact / 28, 0.14, maxSquash))
 			self:_emitFootVFX("DustPuff", 4)
 		end
 		self.LastAirVelY = 0
@@ -2093,15 +2098,15 @@ function PlayerController:_stepBipedalPhysics(
 	local grav = Workspace.Gravity
 	if self.IsGrounded then
 		local speedNorm = math.clamp(flatSpeed / math.max(Config.Movement.SprintSpeed or 17.2, 1), 0, 1)
-		local bobAmp = (bpCfg.StrideBobAmplitude or 0.16) * speedNorm * (if self.State == "Free" then 1 else 0)
+		local bobAmp = (bpCfg.StrideBobAmplitude or 0.14) * speedNorm * (if self.State == "Free" then 1 else 0)
 		local strideBounce = (math.abs(math.sin(self.StridePhase)) - 0.45) * bobAmp
 		local targetY = groundY + baseTargetHeight + strideBounce - self.LandingCompression
 
 		local heightErr = targetY - root.Position.Y
-		local stiff = (bpCfg.SuspensionStiffness or 195) * supportScale
-		local damp = (bpCfg.SuspensionDamping or 21) * (0.65 + 0.35 * supportScale)
+		local stiff = (bpCfg.SuspensionStiffness or 55) * supportScale
+		local damp = (bpCfg.SuspensionDamping or 15.0) * (0.65 + 0.35 * supportScale)
 		local springAccelY = stiff * heightErr - damp * rootVel.Y
-		local clampedAccelY = math.clamp(springAccelY, -52, 145)
+		local clampedAccelY = math.clamp(springAccelY, -45, 70)
 		forceY = mass * (grav + clampedAccelY)
 
 		local minSafeY = groundY + 1.15
@@ -2119,7 +2124,7 @@ function PlayerController:_stepBipedalPhysics(
 	local effGain = if self.IsGrounded then moveGain else (bpCfg.AirForceGain or 3.6)
 	local velErrX = desiredVelXZ.X - rootVel.X
 	local velErrZ = desiredVelXZ.Z - rootVel.Z
-	local maxAcc = bpCfg.MaxHorizontalAccel or 95
+	local maxAcc = bpCfg.MaxHorizontalAccel or 88
 	local accelVec = Vector3.new(velErrX * effGain, 0, velErrZ * effGain)
 	if accelVec.Magnitude > maxAcc then
 		accelVec = accelVec.Unit * maxAcc
@@ -2139,16 +2144,16 @@ function PlayerController:_stepBipedalPhysics(
 	local fwdAccel = math.clamp(rawAccel:Dot(fwd), -45, 45)
 	local latAccel = math.clamp(rawAccel:Dot(right), -45, 45)
 
-	local maxLean = math.rad(bpCfg.ForwardLeanMaxDeg or 12.5)
-	local maxBank = math.rad(bpCfg.TurnBankMaxDeg or 10.0)
+	local maxLean = math.rad(bpCfg.ForwardLeanMaxDeg or 11.5)
+	local maxBank = math.rad(bpCfg.TurnBankMaxDeg or 9.5)
 	local speedNorm = math.clamp(fwdSpeed / math.max(Config.Movement.SprintSpeed or 17.2, 1), -0.5, 1.2)
 
-	local targetPitch = -math.clamp(speedNorm * math.rad(7.5) + (fwdAccel / 45) * math.rad(6.0), -maxLean, maxLean)
-		- self.LandingCompression * math.rad(16)
+	local targetPitch = -math.clamp(speedNorm * math.rad(7.0) + (fwdAccel / 45) * math.rad(5.5), -maxLean, maxLean)
+		- self.LandingCompression * math.rad(14)
 		+ extraPitchRad
 
 	local strideRock = if (self.IsGrounded and self.State == "Free" and flatSpeed > 1.2)
-		then math.sin(self.StridePhase) * math.rad(bpCfg.StrideRollDeg or 4.2) * math.min(1, flatSpeed / 12)
+		then math.sin(self.StridePhase) * math.rad(bpCfg.StrideRollDeg or 4.0) * math.min(1, flatSpeed / 12)
 		else 0
 	local targetRoll = math.clamp(-(latAccel / 45) * maxBank, -maxBank, maxBank) + strideRock + extraRollRad
 
@@ -2158,8 +2163,8 @@ function PlayerController:_stepBipedalPhysics(
 
 	local yawCF = CFrame.lookAt(Vector3.zero, fwd)
 	ao.CFrame = yawCF * CFrame.Angles(self.SmoothedPitchRad, 0, self.SmoothedRollRad)
-	ao.Responsiveness = (bpCfg.UprightResponsiveness or 17) * (0.55 + 0.45 * supportScale)
-	ao.MaxTorque = mass * (bpCfg.UprightTorquePerMass or 460) * supportScale
+	ao.Responsiveness = (bpCfg.UprightResponsiveness or 18) * (0.55 + 0.45 * supportScale)
+	ao.MaxTorque = mass * (bpCfg.UprightTorquePerMass or 360) * supportScale
 	ao.Enabled = true
 
 	self:_enforceSoftArenaBounds(root, inLobby, arenaCenterZ)
@@ -2200,6 +2205,12 @@ function PlayerController:update(dt: number)
 		self:_hideBallIndicators()
 	end
 
+	if self.State ~= "Launched" and char:GetAttribute("ActiveRagdollEnabled") == true then
+		if not hum.PlatformStand or hum:GetState() ~= Enum.HumanoidStateType.Physics then
+			ActiveRagdollRig.configureHumanoidForBipedal(char)
+		end
+	end
+
 	if pitchFrozen then
 		self.CurrentVel = Vector3.zero
 		self:_stepBipedalPhysics(
@@ -2208,7 +2219,7 @@ function PlayerController:update(dt: number)
 			root,
 			baseFloorY,
 			Vector3.zero,
-			16.0,
+			14.0,
 			bpCfg.StandHeight or STANDING_GROUND_Y,
 			0,
 			0,
@@ -2222,12 +2233,6 @@ function PlayerController:update(dt: number)
 		self.CameraController:setShotPresentation(false, 0, false)
 		self:_updateShootingModelTransparency(dt, false)
 		return
-	end
-
-	if self.State ~= "Launched" and char:GetAttribute("ActiveRagdollEnabled") == true then
-		if not hum.PlatformStand then
-			ActiveRagdollRig.configureHumanoidForBipedal(char)
-		end
 	end
 
 	local ball = self:_getActiveBall()
@@ -2480,7 +2485,7 @@ function PlayerController:update(dt: number)
 				root,
 				baseFloorY,
 				skillVel,
-				bpCfg.SkillForceGain or 16.5,
+				bpCfg.SkillForceGain or 15.5,
 				(bpCfg.StandHeight or STANDING_GROUND_Y) - 0.10,
 				math.rad(-6),
 				extraRoll,
@@ -2523,7 +2528,7 @@ function PlayerController:update(dt: number)
 		end
 
 		local desiredVelXZ = Vector3.zero
-		local gain = bpCfg.MoveForceGain or 11.5
+		local gain = bpCfg.MoveForceGain or 11.0
 
 		if isAirborne then
 			if moveDir.Magnitude > 0.1 then
@@ -2668,7 +2673,6 @@ function PlayerController:update(dt: number)
 			else Color3.fromRGB(48, 46, 40)
 		self.BallShadow.Transparency = if hasBall then 1 elseif aerialOption then 0.50 else math.clamp(0.64 + h * 0.03, 0.64, 0.88)
 
-		-- Section 6: Soft matte pastel ground rings (no harsh Neon pulsing)
 		if skillImmuneRemain > 0.02 then
 			local pulse = 0.5 + 0.5 * math.sin(now * 8)
 			local shieldSize = 2.75 + 0.18 * pulse

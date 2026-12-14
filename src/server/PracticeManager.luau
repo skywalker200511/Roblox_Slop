@@ -1,9 +1,9 @@
 --!strict
 -- Section 6: Minimal Cozy Practice Field Inside the City Environment:
 -- Fan-free open Practice Field at Z = -1400, smooth PracticeFootball physics
--- with whisper-light matte trail (only on fast strikes), [T] drill reset,
--- toggleable Practice Defender with gentle cozy dust puffs, and 1.0s timed
--- skill tackle immunity (0.5s post-skill cooldown).
+-- with whisper-light matte trail (only on fast strikes), [T] drill reset with
+-- ActiveRagdollRig limb snapping & 15-assembly network ownership handoff,
+-- toggleable Practice Defender, and 1.0s timed skill tackle immunity.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -819,7 +819,6 @@ local function createPracticeBall(parent: Instance): (Part, VectorForce, VectorF
 	att1.Position = Vector3.new(0, -BALL_RADIUS * 0.28, 0)
 	att1.Parent = ball
 
-	-- Section 6: Whisper-light matte cream/sage trail, enabled only on fast shots
 	local trail = Instance.new("Trail")
 	trail.Name = "PracticeTrail"
 	trail.Attachment0 = att0
@@ -1556,7 +1555,9 @@ function PracticeManager.resetDrill(player: Player)
 		end
 		local cf = PracticeManager.getSpawnCF()
 		char:PivotTo(cf)
+		ActiveRagdollRig.snapLimbsToRoot(char)
 		ActiveRagdollRig.resetVelocities(char)
+		ActiveRagdollRig.setNetworkOwner(char, player)
 		char:SetAttribute("AnimState", "Idle")
 		char:SetAttribute("AnimStartTime", Workspace:GetServerTimeNow())
 		char:SetAttribute("SkillImmuneUntil", 0)
@@ -1581,7 +1582,9 @@ function PracticeManager.enterPlayer(player: Player)
 	if char and char.Parent then
 		local cf = PracticeManager.getSpawnCF()
 		char:PivotTo(cf)
+		ActiveRagdollRig.snapLimbsToRoot(char)
 		ActiveRagdollRig.resetVelocities(char)
+		ActiveRagdollRig.setNetworkOwner(char, player)
 		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if root then
 			if practiceBall and not root:FindFirstChild("NoPracticeBallCollision") then
