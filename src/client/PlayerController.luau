@@ -1,13 +1,13 @@
 --!strict
 -- Section 3, 4 & 6: Grounded Bipedal Active-Ragdoll Physics Locomotion +
 -- Ragdoll-Foot-Driven Ball Dribbling + Minimal Cozy Effects:
--- - Critically damped dual-foot raycasted leg suspension (`BipedalDriveForce`)
---   with fast mass syncing and gentle acceleration caps (zero pogo bouncing).
+-- - Reuses server-created gravity-balanced `BipedalDriveForce` & `BipedalUprightAlign`
+--   so spawn/teleport never drops the character into the floor.
+-- - Critically damped dual-foot raycasted leg suspension with standing floor
+--   clearance guard (`minSafeY = groundY + 2.95`) so legs never sink underground.
 -- - Holds the character still on the Lobby ENTER pad while the Mode Picker is open.
 -- - Ragdoll-foot-driven dribbling reads live physical `LeftFoot` and `RightFoot`
 --   positions & swing velocities so each stride physically taps and rolls the ball.
--- - Minimal cozy visuals: matte cream/pastel ground rings, soft pastel shot
---   tracer, light footstep dust puffs, and subtle camera nudges.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -23,7 +23,7 @@ local ShotPhysics = require(ReplicatedStorage.Shared.ShotPhysics)
 local PlayerController = {}
 PlayerController.__index = PlayerController
 
-local STANDING_GROUND_Y = 3.60
+local STANDING_GROUND_Y = 3.68
 local PRACTICE_ARENA_Z = -1400
 
 type PendingFirstTimeShot = {
@@ -370,40 +370,8 @@ function PlayerController:_ensureBipedalActuators()
 		return
 	end
 
-	for _, oldName in { "BipedalRootAtt", "BipedalDriveForce", "BipedalUprightAlign" } do
-		local old = root:FindFirstChild(oldName)
-		if old then
-			old:Destroy()
-		end
-	end
-
-	local att = Instance.new("Attachment")
-	att.Name = "BipedalRootAtt"
-	att.Position = Vector3.zero
-	att.Parent = root
-
-	local vf = Instance.new("VectorForce")
-	vf.Name = "BipedalDriveForce"
-	vf.Attachment0 = att
-	vf.RelativeTo = Enum.ActuatorRelativeTo.World
-	vf.ApplyAtCenterOfMass = true
-	vf.Force = Vector3.zero
-	vf.Enabled = true
-	vf.Parent = root
-
-	local bpCfg = Config.BipedalPhysics
-	local ao = Instance.new("AlignOrientation")
-	ao.Name = "BipedalUprightAlign"
-	ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
-	ao.Attachment0 = att
-	ao.RigidityEnabled = false
-	ao.MaxAngularVelocity = 24
-	ao.Responsiveness = bpCfg.UprightResponsiveness or 18
-	ao.MaxTorque = 5000
-	ao.CFrame = CFrame.lookAt(Vector3.zero, self.FacingDir)
-	ao.Enabled = true
-	ao.Parent = root
-
+	-- Reuse server-created gravity-balanced actuators cleanly (never destroy & zero out!)
+	local att, vf, ao = ActiveRagdollRig.ensureRootActuators(char, self.FacingDir)
 	self.BipedalAtt = att
 	self.DriveForce = vf
 	self.UprightAlign = ao
@@ -457,7 +425,7 @@ end
 
 function PlayerController:_sampleDualFootGround(root: BasePart, baseFloorY: number): (boolean, number)
 	local bpCfg = Config.BipedalPhysics
-	local rayLen = bpCfg.FootRaycastLength or 6.2
+	local rayLen = bpCfg.FootRaycastLength or 6.5
 	local rayVec = Vector3.new(0, -rayLen, 0)
 
 	local flatRight = Vector3.new(-self.FacingDir.Z, 0, self.FacingDir.X)
@@ -488,7 +456,7 @@ function PlayerController:_sampleDualFootGround(root: BasePart, baseFloorY: numb
 		return true, clampedY
 	end
 
-	if (root.Position.Y - baseFloorY) <= (bpCfg.MaxLegSupportHeight or 5.20) then
+	if (root.Position.Y - baseFloorY) <= (bpCfg.MaxLegSupportHeight or 5.30) then
 		return true, baseFloorY
 	end
 	return false, baseFloorY
@@ -528,16 +496,39 @@ function PlayerController:setCharacter(character: Model?)
 end
 
 function PlayerController:resetLocalState(targetYaw: number?)
+	local standH = Config.BipedalPhysics.StandHeight or STANDING_GROUND_Y
+	local inLobby = self:_isInLobby()
+	local baseFloorY = if inLobby then (Config.Lobby.Center.Y or 120) else 0
+
+	if typeof(targetYaw) == "number" then
+		self.FacingDir = ShotPhysics.flatUnit(Vector3.new(-math.sin(targetYaw), 0, -math.cos(targetYaw)))
+	elseif self.Root then
+		self.FacingDir = ShotPhysics.flatUnit(self.Root.CFrame.LookVector)
+	else
+		self.FacingDir = Vector3.new(0, 0, -1)
+	end
+
 	if self.Character then
 		RagdollUtil.setRagdoll(self.Character, false)
 		ActiveRagdollRig.configureHumanoidForBipedal(self.Character)
-		ActiveRagdollRig.snapLimbsToRoot(self.Character)
-		ActiveRagdollRig.resetVelocities(self.Character)
 	end
+
 	if self.Root then
 		self.Root.Anchored = false
 		self.Root.CanCollide = true
+		-- Never let the character spawn or reset sunken into the floor
+		local curPos = self.Root.Position
+		if curPos.Y < (baseFloorY + standH - 0.15) then
+			local safePos = Vector3.new(curPos.X, baseFloorY + standH, curPos.Z)
+			self.Root.CFrame = CFrame.lookAt(safePos, safePos + self.FacingDir)
+		end
 	end
+
+	if self.Character then
+		ActiveRagdollRig.snapLimbsToRoot(self.Character)
+		ActiveRagdollRig.resetVelocities(self.Character)
+	end
+
 	self.CurrentVel = Vector3.zero
 	self.PrevPhysVel = Vector3.zero
 	self.DribbleBallVel = Vector3.zero
@@ -556,22 +547,19 @@ function PlayerController:resetLocalState(targetYaw: number?)
 	self.ActiveJumpAnim = nil
 	self.FreeAnimName = nil
 	self.FreeAnimEndTime = 0
-	if typeof(targetYaw) == "number" then
-		self.FacingDir = ShotPhysics.flatUnit(Vector3.new(-math.sin(targetYaw), 0, -math.cos(targetYaw)))
-	elseif self.Root then
-		self.FacingDir = ShotPhysics.flatUnit(self.Root.CFrame.LookVector)
-	else
-		self.FacingDir = Vector3.new(0, 0, -1)
-	end
+
 	self:_ensureBipedalActuators()
+	self.TotalBodyMass = ActiveRagdollRig.computeTotalBodyMass(self.Character)
 	if self.DriveForce then
-		self.DriveForce.Force = Vector3.zero
+		-- Keep exact gravity balance active immediately (never zero out!)
+		self.DriveForce.Force = Vector3.new(0, self.TotalBodyMass * Workspace.Gravity, 0)
 		self.DriveForce.Enabled = true
 	end
 	if self.UprightAlign then
 		self.UprightAlign.CFrame = CFrame.lookAt(Vector3.zero, self.FacingDir)
 		self.UprightAlign.Enabled = true
 	end
+
 	self.State = "Free"
 	self.ActiveSkill = nil
 	self.SkillImmuneUntil = 0
@@ -2060,7 +2048,7 @@ function PlayerController:_stepBipedalPhysics(
 	self.LastGroundY = groundY
 	local heightAboveGround = root.Position.Y - groundY
 
-	local maxSupport = bpCfg.MaxLegSupportHeight or 5.20
+	local maxSupport = bpCfg.MaxLegSupportHeight or 5.30
 	local inTakeoffGrace = now < self.JumpTakeoffGraceUntil
 	local wasGrounded = self.IsGrounded
 
@@ -2077,7 +2065,7 @@ function PlayerController:_stepBipedalPhysics(
 	elseif not wasGrounded then
 		local impact = math.clamp(-self.LastAirVelY, 0, 45)
 		if impact > 5.5 then
-			local maxSquash = bpCfg.LandingSquashMax or 0.50
+			local maxSquash = bpCfg.LandingSquashMax or 0.42
 			self.LandingCompression = math.max(self.LandingCompression, math.clamp(impact / 28, 0.14, maxSquash))
 			self:_emitFootVFX("DustPuff", 4)
 		end
@@ -2103,13 +2091,14 @@ function PlayerController:_stepBipedalPhysics(
 		local targetY = groundY + baseTargetHeight + strideBounce - self.LandingCompression
 
 		local heightErr = targetY - root.Position.Y
-		local stiff = (bpCfg.SuspensionStiffness or 55) * supportScale
-		local damp = (bpCfg.SuspensionDamping or 15.0) * (0.65 + 0.35 * supportScale)
+		local stiff = (bpCfg.SuspensionStiffness or 78) * supportScale
+		local damp = (bpCfg.SuspensionDamping or 19.0) * (0.65 + 0.35 * supportScale)
 		local springAccelY = stiff * heightErr - damp * rootVel.Y
-		local clampedAccelY = math.clamp(springAccelY, -45, 70)
+		local clampedAccelY = math.clamp(springAccelY, -45, 78)
 		forceY = mass * (grav + clampedAccelY)
 
-		local minSafeY = groundY + 1.15
+		-- Prevent pelvis from ever dropping low enough for legs to clip underground
+		local minSafeY = groundY + (if baseTargetHeight >= 3.0 then 2.95 else 1.65)
 		if root.Position.Y < minSafeY then
 			root.CFrame = CFrame.new(root.Position.X, minSafeY, root.Position.Z) * root.CFrame.Rotation
 			if rootVel.Y < 0 then
@@ -2164,7 +2153,7 @@ function PlayerController:_stepBipedalPhysics(
 	local yawCF = CFrame.lookAt(Vector3.zero, fwd)
 	ao.CFrame = yawCF * CFrame.Angles(self.SmoothedPitchRad, 0, self.SmoothedRollRad)
 	ao.Responsiveness = (bpCfg.UprightResponsiveness or 18) * (0.55 + 0.45 * supportScale)
-	ao.MaxTorque = mass * (bpCfg.UprightTorquePerMass or 360) * supportScale
+	ao.MaxTorque = mass * (bpCfg.UprightTorquePerMass or 380) * supportScale
 	ao.Enabled = true
 
 	self:_enforceSoftArenaBounds(root, inLobby, arenaCenterZ)
@@ -2354,9 +2343,9 @@ function PlayerController:update(dt: number)
 			local recoverX = math.clamp(root.Position.X, -(Config.Pitch.Width / 2) + 3, (Config.Pitch.Width / 2) - 3)
 			local recoverZ = arenaCenterZ + math.clamp(root.Position.Z - arenaCenterZ, -(Config.Pitch.Length / 2) + 3, (Config.Pitch.Length / 2) - 3)
 			RagdollUtil.setRagdoll(char, false)
-			local startY = math.max(root.Position.Y, baseFloorY + 2.05)
+			local startY = math.max(root.Position.Y, baseFloorY + 2.15)
 			if fellOut then
-				startY = baseFloorY + 2.4
+				startY = baseFloorY + 2.5
 			end
 			root.CFrame = CFrame.new(recoverX, startY, recoverZ) * root.CFrame.Rotation
 			ActiveRagdollRig.resetVelocities(char)
@@ -2370,9 +2359,9 @@ function PlayerController:update(dt: number)
 	elseif self.State == "StandUp" then
 		self.Stamina = math.min(Config.Movement.MaxStamina, self.Stamina + (Config.Movement.StaminaRegenPerSec * 0.5) * dt)
 		local u = math.clamp((now - self.StandUpStartTime) / math.max(self.StandUpDuration, 0.1), 0, 1)
-		local ramp = 0.22 + 0.78 * (u * u * (3 - 2 * u))
+		local ramp = 0.28 + 0.72 * (u * u * (3 - 2 * u))
 		local standH = bpCfg.StandHeight or STANDING_GROUND_Y
-		local curTargetH = 2.15 + (standH - 2.15) * ramp
+		local curTargetH = 2.25 + (standH - 2.25) * ramp
 		self:_stepBipedalPhysics(dt, now, root, baseFloorY, Vector3.zero, 9.0, curTargetH, 0, 0, ramp, inLobby, arenaCenterZ)
 		if now >= self.StateEndTime then
 			self.State = "Free"
@@ -2391,7 +2380,7 @@ function PlayerController:update(dt: number)
 			baseFloorY,
 			slideTargetVel,
 			10.5,
-			bpCfg.SlideHeight or 1.95,
+			bpCfg.SlideHeight or 2.05,
 			math.rad(28),
 			math.rad(-10),
 			0.85,
@@ -2419,7 +2408,7 @@ function PlayerController:update(dt: number)
 			baseFloorY,
 			Vector3.zero,
 			5.2,
-			2.10,
+			2.15,
 			math.rad(16),
 			0,
 			0.65,
@@ -2486,7 +2475,7 @@ function PlayerController:update(dt: number)
 				baseFloorY,
 				skillVel,
 				bpCfg.SkillForceGain or 15.5,
-				(bpCfg.StandHeight or STANDING_GROUND_Y) - 0.10,
+				(bpCfg.StandHeight or STANDING_GROUND_Y) - 0.08,
 				math.rad(-6),
 				extraRoll,
 				1.05,

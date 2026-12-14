@@ -2,8 +2,8 @@
 -- Section 6: Minimal Cozy Practice Field Inside the City Environment:
 -- Fan-free open Practice Field at Z = -1400, smooth PracticeFootball physics
 -- with whisper-light matte trail (only on fast strikes), [T] drill reset with
--- ActiveRagdollRig limb snapping & 15-assembly network ownership handoff,
--- toggleable Practice Defender, and 1.0s timed skill tackle immunity.
+-- ActiveRagdollRig limb snapping, gravity stabilization & 15-assembly network
+-- ownership handoff, toggleable Practice Defender, and 1.0s timed skill immunity.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -21,7 +21,7 @@ local PracticeManager = {}
 
 local ARENA_ORIGIN = Vector3.new(0, 0, -1400)
 local BALL_RADIUS = Config.Ball.Radius or 0.88
-local STANDING_Y = 3.65
+local STANDING_Y = Config.BipedalPhysics.StandHeight or 3.68
 local ROOF_Y = 92
 
 Workspace:SetAttribute("PracticeDefenderEnabled", false)
@@ -1557,6 +1557,7 @@ function PracticeManager.resetDrill(player: Player)
 		char:PivotTo(cf)
 		ActiveRagdollRig.snapLimbsToRoot(char)
 		ActiveRagdollRig.resetVelocities(char)
+		ActiveRagdollRig.stabilizeRootAtCFrame(char, cf)
 		ActiveRagdollRig.setNetworkOwner(char, player)
 		char:SetAttribute("AnimState", "Idle")
 		char:SetAttribute("AnimStartTime", Workspace:GetServerTimeNow())
@@ -1584,6 +1585,7 @@ function PracticeManager.enterPlayer(player: Player)
 		char:PivotTo(cf)
 		ActiveRagdollRig.snapLimbsToRoot(char)
 		ActiveRagdollRig.resetVelocities(char)
+		ActiveRagdollRig.stabilizeRootAtCFrame(char, cf)
 		ActiveRagdollRig.setNetworkOwner(char, player)
 		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if root then
@@ -1675,7 +1677,7 @@ function PracticeManager.handleAction(player: Player, actionName: string, data: 
 		local pos = ball.Position
 		local vel = ball.AssemblyLinearVelocity
 		local serverFlatDist = Vector3.new(pos.X - root.Position.X, 0, pos.Z - root.Position.Z).Magnitude
-		local relY = pos.Y - (root.Position.Y - 3.625)
+		local relY = pos.Y - (root.Position.Y - 3.68)
 		if serverFlatDist <= 11.5 and relY >= -0.5 and relY <= (Config.Ball.ClaimMaxHeight or 6.4) and vel.Magnitude <= (Config.Ball.ClaimMaxSpeed or 80) then
 			local trapKind = if relY >= (Config.Ball.ChestControlMinHeight or 3.75)
 				then "ChestControl"
@@ -1936,7 +1938,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 
 		local flatDist = Vector3.new(pos.X - r.Position.X, 0, pos.Z - r.Position.Z).Magnitude
-		local relY = pos.Y - (r.Position.Y - 3.625)
+		local relY = pos.Y - (r.Position.Y - 3.68)
 		if flatDist <= (Config.Ball.ClaimRange or 6.0) and relY >= -0.5 and relY <= (Config.Ball.ClaimMaxHeight or 6.4) and vel.Magnitude <= (Config.Ball.ClaimMaxSpeed or 80) then
 			local trapKind = if relY >= (Config.Ball.ChestControlMinHeight or 3.75)
 				then "ChestControl"
