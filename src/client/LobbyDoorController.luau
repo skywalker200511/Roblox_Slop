@@ -1,9 +1,8 @@
 --!strict
 -- Minimal Cozy "Animal Crossing" Walk-On ENTER Mode Picker Pop-Up:
 -- Watches the local player's position relative to LobbyDressingRoom.EnterDoor.EnterDoorTrigger
--- using exact pad bounds + planar XZ distance (tolerant of jumps/bounces) so stepping
--- onto the pad reliably opens the cream/pastel Red / Blue / Practice modal and keeps
--- it open until the player picks a mode, presses ESC, or walks away.
+-- (with recursive attribute lookup + doorway world-position fallback so it can never miss),
+-- AND provides a clean Lobby-only "Play Match / Practice [M]" quick pill button as a backup.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -26,8 +25,9 @@ function LobbyDoorController.new(lobbyActionRemote: RemoteEvent, cameraControlle
 
 	self.IsOpen = false
 	self.CooldownUntil = 0
-	self.WasMouseLocked = false
+	self.WasMouseLocked = true
 	self.TriggerPart = nil :: BasePart?
+	self.LastTriggerScan = 0
 
 	self:_buildUI()
 	self:_bindInputs()
@@ -43,13 +43,23 @@ function LobbyDoorController:_findTriggerPart(): BasePart?
 		return nil
 	end
 	local doorFolder = lobby:FindFirstChild("EnterDoor")
-	if not doorFolder then
-		return nil
+	if doorFolder then
+		local trig = doorFolder:FindFirstChild("EnterDoorTrigger")
+		if trig and trig:IsA("BasePart") then
+			self.TriggerPart = trig
+			return trig
+		end
 	end
-	local trig = doorFolder:FindFirstChild("EnterDoorTrigger")
-	if trig and trig:IsA("BasePart") then
-		self.TriggerPart = trig
-		return trig
+
+	local now = os.clock()
+	if (now - self.LastTriggerScan) >= 0.5 then
+		self.LastTriggerScan = now
+		for _, desc in lobby:GetDescendants() do
+			if desc:IsA("BasePart") and (desc.Name == "EnterDoorTrigger" or desc:GetAttribute("IsEnterDoorTrigger") == true) then
+				self.TriggerPart = desc
+				return desc
+			end
+		end
 	end
 	return nil
 end
@@ -80,6 +90,31 @@ function LobbyDoorController:_buildUI()
 	gui.DisplayOrder = 22
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.Parent = playerGui
+
+	-- Subtle cozy Lobby quick-entry pill at bottom-center (also bound to [M])
+	local quickPlayBtn = Instance.new("TextButton")
+	quickPlayBtn.Name = "LobbyQuickPlayButton"
+	quickPlayBtn.AnchorPoint = Vector2.new(0.5, 1)
+	quickPlayBtn.Size = UDim2.new(0, 214, 0, 38)
+	quickPlayBtn.Position = UDim2.new(0.5, 0, 1, -18)
+	quickPlayBtn.BackgroundColor3 = C.Sage
+	quickPlayBtn.BorderSizePixel = 0
+	quickPlayBtn.AutoButtonColor = true
+	quickPlayBtn.Font = Enum.Font.FredokaOne
+	quickPlayBtn.Text = "Enter Pitch  [M]"
+	quickPlayBtn.TextColor3 = C.White
+	quickPlayBtn.TextSize = 15
+	quickPlayBtn.Visible = false
+	quickPlayBtn.ZIndex = 4
+	quickPlayBtn.Parent = gui
+	UIStyle.addCorner(quickPlayBtn, 19)
+	UIStyle.addBorder(quickPlayBtn, C.SageDark, 1.8, 0.20)
+	UIStyle.addCozyShadow(quickPlayBtn, 19, 3, 0.80)
+
+	quickPlayBtn.MouseButton1Click:Connect(function()
+		self.CooldownUntil = 0
+		self:open()
+	end)
 
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "Backdrop"
@@ -293,6 +328,7 @@ function LobbyDoorController:_buildUI()
 	end)
 
 	self.Gui = gui
+	self.QuickPlayButton = quickPlayBtn
 	self.Backdrop = backdrop
 	self.RedCountLabel = redBadge
 	self.BlueCountLabel = blueBadge
@@ -302,11 +338,20 @@ end
 
 function LobbyDoorController:_bindInputs()
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		if not self.IsOpen then
+		if gameProcessed then
 			return
 		end
-		if input.KeyCode == Enum.KeyCode.Escape and not gameProcessed then
+		if input.KeyCode == Enum.KeyCode.Escape and self.IsOpen then
 			self:close(true)
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.M and self:_isInLobby() then
+			if self.IsOpen then
+				self:close(true)
+			else
+				self.CooldownUntil = 0
+				self:open()
+			end
 		end
 	end)
 end
@@ -361,13 +406,14 @@ function LobbyDoorController:open()
 	self.LocalPlayer:SetAttribute("SidePickerOpen", true)
 	self:_refreshCounts()
 	self.Backdrop.Visible = true
+	self.QuickPlayButton.Visible = false
 
 	if self.CameraController then
 		self.WasMouseLocked = self.CameraController.MouseLocked == true
 		if self.CameraController.setCursorUnlocked then
 			self.CameraController:setCursorUnlocked(true)
-		elseif self.CameraController.setMouseLock then
-			self.CameraController:setMouseLock(false)
+		elseif self.CameraController.setMouseLocked then
+			self.CameraController:setMouseLocked(false)
 		end
 	end
 end
@@ -393,8 +439,8 @@ function LobbyDoorController:close(applyStepBackCooldown: boolean?)
 		if self.CameraController.setCursorUnlocked then
 			self.CameraController:setCursorUnlocked(false)
 		end
-		if self.CameraController.setMouseLock and self.WasMouseLocked then
-			self.CameraController:setMouseLock(true)
+		if self.CameraController.setMouseLocked then
+			self.CameraController:setMouseLocked(self.WasMouseLocked)
 		end
 	end
 end
@@ -412,42 +458,59 @@ function LobbyDoorController:_selectPractice()
 end
 
 function LobbyDoorController:update(_dt: number)
-	if not self:_isInLobby() then
+	local inLobby = self:_isInLobby()
+	if not inLobby then
+		self.QuickPlayButton.Visible = false
 		if self.IsOpen then
 			self:close(false)
 		end
 		return
 	end
 
-	local trigger = self:_findTriggerPart()
+	local otherModalOpen = self.LocalPlayer:GetAttribute("LockerRoomOpen") == true
+		or self.LocalPlayer:GetAttribute("ShowpieceModalOpen") == true
+	self.QuickPlayButton.Visible = (not self.IsOpen) and (not otherModalOpen)
+
 	local char = self.LocalPlayer.Character
 	local root = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
-	if not trigger or not root then
+	if not root then
 		return
 	end
 
-	-- Planar pad bounds check (generous Y window so jumping onto the pad never misses/flickers)
-	local localPos = trigger.CFrame:PointToObjectSpace(root.Position)
-	local halfX = trigger.Size.X * 0.5
-	local halfZ = trigger.Size.Z * 0.5
-	local flatDist = Vector3.new(root.Position.X - trigger.Position.X, 0, root.Position.Z - trigger.Position.Z).Magnitude
+	local trigger = self:_findTriggerPart()
+	local onPad = false
+	local farFromPad = false
+
+	if trigger then
+		local localPos = trigger.CFrame:PointToObjectSpace(root.Position)
+		local halfX = trigger.Size.X * 0.5
+		local halfZ = trigger.Size.Z * 0.5
+		local flatDist = Vector3.new(root.Position.X - trigger.Position.X, 0, root.Position.Z - trigger.Position.Z).Magnitude
+		onPad = (math.abs(localPos.X) <= (halfX + 2.5)
+			and math.abs(localPos.Z) <= (halfZ + 2.8)
+			and localPos.Y >= -4.0
+			and localPos.Y <= 14.0)
+			or (flatDist <= 7.5)
+		farFromPad = flatDist > (math.max(halfX, halfZ) + 12.0)
+	else
+		-- Exact world-coordinate fallback for the ENTER doorway pad
+		local center = Config.Lobby.Center
+		local padPos = Vector3.new(center.X, center.Y, center.Z - (Config.Lobby.Radius or 56) + 6.3)
+		local flatDist = Vector3.new(root.Position.X - padPos.X, 0, root.Position.Z - padPos.Z).Magnitude
+		onPad = flatDist <= 7.5
+		farFromPad = flatDist > 16.0
+	end
 
 	if self.IsOpen then
 		self:_refreshCounts()
-		if flatDist > (math.max(halfX, halfZ) + 9.0) then
+		if farFromPad then
 			self:close(false)
 		end
 		return
 	end
 
-	if os.clock() >= self.CooldownUntil then
-		local onPad = math.abs(localPos.X) <= (halfX + 2.2)
-			and math.abs(localPos.Z) <= (halfZ + 2.4)
-			and localPos.Y >= -4.0
-			and localPos.Y <= 14.0
-		if onPad then
-			self:open()
-		end
+	if os.clock() >= self.CooldownUntil and onPad then
+		self:open()
 	end
 end
 

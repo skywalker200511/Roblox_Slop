@@ -5,14 +5,13 @@
 -- all 14 articulated joints (Waist, Neck, Shoulders, Elbows, Wrists, Hips,
 -- Knees, Ankles), keeping RootJoint as the pelvis link to HumanoidRootPart.
 -- - Aligns every BallSocketConstraint attachment axis along the bone (-Y) so
---   knees, hips, ankles, elbows, and shoulders swing freely through their full
---   anatomical cone without jamming on twist limits.
--- - Pre-installs BipedalDriveForce (gravity-balanced) & BipedalUprightAlign
---   directly on HumanoidRootPart and refreshes mass AFTER parenting to Workspace
---   so the character NEVER drops into the floor during spawn or teleports.
--- - Snaps every articulated limb + welded cosmetics cleanly onto HumanoidRootPart
---   before disabling Motor6Ds and after every teleport, and transfers network
---   ownership across all 15 assemblies.
+--   knees, hips, ankles, elbows, and shoulders swing freely without jamming.
+-- - Pre-installs gravity-balanced BipedalDriveForce & BipedalUprightAlign on
+--   HumanoidRootPart so the character never sinks into the floor on spawn.
+-- - Auto-rebinds ProceduralAnimator joints/RestC0 if limbs stream in after
+--   CharacterAdded so leg stepping & arm swing NEVER stall at ZERO_CF.
+-- - Provides `setNetworkOwner` and `ensureNetworkOwner` across all 15 physical
+--   assemblies so the server never steals limb simulation back from the client.
 
 local Workspace = game:GetService("Workspace")
 
@@ -48,8 +47,8 @@ local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 		Group = "Core",
 	},
 	LeftShoulder = {
-		Responsiveness = 13,
-		MaxTorque = 360,
+		Responsiveness = 14,
+		MaxTorque = 380,
 		UpperAngle = 175,
 		TwistAngle = 78,
 		FrictionTorque = 0.75,
@@ -57,8 +56,8 @@ local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 		Group = "Arm",
 	},
 	RightShoulder = {
-		Responsiveness = 13,
-		MaxTorque = 360,
+		Responsiveness = 14,
+		MaxTorque = 380,
 		UpperAngle = 175,
 		TwistAngle = 78,
 		FrictionTorque = 0.75,
@@ -66,8 +65,8 @@ local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 		Group = "Arm",
 	},
 	LeftElbow = {
-		Responsiveness = 15,
-		MaxTorque = 220,
+		Responsiveness = 16,
+		MaxTorque = 240,
 		UpperAngle = 145,
 		TwistAngle = 35,
 		FrictionTorque = 0.55,
@@ -75,8 +74,8 @@ local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 		Group = "Arm",
 	},
 	RightElbow = {
-		Responsiveness = 15,
-		MaxTorque = 220,
+		Responsiveness = 16,
+		MaxTorque = 240,
 		UpperAngle = 145,
 		TwistAngle = 35,
 		FrictionTorque = 0.55,
@@ -102,56 +101,56 @@ local MUSCLE_SPECS: { [string]: JointMuscleSpec } = {
 		Group = "Arm",
 	},
 	LeftHip = {
-		Responsiveness = 32,
-		MaxTorque = 2600,
-		UpperAngle = 132,
+		Responsiveness = 36,
+		MaxTorque = 3000,
+		UpperAngle = 135,
 		TwistAngle = 55,
-		FrictionTorque = 1.8,
+		FrictionTorque = 1.6,
 		Density = 0.22,
 		Group = "Leg",
 	},
 	RightHip = {
-		Responsiveness = 32,
-		MaxTorque = 2600,
-		UpperAngle = 132,
+		Responsiveness = 36,
+		MaxTorque = 3000,
+		UpperAngle = 135,
 		TwistAngle = 55,
-		FrictionTorque = 1.8,
+		FrictionTorque = 1.6,
 		Density = 0.22,
 		Group = "Leg",
 	},
 	LeftKnee = {
-		Responsiveness = 34,
-		MaxTorque = 1800,
-		UpperAngle = 140,
+		Responsiveness = 38,
+		MaxTorque = 2100,
+		UpperAngle = 142,
 		TwistAngle = 28,
-		FrictionTorque = 1.2,
+		FrictionTorque = 1.0,
 		Density = 0.20,
 		Group = "Leg",
 	},
 	RightKnee = {
-		Responsiveness = 34,
-		MaxTorque = 1800,
-		UpperAngle = 140,
+		Responsiveness = 38,
+		MaxTorque = 2100,
+		UpperAngle = 142,
 		TwistAngle = 28,
-		FrictionTorque = 1.2,
+		FrictionTorque = 1.0,
 		Density = 0.20,
 		Group = "Leg",
 	},
 	LeftAnkle = {
-		Responsiveness = 36,
-		MaxTorque = 520,
+		Responsiveness = 38,
+		MaxTorque = 580,
 		UpperAngle = 72,
 		TwistAngle = 34,
-		FrictionTorque = 0.6,
+		FrictionTorque = 0.5,
 		Density = 0.28,
 		Group = "Leg",
 	},
 	RightAnkle = {
-		Responsiveness = 36,
-		MaxTorque = 520,
+		Responsiveness = 38,
+		MaxTorque = 580,
 		UpperAngle = 72,
 		TwistAngle = 34,
-		FrictionTorque = 0.6,
+		FrictionTorque = 0.5,
 		Density = 0.28,
 		Group = "Leg",
 	},
@@ -236,7 +235,6 @@ local BIPEDAL_SUPPRESSED_STATES = {
 	Enum.HumanoidStateType.Landed,
 }
 
--- Aligns BallSocketConstraint cone axis (+X) along the bone (-Y)
 local BONE_AXIS_ROT = CFrame.Angles(0, 0, math.rad(-90))
 local ZERO_CF = CFrame.new()
 local RECOVER_RAMP_DURATION = 0.55
@@ -345,6 +343,30 @@ function ActiveRagdollRig.setNetworkOwner(rig: Model?, owner: Player?)
 	end
 end
 
+-- Lightweight periodic check: re-asserts ownership ONLY on assemblies whose owner drifted away
+function ActiveRagdollRig.ensureNetworkOwner(rig: Model?, owner: Player?)
+	if not rig or not rig.Parent then
+		return
+	end
+	local seen: { [BasePart]: boolean } = {}
+	for _, desc in rig:GetDescendants() do
+		if desc:IsA("BasePart") and not desc.Anchored then
+			local arp = desc.AssemblyRootPart or desc
+			if not seen[arp] then
+				seen[arp] = true
+				local ok, curOwner = pcall(function()
+					return arp:GetNetworkOwner()
+				end)
+				if ok and curOwner ~= owner then
+					pcall(function()
+						arp:SetNetworkOwner(owner)
+					end)
+				end
+			end
+		end
+	end
+end
+
 function ActiveRagdollRig.configureHumanoidForBipedal(rig: Model?)
 	if not rig or not rig.Parent then
 		return
@@ -390,8 +412,6 @@ function ActiveRagdollRig.computeTotalBodyMass(rig: Model?): number
 	return math.max(total, 1.0)
 end
 
--- Reuses or creates the gravity-balanced bipedal actuators on HumanoidRootPart
--- so client and server share the same instances without a 1-frame gravity drop.
 function ActiveRagdollRig.ensureRootActuators(rig: Model?, targetLookDir: Vector3?): (Attachment?, VectorForce?, AlignOrientation?)
 	if not rig then
 		return nil, nil, nil
@@ -585,7 +605,7 @@ function ActiveRagdollRig.setup(rig: Model)
 		muscle.Attachment1 = targetAtt
 		muscle.RigidityEnabled = false
 		muscle.ReactionTorqueEnabled = false
-		muscle.MaxAngularVelocity = 45
+		muscle.MaxAngularVelocity = 52
 		muscle.Responsiveness = spec.Responsiveness
 		muscle.MaxTorque = spec.MaxTorque
 		muscle.Enabled = true
@@ -683,12 +703,42 @@ function ActiveRagdollRig.resetVelocities(rig: Model?)
 	end
 end
 
+-- Ensures ALL 14 articulated joints + RootJoint exist in ProceduralAnimator.Joints/RestC0
+-- even if limbs streamed in after CharacterAdded, then replaces the 14 limb Motor6Ds with
+-- lightweight proxies so ProceduralAnimator always writes CurrentPose every frame!
 function ActiveRagdollRig.attachToAnimator(rig: Model, animator: any)
 	if not rig or not animator or not animator.Joints or not animator.RestC0 then
 		return
 	end
 	if rig:GetAttribute("ActiveRagdollEnabled") ~= true then
 		return
+	end
+
+	-- Re-scan rig descendants if RootJoint or any of the 14 limb joints is missing
+	local needsScan = (animator.Joints["RootJoint"] == nil)
+	if not needsScan then
+		for _, name in JOINT_LIST do
+			if animator.Joints[name] == nil or animator.RestC0[name] == nil then
+				needsScan = true
+				break
+			end
+		end
+	end
+
+	if needsScan then
+		for _, desc in rig:GetDescendants() do
+			if desc:IsA("Motor6D") then
+				if desc.Name == "RootJoint" then
+					if animator.Joints["RootJoint"] == nil then
+						animator.Joints["RootJoint"] = desc
+						animator.RestC0["RootJoint"] = desc.C0
+					end
+				elseif MUSCLE_SPECS[desc.Name] and animator.Joints[desc.Name] == nil then
+					animator.Joints[desc.Name] = desc
+					animator.RestC0[desc.Name] = desc.C0
+				end
+			end
+		end
 	end
 
 	for _, name in JOINT_LIST do
@@ -765,7 +815,9 @@ function ActiveRagdollRig.driveMuscles(rig: Model, animator: any, _dt: number, t
 		return
 	end
 
-	if animator.Joints and typeof(animator.Joints["Waist"]) == "Instance" then
+	-- Re-verify ALL 14 proxy joints (handles late-replicated limbs after CharacterAdded!)
+	local joints = animator.Joints
+	if joints and (joints["LeftHip"] == nil or typeof(joints["Waist"]) == "Instance" or typeof(joints["LeftHip"]) == "Instance") then
 		ActiveRagdollRig.attachToAnimator(rig, animator)
 	end
 
@@ -829,7 +881,7 @@ function ActiveRagdollRig.driveMuscles(rig: Model, animator: any, _dt: number, t
 			torqueMult = 1.25
 		end
 
-		local effResp = math.clamp(spec.Responsiveness * respMult * (0.50 + 0.50 * recoverAlpha), 8, 48)
+		local effResp = math.clamp(spec.Responsiveness * respMult * (0.50 + 0.50 * recoverAlpha), 8, 52)
 		local effTorque = spec.MaxTorque * torqueMult * recoverAlpha
 
 		if not entry.Muscle.Enabled then

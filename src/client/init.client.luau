@@ -6,8 +6,9 @@
 --   LobbyAtmosphereController, MatchSummaryController, ReplayController,
 --   PlayerController, NetSimulator, LobbyTVController, LobbyDoorController,
 --   SkillMoveAnimator, and ActiveRagdollRig
--- - Snaps limbs & resets velocities cleanly on ResetCamera / teleports so the
---   active-ragdoll body never rubber-bands or splits across Lobby/Pitch/Practice.
+-- - Isolates every RenderStepped subsystem via `safeStep` so an error in one
+--   controller can NEVER block LobbyDoorController, CameraController, or
+--   Active-Ragdoll stepping animations!
 
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
@@ -94,6 +95,18 @@ local playerController = PlayerController.new({
 }, cameraController, hudController)
 
 local _ = matchSummaryController
+
+local loggedStepErrors: { [string]: boolean } = {}
+local function safeStep(label: string, fn: () -> ())
+	local ok, err = pcall(fn)
+	if not ok then
+		local key = label .. ":" .. tostring(err)
+		if not loggedStepErrors[key] then
+			loggedStepErrors[key] = true
+			warn(string.format("[ClientRender %s] %s", label, tostring(err)))
+		end
+	end
+end
 
 local CENTER_TABLE_RADIUS = 7.4
 local PLAYER_BODY_CLEARANCE = 1.45
@@ -384,56 +397,83 @@ RunService.RenderStepped:Connect(function(dt: number)
 
 	if (now - lastRigScan) >= 0.5 then
 		lastRigScan = now
-		syncTrackedRigs()
+		safeStep("SyncRigs", syncTrackedRigs)
 	end
 
 	if (now - lastVfxScan) >= 0.08 then
 		lastVfxScan = now
-		syncLegendaryBootVFX()
+		safeStep("BootVFX", syncLegendaryBootVFX)
 	end
 
-	syncEnvironmentLighting()
+	safeStep("Lighting", syncEnvironmentLighting)
 
 	local realBall = Workspace:FindFirstChild("Football") :: BasePart?
 	local activeNetBall = replayController:getReplayBall() or realBall
 
-	playerController:update(clampedDt)
-	resolveLobbyCenterTableCollision()
-	goalCelebrationController:update(clampedDt)
-	replayController:update(clampedDt, timeNow)
-	cameraController:update(clampedDt, localPlayer.Character)
-	lockerRoomController:update(clampedDt)
-	showpieceController:update(clampedDt)
-	celebrationVFXController:update(clampedDt, timeNow)
-	lobbyAtmosphereController:update(clampedDt)
-	netSimulator:update(clampedDt, activeNetBall)
-	hudController:updateFrame(realBall, localPlayer.Character)
-	lobbyTVController:update(clampedDt)
-	lobbyDoorController:update(clampedDt)
+	safeStep("PlayerController", function()
+		playerController:update(clampedDt)
+		resolveLobbyCenterTableCollision()
+	end)
+	safeStep("GoalCelebration", function()
+		goalCelebrationController:update(clampedDt)
+	end)
+	safeStep("Replay", function()
+		replayController:update(clampedDt, timeNow)
+	end)
+	safeStep("Camera", function()
+		cameraController:update(clampedDt, localPlayer.Character)
+	end)
+	safeStep("LockerRoom", function()
+		lockerRoomController:update(clampedDt)
+	end)
+	safeStep("Showpiece", function()
+		showpieceController:update(clampedDt)
+	end)
+	safeStep("CelebrationVFX", function()
+		celebrationVFXController:update(clampedDt, timeNow)
+	end)
+	safeStep("LobbyAtmosphere", function()
+		lobbyAtmosphereController:update(clampedDt)
+	end)
+	safeStep("NetSimulator", function()
+		netSimulator:update(clampedDt, activeNetBall)
+	end)
+	safeStep("HUD", function()
+		hudController:updateFrame(realBall, localPlayer.Character)
+	end)
+	safeStep("LobbyTV", function()
+		lobbyTVController:update(clampedDt)
+	end)
+	safeStep("LobbyDoor", function()
+		lobbyDoorController:update(clampedDt)
+	end)
 
-	local localChar = localPlayer.Character
-	for model, animator in rigAnimators do
-		if model.Parent then
-			local isActiveRagdoll = (model:GetAttribute("ActiveRagdollEnabled") == true)
-			if isActiveRagdoll then
-				if model == localChar then
+	safeStep("RigAnimators", function()
+		local localChar = localPlayer.Character
+		for model, animator in rigAnimators do
+			if model.Parent then
+				local isActiveRagdoll = (model:GetAttribute("ActiveRagdollEnabled") == true)
+				if isActiveRagdoll then
+					if model == localChar then
+						ActiveRagdollRig.attachToAnimator(model, animator)
+						if skillMoveAnimator:isActive(model, timeNow) then
+							skillMoveAnimator:apply(model, animator, clampedDt, timeNow)
+						else
+							animator:update(clampedDt, timeNow)
+						end
+						ActiveRagdollRig.driveMuscles(model, animator, clampedDt, timeNow)
+					end
+				else
 					if skillMoveAnimator:isActive(model, timeNow) then
 						skillMoveAnimator:apply(model, animator, clampedDt, timeNow)
 					else
 						animator:update(clampedDt, timeNow)
 					end
-					ActiveRagdollRig.driveMuscles(model, animator, clampedDt, timeNow)
 				end
 			else
-				if skillMoveAnimator:isActive(model, timeNow) then
-					skillMoveAnimator:apply(model, animator, clampedDt, timeNow)
-				else
-					animator:update(clampedDt, timeNow)
-				end
+				rigAnimators[model] = nil
+				ActiveRagdollRig.unbindClientRig(model)
 			end
-		else
-			rigAnimators[model] = nil
-			ActiveRagdollRig.unbindClientRig(model)
 		end
-	end
+	end)
 end)

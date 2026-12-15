@@ -3,9 +3,9 @@
 -- 1. Builds the football stadium + dressing room lobby + fan-free Practice Field
 -- 2. Spawns TWO Goalkeepers (GoalkeeperNorth & GoalkeeperSouth)
 -- 3. Loads/saves Coins, Owned cosmetics & Loadout via PlayerDataManager, wiring
---    ActiveRagdollRig with full 15-assembly client network ownership, post-parent
---    gravity-balanced BipedalDriveForce stabilization, and clean limb snapping
---    on every spawn, team enter, practice enter, and kickoff reset
+--    ActiveRagdollRig with persistent 15-assembly client network ownership,
+--    post-parent gravity-balanced BipedalDriveForce stabilization, and clean
+--    limb snapping on every spawn, team enter, practice enter, and kickoff reset
 -- 4. Runs MatchManager, GoalCelebration, Goal Replay, and authoritative cooldowns.
 
 local Players = game:GetService("Players")
@@ -96,6 +96,20 @@ local playerCooldowns: { [Player]: PlayerCooldowns } = {}
 local playerAppearances: { [Player]: CharacterBuilder.Appearance } = {}
 local ragdolledPlayers: { [Player]: ServerRagdollState } = {}
 
+local function claimAllRigAssemblies(rig: Model, player: Player)
+	ActiveRagdollRig.setNetworkOwner(rig, player)
+	task.defer(function()
+		if rig.Parent and player.Parent and player.Character == rig then
+			ActiveRagdollRig.setNetworkOwner(rig, player)
+		end
+	end)
+	task.delay(0.30, function()
+		if rig.Parent and player.Parent and player.Character == rig then
+			ActiveRagdollRig.ensureNetworkOwner(rig, player)
+		end
+	end)
+end
+
 local function getOrRollAppearance(player: Player): CharacterBuilder.Appearance
 	local appearance = playerAppearances[player]
 	if not appearance then
@@ -162,7 +176,7 @@ local function clearServerRagdoll(player: Player)
 	local char = player.Character
 	if char and char.Parent and char:GetAttribute("IsRagdolled") == true then
 		RagdollUtil.setRagdoll(char, false)
-		ActiveRagdollRig.setNetworkOwner(char, player)
+		claimAllRigAssemblies(char, player)
 	end
 end
 
@@ -175,7 +189,7 @@ local function refreshPlayerRigAppearance(player: Player)
 	local st = matchManager:ensurePlayer(player)
 	local teamSide = if player:GetAttribute("PracticeMode") == true then "Blue" else st.Team
 	CharacterBuilder.applyLoadout(char, profile.Loadout, teamSide)
-	ActiveRagdollRig.setNetworkOwner(char, player)
+	claimAllRigAssemblies(char, player)
 end
 
 local function isPlayerInPractice(player: Player): boolean
@@ -332,7 +346,7 @@ local function triggerPlayerLaunch(player: Player, impulseDir: Vector3, launchKi
 		char:SetAttribute("SkillImmuneUntil", 0)
 		char:SetAttribute("ActiveSkillName", "")
 		RagdollUtil.setRagdoll(char, true)
-		ActiveRagdollRig.setNetworkOwner(char, player)
+		claimAllRigAssemblies(char, player)
 		ragdolledPlayers[player] = {
 			startedAt = now,
 			maxEndAt = now + maxDur,
@@ -369,7 +383,7 @@ local function pivotRigTo(rig: Model, targetCF: CFrame, teamSide: string, ownerP
 	ActiveRagdollRig.resetVelocities(rig)
 	ActiveRagdollRig.stabilizeRootAtCFrame(rig, targetCF)
 	if ownerPlayer then
-		ActiveRagdollRig.setNetworkOwner(rig, ownerPlayer)
+		claimAllRigAssemblies(rig, ownerPlayer)
 	end
 	rig:SetAttribute("AnimState", "Idle")
 	rig:SetAttribute("AnimStartTime", workspace:GetServerTimeNow())
@@ -565,18 +579,15 @@ local function spawnFootballer(player: Player, slotIndex: number?)
 	rig:SetAttribute("SkillImmuneUntil", 0)
 	rig:SetAttribute("ActiveSkillName", "")
 
-	-- Snap limbs + wire Active-Ragdoll muscles BEFORE parenting so limbs never spawn at (0,0,0)
 	ActiveRagdollRig.setup(rig)
 
 	rig.Parent = workspace
 	player.Character = rig
 
-	-- CRITICAL: Refresh gravity-balanced BipedalDriveForce AFTER parenting to Workspace
-	-- (so AssemblyMass is exact) and grant network ownership across ALL 15 assemblies!
 	ActiveRagdollRig.snapLimbsToRoot(rig)
 	ActiveRagdollRig.resetVelocities(rig)
 	ActiveRagdollRig.stabilizeRootAtCFrame(rig, spawnCF)
-	ActiveRagdollRig.setNetworkOwner(rig, player)
+	claimAllRigAssemblies(rig, player)
 
 	local root = rig:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if root then
@@ -639,6 +650,7 @@ local function enterPracticeMode(player: Player)
 
 	CharacterBuilder.applyLoadout(char, profile.Loadout, "Blue")
 	PracticeManager.enterPlayer(player)
+	claimAllRigAssemblies(char, player)
 	local spawnCF = PracticeManager.getSpawnCF()
 	ResetCameraRemote:FireClient(player, getTargetYawForCFrame(spawnCF))
 	MatchStateRemote:FireClient(player, "HideOverlay", {})
@@ -966,11 +978,23 @@ ActionRemote.OnServerEvent:Connect(function(player: Player, actionName: any, pay
 end)
 
 local lastTimerBroadcast = 0
+local lastOwnershipGuard = 0
 
 RunService.Heartbeat:Connect(function(dt: number)
 	local clampedDt = math.min(dt, 0.05)
 	local now = os.clock()
 	local activePitchPlayers = getActivePitchPlayers()
+
+	-- Lightweight 1Hz guard: ensures all 15 Active-Ragdoll assemblies stay client-owned
+	if (now - lastOwnershipGuard) >= 1.0 then
+		lastOwnershipGuard = now
+		for _, p in Players:GetPlayers() do
+			local c = p.Character
+			if c and c.Parent and c:GetAttribute("ActiveRagdollEnabled") == true then
+				ActiveRagdollRig.ensureNetworkOwner(c, p)
+			end
+		end
+	end
 
 	for player, ragState in ragdolledPlayers do
 		if not player.Parent or now >= ragState.maxEndAt then
